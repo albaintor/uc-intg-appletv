@@ -4,7 +4,7 @@ The Apple TV integration driver contains third-party software under these licens
 generated from the dependencies of the release builds (`cargo about`, see `about.toml`); do not
 edit it. Run `tools/third-party-licenses.sh` to write it again.
 
-- MIT License (187)
+- MIT License (188)
 - Unicode License v3 (45)
 - Apache License 2.0 (6)
 - BSD 3-Clause "New" or "Revised" License (6)
@@ -1516,6 +1516,7 @@ DEALINGS IN THE SOFTWARE.
 
 Used by:
 - [heck 0.5.0](https://github.com/withoutboats/heck)
+- [unicode-segmentation 1.14.0](https://github.com/unicode-rs/unicode-segmentation)
 
 ```
 Copyright (c) 2015 The Rust Project Developers

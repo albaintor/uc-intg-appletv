@@ -638,7 +638,7 @@ checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
 [[package]]
 name = "ratv"
 version = "0.1.0"
-source = "git+https://github.com/henrikwidlund/ratv?rev=fb2d33b5cb8bd822e4f20bb3168ead35dd4a5621#fb2d33b5cb8bd822e4f20bb3168ead35dd4a5621"
+source = "git+https://github.com/henrikwidlund/ratv?rev=26a3ee779a87617105e3f22a1b901dc03cbcc432#26a3ee779a87617105e3f22a1b901dc03cbcc432"
 dependencies = [
  "bytes",
  "getrandom",
@@ -653,12 +653,13 @@ dependencies = [
  "thiserror",
  "tokio",
  "tracing",
+ "unicode-segmentation",
 ]
 
 [[package]]
 name = "ratv-airplay"
 version = "0.1.0"
-source = "git+https://github.com/henrikwidlund/ratv?rev=fb2d33b5cb8bd822e4f20bb3168ead35dd4a5621#fb2d33b5cb8bd822e4f20bb3168ead35dd4a5621"
+source = "git+https://github.com/henrikwidlund/ratv?rev=26a3ee779a87617105e3f22a1b901dc03cbcc432#26a3ee779a87617105e3f22a1b901dc03cbcc432"
 dependencies = [
  "bytes",
  "ratv-codec",
@@ -669,7 +670,7 @@ dependencies = [
 [[package]]
 name = "ratv-codec"
 version = "0.1.0"
-source = "git+https://github.com/henrikwidlund/ratv?rev=fb2d33b5cb8bd822e4f20bb3168ead35dd4a5621#fb2d33b5cb8bd822e4f20bb3168ead35dd4a5621"
+source = "git+https://github.com/henrikwidlund/ratv?rev=26a3ee779a87617105e3f22a1b901dc03cbcc432#26a3ee779a87617105e3f22a1b901dc03cbcc432"
 dependencies = [
  "thiserror",
 ]
@@ -677,7 +678,7 @@ dependencies = [
 [[package]]
 name = "ratv-companion"
 version = "0.1.0"
-source = "git+https://github.com/henrikwidlund/ratv?rev=fb2d33b5cb8bd822e4f20bb3168ead35dd4a5621#fb2d33b5cb8bd822e4f20bb3168ead35dd4a5621"
+source = "git+https://github.com/henrikwidlund/ratv?rev=26a3ee779a87617105e3f22a1b901dc03cbcc432#26a3ee779a87617105e3f22a1b901dc03cbcc432"
 dependencies = [
  "bytes",
  "ratv-codec",
@@ -688,7 +689,7 @@ dependencies = [
 [[package]]
 name = "ratv-discovery"
 version = "0.1.0"
-source = "git+https://github.com/henrikwidlund/ratv?rev=fb2d33b5cb8bd822e4f20bb3168ead35dd4a5621#fb2d33b5cb8bd822e4f20bb3168ead35dd4a5621"
+source = "git+https://github.com/henrikwidlund/ratv?rev=26a3ee779a87617105e3f22a1b901dc03cbcc432#26a3ee779a87617105e3f22a1b901dc03cbcc432"
 dependencies = [
  "thiserror",
 ]
@@ -696,7 +697,7 @@ dependencies = [
 [[package]]
 name = "ratv-hap"
 version = "0.1.0"
-source = "git+https://github.com/henrikwidlund/ratv?rev=fb2d33b5cb8bd822e4f20bb3168ead35dd4a5621#fb2d33b5cb8bd822e4f20bb3168ead35dd4a5621"
+source = "git+https://github.com/henrikwidlund/ratv?rev=26a3ee779a87617105e3f22a1b901dc03cbcc432#26a3ee779a87617105e3f22a1b901dc03cbcc432"
 dependencies = [
  "base16ct",
  "chacha20poly1305",
@@ -716,7 +717,7 @@ dependencies = [
 [[package]]
 name = "ratv-mrp"
 version = "0.1.0"
-source = "git+https://github.com/henrikwidlund/ratv?rev=fb2d33b5cb8bd822e4f20bb3168ead35dd4a5621#fb2d33b5cb8bd822e4f20bb3168ead35dd4a5621"
+source = "git+https://github.com/henrikwidlund/ratv?rev=26a3ee779a87617105e3f22a1b901dc03cbcc432#26a3ee779a87617105e3f22a1b901dc03cbcc432"
 dependencies = [
  "bytes",
  "prost",
@@ -1062,6 +1063,12 @@ name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
+
+[[package]]
+name = "unicode-segmentation"
+version = "1.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8d309bcbf7a8c8c9b320728bfe9b8c49c0f177e26fd5bff47528db4cb7df8ddc"
 
 [[package]]
 name = "universal-hash"

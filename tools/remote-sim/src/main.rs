@@ -5,8 +5,9 @@
 //! and runs the checks over the WebSocket. Some checks ask the owner on the terminal, for example
 //! to start the right video. Without a terminal they skip the question. `third_party`,
 //! `atv_restart`, `conn_lost`, `wrong_creds`, `hold`, `hold_lost`, `hold_media_player`,
-//! `standby_run`, `unreachable`, `key_up_standby`, `key_up_awake`, `hold_pace`, `skip_ways` and
-//! `open_url` run only when `--only` names them.
+//! `standby_run`, `unreachable`, `key_up_standby`, `key_up_awake`, `hold_pace`, `skip_ways`,
+//! `open_url`, `captions_toggle`, `app_icons` and `launch_unlisted` run only when `--only` names
+//! them.
 //!
 //! The driver pairing comes from a `config.json` of the driver: the setup restores it as a
 //! backup. Values are compared with a second connection that has its own pairing, see
@@ -33,6 +34,8 @@
 //! It is for testing that.
 //!
 //! `--music-url` is the `music.apple.com` link that `open_url` opens on the Apple TV.
+//!
+//! `--launch-ids a,b` adds bundle ids to the ones that `launch_unlisted` tries.
 
 #![deny(clippy::print_stdout, clippy::print_stderr)]
 
@@ -49,7 +52,7 @@ use std::time::{Duration, Instant};
 use ws::Client;
 
 /// All steps in the order of [`run`].
-const STEPS: [&str; 61] = [
+const STEPS: [&str; 64] = [
     "metadata",
     "setup_input",
     "setup",
@@ -109,6 +112,9 @@ const STEPS: [&str; 61] = [
     "hold_pace",
     "skip_ways",
     "open_url",
+    "captions_toggle",
+    "app_icons",
+    "launch_unlisted",
     "restore_power",
     "log",
 ];
@@ -119,7 +125,7 @@ const BASE_STEPS: [&str; 3] = ["setup", "entities", "states"];
 const END_STEPS: [&str; 2] = ["restore_power", "log"];
 
 /// Steps that run only when `--only` names them.
-const OPT_IN_STEPS: [&str; 14] = [
+const OPT_IN_STEPS: [&str; 17] = [
     "third_party",
     "atv_restart",
     "conn_lost",
@@ -134,6 +140,9 @@ const OPT_IN_STEPS: [&str; 14] = [
     "hold_pace",
     "skip_ways",
     "open_url",
+    "captions_toggle",
+    "app_icons",
+    "launch_unlisted",
 ];
 
 /// A step runs if `--only` is empty or names it, or if it is in [`BASE_STEPS`] or
@@ -333,6 +342,8 @@ pub struct Options {
     pub siri_hold: bool,
     /// The `music.apple.com` link that the `open_url` step opens.
     pub music_url: Option<String>,
+    /// More bundle ids for the `launch_unlisted` step.
+    pub launch_ids: Vec<String>,
     /// `pair-driver` sends the wrong PIN 0000 two times first and expects the PIN page again each
     /// time.
     pub wrong_pin: bool,
@@ -968,6 +979,7 @@ fn parse_from(args: impl Iterator<Item = String>) -> Result<Options, String> {
         no_power: false,
         siri_hold: false,
         music_url: None,
+        launch_ids: Vec::new(),
         wrong_pin: false,
         port: 19190,
         interface: IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
@@ -1000,6 +1012,10 @@ fn parse_from(args: impl Iterator<Item = String>) -> Result<Options, String> {
             }
             "--siri-hold" => opt.siri_hold = true,
             "--music-url" => opt.music_url = Some(args.next().ok_or("--music-url needs a link")?),
+            "--launch-ids" => {
+                let ids = args.next().ok_or("--launch-ids needs bundle ids")?;
+                opt.launch_ids = ids.split(',').map(str::to_owned).collect();
+            }
             "--wrong-pin" => opt.wrong_pin = true,
             "--port" => {
                 opt.port = args
@@ -1471,6 +1487,12 @@ async fn middle_steps(ctx: &mut Ctx) {
     ctx.step("skip_ways", checks::skip_ways).await;
     // Starts music on the Apple TV, so only with `--only open_url`.
     ctx.step("open_url", checks::open_url).await;
+    // Changes the captions of the video, so only with `--only captions_toggle`.
+    ctx.step("captions_toggle", checks::captions_toggle).await;
+    // Fetches the image of each app, so only with `--only app_icons`.
+    ctx.step("app_icons", checks::app_icons).await;
+    // Opens apps on the Apple TV, so only with `--only launch_unlisted`.
+    ctx.step("launch_unlisted", checks::launch_unlisted).await;
 }
 
 #[cfg(test)]

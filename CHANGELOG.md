@@ -18,9 +18,13 @@ their notes only on GitHub.
   it on for the remote entity and the media player.
 - A driver that does not run on the Remote, for example in Docker, can accept only clients that
   send the token that `UC_INTEGRATION_WEBSOCKET_TOKEN` sets.
+- New simple command `CAPTIONS_TOGGLE`: it turns captions on or off, like the captions button of
+  the iPhone remote. Add the entities again to see it.
 
 ### Changed
 
+- Opening an app that is not installed (play media) sends nothing and logs that the app is not
+  installed.
 - A `UC_SETUP_TIMEOUT` that is not a whole number of seconds no longer stops the driver. The
   driver logs an error, and the setup has no time limit.
 - When the Apple TV cannot be reached, the driver waits at most 5 seconds between tries instead

@@ -65,6 +65,8 @@ pub enum Call {
     PlayQueueItem(usize),
     EnableLanguage(LanguageOption),
     DisableSubtitles,
+    /// The captions button of the iPhone remote.
+    ToggleCaptions,
     NextChapter,
     PreviousChapter,
     Like,
@@ -205,6 +207,7 @@ impl Planner<'_> {
                     None => Call::EnableLanguage(s.subtitle_languages[0].clone()),
                 }
             }
+            Action::ToggleCaptions => Call::ToggleCaptions,
             Action::NextChapter => Call::NextChapter,
             Action::PreviousChapter => Call::PreviousChapter,
             Action::Like => Call::Like,
@@ -360,7 +363,8 @@ fn check_support(s: &Snapshot, call: &Call) -> Result<(), ServiceError> {
     )))
 }
 
-/// Play an app or an Up Next item.
+/// Play an app or an Up Next item. With a known app list, an app that is not in it is not
+/// found: the Apple TV answers the launch of such an app without an error and opens nothing.
 fn play_media(s: &Snapshot, id: &str) -> Result<Call, ServiceError> {
     if let Some(queue_id) = id.strip_prefix(QUEUE_PREFIX) {
         // Only the index works: the device rejects content ids.
@@ -376,6 +380,12 @@ fn play_media(s: &Snapshot, id: &str) -> Result<Call, ServiceError> {
     let bundle_id = id.strip_prefix(APP_PREFIX).unwrap_or(id);
     if bundle_id.is_empty() {
         return Err(ServiceError::BadRequest("Empty media_id".into()));
+    }
+    if !s.apps.is_empty() && !s.apps.iter().any(|a| a.bundle_id == bundle_id) {
+        return Err(ServiceError::NotFound(format!(
+            "App not installed: {}",
+            RemoteText(bundle_id)
+        )));
     }
     Ok(Call::LaunchApp(bundle_id.to_string()))
 }
@@ -393,6 +403,8 @@ fn next_language<'a>(
 impl Call {
     /// The call sends one message to the device, so after [`ratv::Error::Closed`] nothing of it
     /// was sent. Presses, holds and calls that try another way after an error send more.
+    /// `launch_app` sends its second request only after the device answered that it has no
+    /// handler for the first, so the first request opened nothing.
     ///
     /// Check on each ratv update: the list must match what the ratv calls in [`Sender::exec`]
     /// send. The test helper `sends_one_message` names the ratv call of each entry, and the
@@ -410,6 +422,7 @@ impl Call {
             | Self::PlayQueueItem(_)
             | Self::EnableLanguage(_)
             | Self::DisableSubtitles
+            | Self::ToggleCaptions
             | Self::Like
             | Self::Dislike
             | Self::SwitchAccount(_)
@@ -534,6 +547,7 @@ impl Sender {
             Call::PlayQueueItem(i) => tv.play_queue_item(i).await,
             Call::EnableLanguage(o) => tv.enable_language(&o).await,
             Call::DisableSubtitles => tv.disable_subtitles().await,
+            Call::ToggleCaptions => tv.toggle_captions().await,
             Call::NextChapter => tv.next_chapter().await,
             Call::PreviousChapter => tv.previous_chapter().await,
             Call::Like => tv.set_liked(true).await,
@@ -658,8 +672,10 @@ mod tests {
         match call {
             // One call each, in this order: `key_down`, `KeyHold::release`, `seek`, `set_muted`,
             // `set_repeat`, `set_shuffle`, `launch_app`, `mrp::Client::set_outputs`,
-            // `play_queue_item`, `enable_language`, `disable_subtitles`, `set_liked`,
-            // `set_disliked`, `switch_account`, `set_playback_rate`.
+            // `play_queue_item`, `enable_language`, `disable_subtitles`, `toggle_captions`,
+            // `set_liked`, `set_disliked`, `switch_account`, `set_playback_rate`.
+            // `launch_app` sends a second request only after the device answered that it has
+            // no handler for the first.
             // `key_down` sends the key down over one protocol. `KeyHold::release` sends the key
             // up over the protocol of the key down.
             Call::KeyDown(_)
@@ -673,6 +689,7 @@ mod tests {
             | Call::PlayQueueItem(_)
             | Call::EnableLanguage(_)
             | Call::DisableSubtitles
+            | Call::ToggleCaptions
             | Call::Like
             | Call::Dislike
             | Call::SwitchAccount(_)
@@ -740,6 +757,7 @@ mod tests {
             Call::PlayQueueItem(0),
             Call::EnableLanguage(LanguageOption::default()),
             Call::DisableSubtitles,
+            Call::ToggleCaptions,
             Call::NextChapter,
             Call::PreviousChapter,
             Call::Like,
@@ -751,11 +769,11 @@ mod tests {
         for call in &calls {
             assert_eq!(sends_one_message(call), call.one_message(), "{call:?}");
         }
-        // 38 kinds of calls, and the volume call two times.
+        // 39 kinds of calls, and the volume call two times.
         let kinds: std::collections::HashSet<_> =
             calls.iter().map(std::mem::discriminant).collect();
-        assert_eq!(38, kinds.len());
-        assert_eq!(39, calls.len());
+        assert_eq!(39, kinds.len());
+        assert_eq!(40, calls.len());
     }
 
     #[test]
@@ -911,6 +929,25 @@ mod tests {
         assert_eq!(
             Call::LaunchApp("com.apple.TVMusic".into()),
             play_media(&s, "com.apple.TVMusic").expect("ok")
+        );
+        // An app that is not in the known list is not sent.
+        assert!(matches!(
+            play_media(&s, "app:com.example.gone"),
+            Err(ServiceError::NotFound(text)) if text == "App not installed: \"com.example.gone\""
+        ));
+        // Without an app list, the id is sent as given.
+        assert_eq!(
+            Call::LaunchApp("com.example.gone".into()),
+            play_media(&Snapshot::default(), "com.example.gone").expect("ok")
+        );
+    }
+
+    #[test]
+    fn captions_toggle_is_one_call() {
+        let s = Snapshot::default();
+        assert_eq!(
+            vec![Call::ToggleCaptions],
+            plan(&s, &mut None, &[Action::ToggleCaptions])
         );
     }
 
@@ -1369,9 +1406,14 @@ mod tests {
                 }
                 prop_assert!(out.len() > before, "{:?}", action);
                 match out.last() {
-                    // `PlayMedia` can open an app that is not in the list.
-                    Some(Call::LaunchApp(id)) if !matches!(action, Action::PlayMedia(_)) => {
-                        prop_assert!(s.apps.iter().any(|a| a.bundle_id == *id), "{}", id);
+                    // Without an app list, `PlayMedia` sends the id as given.
+                    Some(Call::LaunchApp(id)) => {
+                        prop_assert!(
+                            s.apps.iter().any(|a| a.bundle_id == *id)
+                                || (s.apps.is_empty() && matches!(action, Action::PlayMedia(_))),
+                            "{}",
+                            id
+                        );
                     }
                     Some(Call::SetOutputs(uids)) => {
                         prop_assert!(own);

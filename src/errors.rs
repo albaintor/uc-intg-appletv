@@ -173,6 +173,10 @@ impl From<ratv::Error> for ServiceError {
             ratv::Error::VolumeNotAvailable => {
                 Self::NotSupported("Volume control is not available on this Apple TV".into())
             }
+            // Nothing was sent: the Apple TV reported no caption state.
+            ratv::Error::CaptionsUnknown => {
+                Self::NotSupported("The Apple TV reports no caption state".into())
+            }
             ratv::Error::CommandFailed { .. } => {
                 Self::NotSupported("The app did not run the command".into())
             }
@@ -433,6 +437,10 @@ mod tests {
         assert!(matches!(
             ServiceError::from(ratv::Error::VolumeNotAvailable),
             ServiceError::NotSupported(_)
+        ));
+        assert!(matches!(
+            ServiceError::from(ratv::Error::CaptionsUnknown),
+            ServiceError::NotSupported(text) if text == "The Apple TV reports no caption state"
         ));
         let failed = ratv::Error::CommandFailed {
             send_error: 0,

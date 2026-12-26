@@ -8,7 +8,7 @@
 //! connection of the driver.
 
 use crate::Fail;
-use ratv::companion::{App, AttentionState, MediaControlFlags};
+use ratv::companion::{App, AppDetails, AttentionState, MediaControlFlags};
 use ratv::discovery::{MDNS_PORT, ScanOptions, scan};
 use ratv::mrp::{Command, NowPlaying, PlaybackState, RepeatMode, ShuffleMode, Volume};
 use ratv::{AppleTv, ClientOptions, Credentials, Endpoints, ExposeSecret, PairOptions, Protocol};
@@ -306,9 +306,37 @@ impl Oracle {
         Ok(companion.power_state().await?)
     }
 
+    /// Launch the app with this bundle id over Companion.
+    pub async fn launch_app(&self, bundle_id: &str) -> Result<(), ratv::Error> {
+        self.tv.launch_app(bundle_id).await
+    }
+
+    /// Press the Home key.
+    pub async fn home(&self) -> Result<(), ratv::Error> {
+        self.tv.press(ratv::Key::Home).await
+    }
+
     /// Open `url` on the Apple TV over Companion.
     pub async fn open_url(&self, url: &str) -> Result<(), ratv::Error> {
         self.tv.open_url(url).await
+    }
+
+    /// True if the Companion now playing value says that captions are shown. `None` without
+    /// Companion or if the Apple TV does not say.
+    pub fn captions_enabled(&self) -> Option<bool> {
+        let rx = self.tv.companion()?.now_playing();
+        let np = rx.borrow();
+        np.captions_enabled
+    }
+
+    /// The app at `index` of the app list with its image, and the number of apps, over
+    /// Companion.
+    pub async fn app_details(&self, index: u32) -> Result<AppDetails, Fail> {
+        let companion = self
+            .tv
+            .companion()
+            .ok_or_else(|| Fail::new("no Companion connection"))?;
+        Ok(companion.app_details(index).await?)
     }
 
     /// Send a key up of `key` with no key down before it, over the protocol that is open.

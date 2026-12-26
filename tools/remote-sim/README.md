@@ -270,6 +270,7 @@ The time of a step includes the time you need to answer.
   Siri that is held past the end of listening can leave the dimmed Siri overlay on the Apple TV.
   The overlay blocks navigation until Siri and then Back twice are pressed.
 - `--music-url <url>` is the `music.apple.com` link that `open_url` opens on the Apple TV.
+- `--launch-ids a,b` adds bundle ids to the ones that `launch_unlisted` tries.
 
 ## Choose checks
 
@@ -390,6 +391,23 @@ It logs each key and each change of the playback state, app and title, with the 
 before the page of the album shows can press another item on the screen. At the end it asks whether
 the album plays from track 1, then pauses. It has no pass rule and runs only with `--only
 open_url`. Without `--music-url` it skips.
+
+`captions_toggle` checks that `CAPTIONS_TOGGLE` of the remote entity changes the captions of the
+video that plays. It reads the caption state over the second connection, sends the command through
+the driver and waits up to 5 s for the other state. Then it sends the command again and waits for
+the first state. It logs each command with its time. It runs only with `--only captions_toggle`.
+It skips when the Apple TV reports no caption state.
+
+`app_icons` reads each app with its image over the Companion app details call of the second
+connection. It logs each call with its time and the bundle id, name, image size, type and genre of
+the app. It saves each image as `<bundle id>.png` in `test-results/app-icons/`. Then it notes the
+bundle ids that only this walk or only the app list of the driver has. It passes when at least one
+image came and runs only with `--only app_icons`. It changes nothing on the Apple TV.
+
+`launch_unlisted` shows whether the Apple TV opens an app that its app list does not have. For
+each of some bundle ids that may be system apps, and each id of `--launch-ids`, that is not in the
+app list, it sends the launch over the second connection, asks if an app opened, and presses Home.
+Its result names the ids that opened. It runs only with `--only launch_unlisted`.
 
 The driver log is in the folder that the run prints. Checks read only the log lines after the last
 driver start or after a point in their step. They look for texts only in lines of the driver itself,

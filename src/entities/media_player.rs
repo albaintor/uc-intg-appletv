@@ -55,6 +55,8 @@ pub enum SimpleCommand {
     Dislike,
     NextChapter,
     PreviousChapter,
+    /// Turn the captions of the playing item on or off.
+    CaptionsToggle,
 }
 
 /// The features of the media player, the volume features last.
@@ -480,6 +482,7 @@ pub enum Action {
     PlayMedia(String),
     CycleAudioTrack,
     CycleSubtitle,
+    ToggleCaptions,
     NextChapter,
     PreviousChapter,
     Like,
@@ -649,8 +652,8 @@ pub(super) fn parse(cmd: lib::MediaPlayerCommand) -> Parsed<Action> {
             };
             Some(Action::Shuffle(mode))
         }
-        C::ChannelUp => Some(Action::Press(Key::ChannelUp)),
-        C::ChannelDown => Some(Action::Press(Key::ChannelDown)),
+        C::ChannelUp => Some(Action::Press(Key::PageUp)),
+        C::ChannelDown => Some(Action::Press(Key::PageDown)),
         C::CursorUp => Some(Action::Press(Key::Up)),
         C::CursorDown => Some(Action::Press(Key::Down)),
         C::CursorLeft => Some(Action::Press(Key::Left)),
@@ -707,6 +710,7 @@ const fn simple_command(cmd: SimpleCommand) -> Action {
         SimpleCommand::Dislike => Action::Dislike,
         SimpleCommand::NextChapter => Action::NextChapter,
         SimpleCommand::PreviousChapter => Action::PreviousChapter,
+        SimpleCommand::CaptionsToggle => Action::ToggleCaptions,
     }
 }
 
@@ -1283,6 +1287,9 @@ mod tests {
             named("PLAY_PAUSE_HOLD")
         );
         assert_eq!(Ok(Action::FastForwardBegin), named("fast_forward"));
+        assert_eq!(Ok(Action::ToggleCaptions), named("CAPTIONS_TOGGLE"));
+        assert_eq!(Ok(Action::Press(Key::PageUp)), named("CHANNEL_UP"));
+        assert_eq!(Ok(Action::Press(Key::PageDown)), named("CHANNEL_DOWN"));
         assert_eq!(Ok(Action::Skip(false)), named("SKIP_BACKWARD"));
         for (cmd, name) in [
             ("seek", "media_position"),

@@ -63,7 +63,7 @@ const SENSORS: [&str; 13] = [
 ];
 
 /// Simple commands of the media player.
-const SIMPLE_COMMANDS: [&str; 21] = [
+const SIMPLE_COMMANDS: [&str; 22] = [
     "APP_SWITCHER",
     "SCREENSAVER",
     "CONTROL_CENTER",
@@ -85,6 +85,7 @@ const SIMPLE_COMMANDS: [&str; 21] = [
     "DISLIKE",
     "NEXT_CHAPTER",
     "PREVIOUS_CHAPTER",
+    "CAPTIONS_TOGGLE",
 ];
 
 /// Bundle id of Settings. It is on every Apple TV and plays nothing.
@@ -1477,6 +1478,9 @@ pub async fn quick_wake(ctx: &mut Ctx) -> Check {
     let state = wait_available(ctx, 5).await?;
     not_unavailable(ctx, "the standby and wake events")?;
     let values = if ctx.oracle.is_some() {
+        // The driver has a new connection. After Home, the Apple TV gives a new connection no
+        // paused item, and an open one keeps it: compare with a new one.
+        reconnect_oracle(ctx).await?;
         match verify(ctx, 5).await? {
             Seen::Yes => ", values agree with the second connection",
             Seen::NotCompared => {
@@ -1999,20 +2003,20 @@ pub async fn hold(ctx: &mut Ctx) -> Check {
     ctx.client.listen_ms(1000).await?;
     hold_key_once(ctx, "CURSOR_ENTER", "Select", 1500).await?;
     let keys = Ask::Question {
-        yes: "a context menu is open",
-        no: "no menu is open",
+        yes: "a context menu opened, or the icon is marked to move",
+        no: "neither happened",
         skip: SKIP_CHECK,
     };
     notes.push(
         match ask(
             ctx,
             keys,
-            "Select was held on an app icon: is a context menu open?",
+            "Select was held on an app icon: did a context menu open, or is the icon marked to move?",
         )
         .await?
         {
             Answer::Yes => "Select held opens the context menu".to_owned(),
-            Answer::No => return Err(Fail::new("Select held: no context menu")),
+            Answer::No => return Err(Fail::new("Select held: no context menu and no move mark")),
             _ => "context menu not checked".to_owned(),
         },
     );
@@ -2728,6 +2732,195 @@ pub async fn open_url(ctx: &mut Ctx) -> Check {
     Ok(p.lines.join("; "))
 }
 
+/// Whether `CAPTIONS_TOGGLE` of the remote entity changes the captions of the video that plays.
+/// It reads the caption state of the Companion now playing value on the second connection, sends
+/// the command through the driver, and waits up to 5 s for the other state. Then it sends the
+/// command again and waits for the first state. It logs each command with its time. Only with
+/// `--only captions_toggle`: it changes the captions of the video.
+pub async fn captions_toggle(ctx: &mut Ctx) -> Check {
+    need_content(ctx, Content::Video, PlaybackSeen::DriverOrOracle).await?;
+    let Some(first) = oracle(ctx)?.captions_enabled() else {
+        return Err(Fail::skip("the Apple TV reports no caption state"));
+    };
+    let mut p = Probe {
+        name: "captions_toggle",
+        start: Instant::now(),
+        lines: Vec::new(),
+    };
+    p.note(format!("before: captions {first}"));
+    let changed = captions_send(ctx, &mut p, !first).await?;
+    // The connection of the driver gets its own now playing event.
+    ctx.client.listen_ms(1000).await?;
+    let back = captions_send(ctx, &mut p, first).await?;
+    Ok(format!(
+        "captions {first} -> {} after {changed} ms, back after {back} ms",
+        !first
+    ))
+}
+
+/// Send `CAPTIONS_TOGGLE` through the driver and wait up to 5 s until the second connection
+/// shows the caption state `expected`. Returns the time from the answer to the change, in ms.
+async fn captions_send(ctx: &mut Ctx, p: &mut Probe, expected: bool) -> Result<u128, Fail> {
+    let remote = ctx.remote();
+    let code = command_code(
+        ctx,
+        "remote",
+        &remote,
+        "send_cmd",
+        json!({ "command": "CAPTIONS_TOGGLE" }),
+    )
+    .await?;
+    p.note(format!("CAPTIONS_TOGGLE: code {code}"));
+    ensure!(code == 200, "CAPTIONS_TOGGLE: code {code}");
+    let sent = Instant::now();
+    loop {
+        let now = oracle(ctx)?.captions_enabled();
+        if now == Some(expected) {
+            let took = sent.elapsed().as_millis();
+            p.note(format!("captions {expected} after {took} ms"));
+            return Ok(took);
+        }
+        ensure!(
+            sent.elapsed() < Duration::from_secs(5),
+            "captions {now:?} 5 s after CAPTIONS_TOGGLE, {expected} expected"
+        );
+        ctx.client.listen_ms(100).await?;
+    }
+}
+
+/// What the Companion app details call gives: it walks the app list of the Apple TV over the
+/// second connection, logs each call with its time, and saves each image as `<bundle id>.png`
+/// in `test-results/app-icons`. Then it notes the bundle ids that only the walk or only the app
+/// list of the driver has. It passes when at least one image came. Only with `--only app_icons`.
+pub async fn app_icons(ctx: &mut Ctx) -> Check {
+    if !oracle(ctx)?.has_companion() {
+        return Err(Fail::skip("the second connection has no Companion"));
+    }
+    let folder = crate::repo_root().join("test-results/app-icons");
+    std::fs::create_dir_all(&folder)?;
+    let mut p = Probe {
+        name: "app_icons",
+        start: Instant::now(),
+        lines: Vec::new(),
+    };
+    let (mut apps, mut images, mut bytes) = (0_u32, 0_u32, 0_usize);
+    let mut walked = Vec::new();
+    let mut index = 0;
+    loop {
+        let call = Instant::now();
+        let details = oracle(ctx)?.app_details(index).await;
+        let took = call.elapsed().as_millis();
+        let details =
+            details.map_err(|e| Fail::new(format!("app_details({index}) after {took} ms: {e}")))?;
+        let total = details.total;
+        let Some(app) = details.app else {
+            p.note(format!(
+                "app_details({index}) in {took} ms: no app, total {total}"
+            ));
+            break;
+        };
+        apps += 1;
+        let len = app.image.as_deref().map_or(0, <[u8]>::len);
+        let mut file = "";
+        if let Some(image) = &app.image {
+            images += 1;
+            bytes += len;
+            let id = &app.bundle_id;
+            let safe = !id.is_empty()
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'));
+            if safe {
+                std::fs::write(folder.join(format!("{id}.png")), image)?;
+            } else {
+                file = ", image not saved: bundle id not usable as a file name";
+            }
+        }
+        p.note(format!(
+            "app_details({index}) in {took} ms: {} '{}', image {len} bytes, app_type {:?}, \
+             genre {:?}, total {total}{file}",
+            app.bundle_id, app.name, app.app_type, app.genre
+        ));
+        walked.push(format!("app:{}", app.bundle_id));
+        index += 1;
+        if index >= total {
+            break;
+        }
+    }
+    let walk = p.start.elapsed().as_millis();
+    let listed = media_ids(&browse_media(ctx, "apps", Some((1, 100))).await?);
+    let only_walk: Vec<_> = walked.iter().filter(|id| !listed.contains(id)).collect();
+    let only_driver: Vec<_> = listed.iter().filter(|id| !walked.contains(id)).collect();
+    p.note(format!(
+        "only in the walk: {only_walk:?}, only in the app list of the driver: {only_driver:?}"
+    ));
+    ensure!(images > 0, "{apps} apps, no image, walk took {walk} ms");
+    Ok(format!(
+        "{apps} apps, {images} images, {bytes} bytes of images, walk took {walk} ms, \
+         images in {}",
+        folder.display()
+    ))
+}
+
+/// Bundle ids that may be system apps of tvOS. Not checked: an id may not exist on the Apple TV.
+const LAUNCH_CANDIDATES: [&str; 10] = [
+    "com.apple.TVSettings",
+    "com.apple.TVSearch",
+    "com.apple.TVAppStore",
+    "com.apple.TVPhotos",
+    "com.apple.TVHomeSharing",
+    "com.apple.Arcade",
+    "com.apple.TVWatchList",
+    "com.apple.TVMusic",
+    "com.apple.podcasts",
+    "com.apple.Fitness",
+];
+
+/// Whether the Apple TV opens an app that its app list does not have. For each id of
+/// [`LAUNCH_CANDIDATES`] and of `--launch-ids` that is not in the app list of the second
+/// connection, it sends the launch over the second connection, asks the owner if an app opened,
+/// and presses Home. The result names the ids that opened. Only with `--only launch_unlisted`:
+/// it opens apps on the Apple TV.
+pub async fn launch_unlisted(ctx: &mut Ctx) -> Check {
+    reopen_oracle(ctx).await?;
+    turn_on(ctx).await?;
+    let mut p = Probe {
+        name: "launch_unlisted",
+        start: Instant::now(),
+        lines: Vec::new(),
+    };
+    let mut ids: Vec<String> = LAUNCH_CANDIDATES.iter().map(|&id| id.to_owned()).collect();
+    ids.extend(ctx.opt.launch_ids.iter().cloned());
+    let (mut opened, mut not_opened, mut listed) = (Vec::new(), Vec::new(), Vec::new());
+    for id in ids {
+        if oracle(ctx)?.app_name(&id).is_some() {
+            listed.push(id);
+            continue;
+        }
+        let sent = oracle(ctx)?.launch_app(&id).await;
+        p.note(format!("launch_app({id}): {}", sent_text(&sent)));
+        ctx.client.listen_ms(3000).await?;
+        let keys = Ask::Question {
+            yes: "an app opened",
+            no: "nothing opened",
+            skip: SKIP_CHECK,
+        };
+        let text = format!("Launch of {id} was sent: did an app open on the Apple TV?");
+        match ask(ctx, keys, &text).await? {
+            Answer::Yes => opened.push(id),
+            Answer::No => not_opened.push(id),
+            answer => return Err(Fail::skip(answer.not_done("no answer"))),
+        }
+        let sent = oracle(ctx)?.home().await;
+        p.note(format!("Home key: {}", sent_text(&sent)));
+        ctx.client.listen_ms(1000).await?;
+    }
+    Ok(format!(
+        "not in the app list and opened: {opened:?}; not opened: {not_opened:?}; in the app \
+         list, not sent: {listed:?}"
+    ))
+}
+
 /// Result text of a command that [`open_url`] sent.
 fn sent_text(result: &Result<(), ratv::Error>) -> String {
     result
@@ -2812,7 +3005,7 @@ enum ProbeAct {
     DriverSkip,
 }
 
-/// Log of [`skip_ways`] and [`open_url`].
+/// Log of [`skip_ways`], [`open_url`], [`captions_toggle`] and [`app_icons`].
 struct Probe {
     /// Step name at the start of each printed line.
     name: &'static str,
