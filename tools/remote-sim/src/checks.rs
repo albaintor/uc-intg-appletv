@@ -5622,8 +5622,12 @@ async fn unlisted_rate(ctx: &mut Ctx, paused: bool) -> Result<String, Fail> {
 
 /// Driver log line when the Apple TV reports a new screen.
 const SCREEN_CHANGED: &str = "screen changed";
+/// Driver log text of the read after a screen change.
+const SCREEN_READ: &str = "the screen changed: reading the state again";
 
 /// HOME while an app plays clears now playing on the driver, or the Apple TV stops the app.
+/// When the Apple TV keeps the media controls of the app, the driver reads the state again and
+/// must show what a new second connection shows.
 pub async fn home_playing(ctx: &mut Ctx) -> Check {
     need_content(ctx, Content::Playing, PlaybackSeen::Driver).await?;
     let before = stable_playback(ctx).await?;
@@ -5693,7 +5697,24 @@ pub async fn home_playing(ctx: &mut Ctx) -> Check {
             if plays {
                 return Err(Fail::skip("the app keeps playing on the Home Screen"));
             }
-            if !driver_log(&ctx.driver, mark).contains(SCREEN_CHANGED) {
+            // The Apple TV can keep the media controls of a paused app after Home. The driver
+            // then reads the state again and shows what the Apple TV has.
+            if ctx.oracle.is_some() && driver_log(&ctx.driver, mark).contains(SCREEN_READ) {
+                reconnect_oracle(ctx).await?;
+                verify(ctx, 10)
+                    .await
+                    .map_err(|e| Fail::new(format!("{} (with a new second connection)", e.msg)))?
+                    .note_only();
+                return Ok(format!(
+                    "no Home Screen clear, the driver read the state again and shows {:?} / \
+                     {:?}, state {}, as a new second connection",
+                    ctx.client.text(&mp, "source"),
+                    ctx.client.text(&mp, "media_title"),
+                    mp_state(ctx)
+                ));
+            }
+            // The comma leaves out the line of the read, which has the same words.
+            if !driver_log(&ctx.driver, mark).contains(&format!("{SCREEN_CHANGED}, ")) {
                 return Err(Fail::skip(
                     "HOME did not reach the Home Screen: the driver logged no screen change",
                 ));
@@ -9467,6 +9488,8 @@ mod tests {
         let (mode, auto) = SIRI_AUTO.split_once(' ').unwrap();
         let config_file = BAD_CONFIG.strip_suffix(".bad-").unwrap();
         let (woke, read_again) = WOKE_READ_AGAIN.split_once(": ").unwrap();
+        let screen = SCREEN_READ.strip_suffix(read_again).unwrap();
+        let screen = screen.strip_suffix(": ").unwrap();
         let (not_done, not_connected) = NOT_CONNECTED.split_once(": ").unwrap();
         let mut texts = vec![
             ("PAIRING_INVALID", format!("] {PAIRING_INVALID}, "), actor),
@@ -9489,6 +9512,7 @@ mod tests {
                 format!("] {{why}}: {read_again}\""),
                 actor,
             ),
+            ("SCREEN_READ", format!("refresh(ctx, \"{screen}\")"), actor),
             ("HOME_LEFT", format!("] {HOME_LEFT}\""), actor),
             ("HOME_CLOSED", format!("] {HOME_CLOSED}\""), actor),
             (

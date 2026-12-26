@@ -75,6 +75,32 @@ fn title_key(title: Option<&str>) -> u64 {
     std::hash::Hasher::finish(&h)
 }
 
+/// What the actor does when the screen settles, see [`AppleTvActor::screen_changed`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Settle {
+    Nothing,
+    /// Clear now playing: the Home Screen, or an app without media, shows.
+    Clear,
+    /// Ask the Apple TV for the state again: it can keep the media controls of a paused app
+    /// whose item it no longer has, and it sends no change for that.
+    Read,
+}
+
+/// The action for a settled screen. `clear_active`: a clear of now playing is active. `state`:
+/// the playback state. `player`: an app has media controls. `title`: the item has a title.
+/// Nothing is done while an item plays. Without an item there is nothing to read again.
+fn settled(clear_active: bool, state: Option<PlaybackState>, player: bool, title: bool) -> Settle {
+    if clear_active || state == Some(PlaybackState::Playing) {
+        Settle::Nothing
+    } else if !player {
+        Settle::Clear
+    } else if title || state.is_some() {
+        Settle::Read
+    } else {
+        Settle::Nothing
+    }
+}
+
 /// The power state after a read that gave `answer`: the state that ratv keeps (`last`), which
 /// is as new as the answer or newer, or the answer when ratv knows none.
 const fn newest_power(last: AttentionState, answer: AttentionState) -> AttentionState {
@@ -364,9 +390,9 @@ impl AppleTvActor {
         dirty
     }
 
-    /// The screen changed, or a new connection reports no player. If nothing plays and
-    /// no app has media controls, the Home Screen (or an app without media) shows: clear now
-    /// playing.
+    /// The screen changed, the driver sent the Home key, or a new connection reports no player.
+    /// When the screen settles, see [`settled`]: clear now playing, or ask the Apple TV for the
+    /// state again.
     pub(super) fn screen_changed(&mut self, ctx: &mut Ctx<Self>) {
         if let Some(handle) = self.timers.screen.take() {
             ctx.cancel(handle);
@@ -388,18 +414,26 @@ impl AppleTvActor {
                     .tv
                     .as_ref()
                     .is_some_and(|tv| tv.is_open(Protocol::Companion))
-                || act.home.is_some()
-                || act.s.state == Some(PlaybackState::Playing)
-                || act.player_shown()
             {
                 return;
             }
-            debug!(
-                "[{}] Home Screen: clearing now playing (state {:?}, rate {:?})",
-                act.cfg.name, act.s.state, act.s.rate
-            );
-            let dirty = act.clear_for_home(ctx, None);
-            act.emit(dirty);
+            match settled(
+                act.home.is_some(),
+                act.s.state,
+                act.player_shown(),
+                act.s.title.is_some(),
+            ) {
+                Settle::Clear => {
+                    debug!(
+                        "[{}] Home Screen: clearing now playing (state {:?}, rate {:?})",
+                        act.cfg.name, act.s.state, act.s.rate
+                    );
+                    let dirty = act.clear_for_home(ctx, None);
+                    act.emit(dirty);
+                }
+                Settle::Read => act.refresh(ctx, "the screen changed"),
+                Settle::Nothing => {}
+            }
         }));
     }
 
@@ -719,6 +753,36 @@ mod tests {
             (Asleep, Unknown, Asleep),
         ] {
             assert_eq!(want, newest_power(last, answer), "{last:?} {answer:?}");
+        }
+    }
+
+    /// A settled screen clears only without a player, and reads again only an item that does
+    /// not play.
+    #[test]
+    fn settled_screen_clears_or_reads_again() {
+        use Settle::{Clear, Nothing, Read};
+        let (paused, stopped, playing) = (
+            Some(PlaybackState::Paused),
+            Some(PlaybackState::Stopped),
+            Some(PlaybackState::Playing),
+        );
+        // A clear is active, playback state, an app has media controls, a title, the action.
+        for (i, (clear_active, state, player, title, want)) in [
+            (false, paused, false, true, Clear),
+            (false, None, false, false, Clear),
+            (false, paused, true, true, Read),
+            (false, stopped, true, false, Read),
+            (false, None, true, true, Read),
+            (false, None, true, false, Nothing),
+            (false, playing, true, true, Nothing),
+            (false, playing, false, true, Nothing),
+            (true, paused, true, true, Nothing),
+            (true, paused, false, true, Nothing),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(want, settled(clear_active, state, player, title), "row {i}");
         }
     }
 

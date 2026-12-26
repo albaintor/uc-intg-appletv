@@ -61,6 +61,7 @@ their notes only on GitHub.
   backup does not change it.
 - The voice button and held buttons (press-and-hold on) work when the Remote wakes while the
   driver connects, a try to connect fails and the next one works.
+- After Home, the Remote no longer keeps a paused item that the Apple TV has dropped (tvOS 27.3).
 
 ## [0.0.4-pre05] - 2026-12-20
 

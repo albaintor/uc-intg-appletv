@@ -1342,6 +1342,9 @@ struct Expect {
     mute: Option<bool>,
     power: Option<Power>,
     begins_seek: bool,
+    /// The Home key is pressed, which opens the Home Screen. A hold of a set length can open
+    /// Control Center and does not count.
+    home: bool,
 }
 
 impl Expect {
@@ -1357,6 +1360,7 @@ impl Expect {
                 Call::TurnOn => e.power = Some(Power::On),
                 Call::TurnOff => e.power = Some(Power::Off),
                 Call::BeginFastForward | Call::BeginRewind => e.begins_seek = true,
+                Call::Press(Key::Home) | Call::KeyDown(Key::Home) => e.home = true,
                 _ => {}
             }
         }
@@ -1365,6 +1369,15 @@ impl Expect {
 }
 
 impl AppleTvActor {
+    /// A run on the Companion connection `companion_gen` ended. If it pressed Home (`pressed`),
+    /// the screen counts as changed: the Apple TV can open the Home Screen without a screen
+    /// event.
+    fn home_pressed(&mut self, ctx: &mut Ctx<Self>, pressed: bool, companion_gen: u64) {
+        if pressed && self.companion_gen == companion_gen {
+            self.screen_changed(ctx);
+        }
+    }
+
     /// Plan and run a command, then run `then` with the end of the run. `guard` is held until
     /// the results are applied, and goes to `then`.
     /// A stop after `start.epoch` stops the run; without it the run cannot be stopped.
@@ -1418,6 +1431,7 @@ impl AppleTvActor {
             mute,
             power,
             begins_seek,
+            home,
         } = match &prepared {
             Ok((_, calls)) => {
                 debug!("[{}] {} -> {calls:?}", self.cfg.name, name);
@@ -1478,6 +1492,7 @@ impl AppleTvActor {
             if act.companion_gen == companion_gen && power.is_some() {
                 act.expected_power = power.filter(|_| ok);
             }
+            act.home_pressed(ctx, ok && home, companion_gen);
             let first_error = error.filter(|_| send_again);
             if ok {
                 if let Some(id) = account {
@@ -4897,5 +4912,30 @@ mod tests {
         let end = tokio::time::timeout(Duration::from_secs(60), run).await;
         assert!(matches!(end, Ok(Ok(true))), "the end of a key hold is ok");
         assert_eq!(on_key_down_and_up(), *calls.borrow());
+    }
+
+    /// A press of the Home key counts as a screen change. A hold of a set length, other keys
+    /// and other calls do not.
+    #[test]
+    fn home_key_counts_as_a_screen_change() {
+        let hold = Duration::from_millis(500);
+        for call in [Call::Press(Key::Home), Call::KeyDown(Key::Home)] {
+            let calls = [Call::TurnOn, call];
+            assert!(Expect::from_calls(&calls).home, "{calls:?}");
+        }
+        for call in [
+            Call::Press(Key::Menu),
+            Call::Hold(Key::Home, hold),
+            Call::Hold(Key::Select, hold),
+            Call::KeyDown(Key::Up),
+            Call::KeyUp,
+            Call::AppSwitcher,
+            Call::ControlCenter,
+        ] {
+            assert!(
+                !Expect::from_calls(std::slice::from_ref(&call)).home,
+                "{call:?}"
+            );
+        }
     }
 }
