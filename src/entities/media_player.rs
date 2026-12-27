@@ -240,10 +240,10 @@ pub fn change(s: &Snapshot, dirty: Dirty, now: f64) -> Option<PlayerChange> {
             change.duration = Some(s.duration.map_or(0, |d| d.round() as u32));
         }
     }
-    if !off && dirty.any(ARTWORK_GROUPS) {
+    if !off && dirty.any(IMAGE_GROUPS) {
         // A URL of the Apple TV goes out as it is. The library sends the URL of an image in its
         // artwork store.
-        match s.shown_artwork() {
+        match s.image() {
             Some(ShownArtwork::Url(url)) => change.set(|u| u.image_url(url)),
             Some(ShownArtwork::Image(image)) => change.set(|u| u.artwork(image)),
             None => change.set(|u| u.image_url("")),
@@ -284,6 +284,10 @@ const POSITION_GROUPS: Dirty = Dirty::POSITION
 
 /// The groups of the image.
 const ARTWORK_GROUPS: Dirty = Dirty::ARTWORK.or(Dirty::POWER).or(Dirty::CONNECTION);
+
+/// The groups that send the image. With APP: an item without an image shows the icon of its
+/// app.
+pub(crate) const IMAGE_GROUPS: Dirty = ARTWORK_GROUPS.or(Dirty::APP);
 
 /// The groups of the attributes that describe the media.
 const MEDIA_GROUPS: Dirty = METADATA_GROUPS.or(POSITION_GROUPS).or(ARTWORK_GROUPS);
@@ -1509,6 +1513,21 @@ mod tests {
             let expected = lib::MediaPlayerUpdate::new().image_url("");
             assert_eq!(Some(expected), update(&s));
         }
+        // An item without an image shows the icon of its app.
+        let icon = crate::test_support::artwork("icon").await;
+        s.state = Some(PlaybackState::Playing);
+        s.cover = Cover::default();
+        s.app = Some("tv".into());
+        let _ = s.set_app_icon(Some(("tv".into(), icon.clone())));
+        let expected = lib::MediaPlayerUpdate::new().artwork(&icon);
+        assert_eq!(Some(expected), update(&s));
+        // A change of the app sends the image too: the icon belongs to the app.
+        let app = change(&s, Dirty::APP, 0.0).expect("a change").update;
+        let expected = lib::MediaPlayerUpdate::new()
+            .title("")
+            .artwork(&icon)
+            .source("");
+        assert_eq!(Some(expected), app);
     }
 
     /// The position pair and the length in whole seconds. A length or a position out of the

@@ -6,6 +6,7 @@
 // The actor runs as a local task and holds values that are not `Send`.
 #![allow(clippy::future_not_send)]
 
+mod app_icons;
 mod artwork;
 mod connect;
 mod ctx;
@@ -25,6 +26,7 @@ use crate::device::{
     now,
 };
 use crate::entities::{self, EntityKind};
+use app_icons::AppIcons;
 use artwork::ArtworkFetchState;
 use connect::Link;
 pub(crate) use ctx::Ctx;
@@ -367,6 +369,7 @@ pub struct AppleTvActor {
     /// The artwork store of this device: the scope of its key.
     art: ArtworkStore,
     item_art: ItemArtwork,
+    icons: AppIcons,
     /// Endpoints of the last successful connect, or of the last scan while a protocol is missing.
     /// Tried before discovery on reconnect.
     endpoints: Option<Endpoints>,
@@ -447,6 +450,7 @@ impl AppleTvActor {
             launched_at: None,
             art,
             item_art: ItemArtwork::default(),
+            icons: AppIcons::default(),
             endpoints: None,
             missing_running: false,
             missing_step: 0,
@@ -481,6 +485,13 @@ impl AppleTvActor {
         }
         if dirty.is_empty() {
             return;
+        }
+        if dirty.any(entities::media_player::IMAGE_GROUPS)
+            && self.s.power != Power::Off
+            && self.s.shows_app_icon()
+        {
+            let app = self.s.app.as_deref().unwrap_or_default();
+            debug!("[{}] showing the app icon: {app}", self.cfg.name);
         }
         // Sent in a row: the link finds the changes of this update queued together.
         for kind in EntityKind::all() {

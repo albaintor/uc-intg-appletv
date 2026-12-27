@@ -279,6 +279,9 @@ pub struct Snapshot {
     pub item_started: Option<Instant>,
     /// How long the item before lasted, from its last image change.
     pub prev_item_lasted: Option<Duration>,
+    /// The icon of an app in the artwork store, with the bundle id of the app. Set it with
+    /// [`Self::set_app_icon`] and read it with [`Self::image`].
+    pub app_icon: Option<(String, ShownArtwork)>,
 
     pub volume_level: Option<f32>,
     pub muted: Option<bool>,
@@ -703,6 +706,41 @@ impl Snapshot {
     pub fn item_artwork(&self) -> Option<&ShownArtwork> {
         let cover = &self.cover;
         cover.image.as_ref().filter(|_| cover.item == self.item_seq)
+    }
+
+    /// The image for the Remote: [`Self::shown_artwork`], else the icon of the app of the item.
+    /// It can change with [`Dirty::ARTWORK`] and, through the icon, with [`Dirty::APP`].
+    pub fn image(&self) -> Option<&ShownArtwork> {
+        self.shown_artwork().or_else(|| self.shown_app_icon())
+    }
+
+    /// True if [`Self::image`] is the icon of the app.
+    pub fn shows_app_icon(&self) -> bool {
+        self.shown_artwork().is_none() && self.shown_app_icon().is_some()
+    }
+
+    /// The icon in [`Self::app_icon`], while a playback state is known and the icon belongs to
+    /// the app of the item.
+    fn shown_app_icon(&self) -> Option<&ShownArtwork> {
+        let (app, icon) = self.app_icon.as_ref()?;
+        (self.state.is_some() && self.app.as_deref() == Some(app.as_str())).then_some(icon)
+    }
+
+    /// Set the icon of an app, as its bundle id and the image, or forget the icon. Returns
+    /// [`Dirty::ARTWORK`] if the image for the Remote changed.
+    #[must_use]
+    pub fn set_app_icon(&mut self, icon: Option<(String, Artwork)>) -> Dirty {
+        let icon = icon.map(|(app, icon)| (app, ShownArtwork::Image(icon)));
+        if self.app_icon == icon {
+            return Dirty::NONE;
+        }
+        let was_shown = self.shown_app_icon().is_some();
+        self.app_icon = icon;
+        if self.shown_artwork().is_none() && (was_shown || self.shown_app_icon().is_some()) {
+            Dirty::ARTWORK
+        } else {
+            Dirty::NONE
+        }
     }
 
     /// [`Dirty::ARTWORK`] if an image shows and `shown` is false, or the reverse. `shown` is
@@ -1908,6 +1946,72 @@ mod tests {
         assert!(!same_image(&a, &Bytes::from_static(b"im")));
     }
 
+    /// The icon of the app shows for an item without an image, while a playback state is
+    /// known and the icon belongs to the app of the item. An image of the item or a held
+    /// image comes first, and the icon is never the image of the cover.
+    #[tokio::test]
+    async fn app_icon_shows_without_an_image() {
+        let [icon, other] = ["icon", "other"].map(crate::test_support::artwork);
+        let (icon, other) = (icon.await, other.await);
+        let shown = Some(ShownArtwork::Image(icon.clone()));
+        let mut s = Snapshot::default();
+        let mut np = NowPlaying::default();
+        np.app = Some("tv".into());
+        np.title = Some("Program".into());
+        np.state = Some(PlaybackState::Playing);
+        s.update_now_playing(&np);
+
+        // The icon of another app does not show.
+        assert_eq!(Dirty::NONE, s.set_app_icon(Some(("music".into(), other))));
+        assert_eq!(None, s.image());
+        assert_eq!(
+            Dirty::ARTWORK,
+            s.set_app_icon(Some(("tv".into(), icon.clone())))
+        );
+        assert_eq!(shown.as_ref(), s.image());
+        assert!(s.shows_app_icon());
+        // The icon is removed while it shows, and set again.
+        assert_eq!(Dirty::ARTWORK, s.set_app_icon(None));
+        assert_eq!(None, s.image());
+        let again = Some(("tv".into(), icon.clone()));
+        assert_eq!(Dirty::ARTWORK, s.set_app_icon(again.clone()));
+        assert_eq!(Dirty::NONE, s.set_app_icon(again));
+        assert_eq!(None, s.shown_artwork());
+
+        // A new item: the icon is not held as the image of the item before.
+        np.title = Some("Next program".into());
+        s.update_now_playing(&np);
+        assert_eq!((None, None), (s.shown_artwork(), s.artwork_hold()));
+        assert_eq!(shown.as_ref(), s.image());
+
+        // An image of the item, and a held image of the item before, come first.
+        s.cover = Cover::of("http://item", s.item_seq);
+        assert_eq!(Some(&"http://item".into()), s.image());
+        assert!(!s.shows_app_icon());
+        assert_eq!(Dirty::NONE, s.set_app_icon(None));
+        assert_eq!(Dirty::NONE, s.set_app_icon(Some(("tv".into(), icon))));
+        let item = s.item_seq;
+        s.cover = Cover::of("http://before", item - 1).with_hold(item, ArtworkHold::Loading);
+        assert_eq!(Some(&"http://before".into()), s.image());
+        s.cover = Cover::default();
+        assert_eq!(shown.as_ref(), s.image());
+
+        // Another app plays, then the app again: the change of the app tells that the image
+        // can have changed. The artwork of the item is not asked for again.
+        np.app = Some("music".into());
+        assert_eq!(Dirty::APP, s.update_now_playing(&np));
+        assert_eq!(None, s.image());
+        np.app = Some("tv".into());
+        assert_eq!(Dirty::APP, s.update_companion_now_playing(&np));
+        assert_eq!(shown.as_ref(), s.image());
+
+        // No playback state: no icon.
+        np.state = None;
+        assert!(s.update_now_playing(&np).any(Dirty::ARTWORK));
+        assert_eq!(None, s.image());
+        assert_eq!(Dirty::NONE, s.set_app_icon(None));
+    }
+
     #[tokio::test]
     async fn item_artwork() {
         let [a, b, x] = ["a", "b", "x"].map(crate::test_support::artwork);
@@ -2408,8 +2512,9 @@ mod tests {
                 one_of(&["http://cdn/a.jpg", "http://cdn/b.jpg"]),
                 one_of(&["one", "two"]),
                 prop::option::of(state),
+                one_of(&["tv", "music"]),
             )
-                .prop_map(|(title, artist, id, url, data, state)| {
+                .prop_map(|(title, artist, id, url, data, state, app)| {
                     let mut np = NowPlaying::default();
                     np.title = title.map(Into::into);
                     np.artist = artist.then(|| "Artist".into());
@@ -2417,6 +2522,7 @@ mod tests {
                     np.artwork_url = url.map(Into::into);
                     np.artwork_data = data.map(|d| bytes::Bytes::from_static(d.as_bytes()));
                     np.state = state;
+                    np.app = app.map(Into::into);
                     np
                 })
         }
@@ -2437,16 +2543,22 @@ mod tests {
             ShownArtwork::Url(format!("item {item}"))
         }
 
-        /// A change of the image to send is always reported. The hold of a fetch or load is
-        /// set only for an item that wants an image. The image of another item is sent only
+        /// A change of the image for the Remote is always reported: with [`Dirty::ARTWORK`],
+        /// or with [`Dirty::APP`] when the icon of the app comes or goes. A change of the
+        /// image of the item is always reported with [`Dirty::ARTWORK`]. The hold of a fetch or
+        /// load is set only for an item that wants an image. The image of another item is sent only
         /// with a hold, or for an MRP item that follows with the same artwork id.
         #[proptest]
         fn cover_rule(#[strategy(prop::collection::vec(op(), 1..40))] ops: Vec<Op>) {
-            let mut s = Snapshot::default();
+            let mut s = Snapshot {
+                app_icon: Some(("tv".into(), ShownArtwork::Url("icon".into()))),
+                ..Snapshot::default()
+            };
             // The image that the same artwork id carried on, and the item that got it.
             let mut carried: Option<(ShownArtwork, u32)> = None;
             for op in &ops {
                 let before = s.shown_artwork().cloned();
+                let image = s.image().cloned();
                 let (own, id, item) = (s.item_artwork().cloned(), s.artwork_id.clone(), s.item_seq);
                 let dirty = match op {
                     Op::Mrp(np) => s.update_now_playing(np),
@@ -2460,6 +2572,11 @@ mod tests {
                 prop_assert!(
                     before.as_ref() == shown || dirty.any(Dirty::ARTWORK),
                     "{op:?}: {before:?} -> {shown:?} with {dirty:?}"
+                );
+                prop_assert!(
+                    image.as_ref() == s.image() || dirty.any(Dirty::ARTWORK | Dirty::APP),
+                    "{op:?}: {image:?} -> {:?} with {dirty:?}",
+                    s.image()
                 );
                 prop_assert!(
                     s.artwork_hold() != Some(ArtworkHold::Loading) || s.artwork_fetch,

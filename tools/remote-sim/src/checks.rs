@@ -2865,6 +2865,36 @@ pub async fn app_icons(ctx: &mut Ctx) -> Check {
     ))
 }
 
+/// The app icon of the driver: with an item that has no artwork on the Apple TV, the media
+/// player shows an image that the driver serves. It skips when nothing plays, the item has
+/// artwork, or the second connection has no MRP. Only with `--only icon_fallback`. It sends nothing
+/// to the Apple TV.
+pub async fn icon_fallback(ctx: &mut Ctx) -> Check {
+    let state = ctx.client.text(&ctx.mp(), "state");
+    if !matches!(state.as_str(), "PLAYING" | "PAUSED" | "BUFFERING") {
+        return Err(Fail::skip(format!("no item shows (state {state})")));
+    }
+    if !has_mrp(ctx) {
+        return Err(Fail::skip("the second connection has no MRP"));
+    }
+    if device_has_artwork(ctx) {
+        return Err(Fail::skip("the item has artwork on the Apple TV"));
+    }
+    let url = wait_image(ctx, true).await?;
+    ensure!(!url.is_empty(), "no image for the item without artwork");
+    ensure!(
+        driver_artwork_base(ctx, &url).is_some(),
+        "the image is not served by the driver: {url}"
+    );
+    ensure!(
+        icon_shown(ctx),
+        "the driver log does not show the app icon as the newest image"
+    );
+    let note = fetch_artwork(ctx, &url).await?;
+    let source = ctx.client.text(&ctx.mp(), "source");
+    Ok(format!("app '{source}': {note}"))
+}
+
 /// Bundle ids that may be system apps of tvOS. Not checked: an id may not exist on the Apple TV.
 const LAUNCH_CANDIDATES: [&str; 10] = [
     "com.apple.TVSettings",
@@ -4479,6 +4509,10 @@ pub async fn artwork(ctx: &mut Ctx) -> Check {
         );
         return Err(Fail::skip("no artwork"));
     }
+    ensure_item_image(ctx).await?;
+    if icon_shown(ctx) {
+        return Err(Fail::skip("no artwork, the app icon shows"));
+    }
     fetch_artwork(ctx, &url).await
 }
 
@@ -4850,6 +4884,35 @@ async fn leave_screensaver(ctx: &mut Ctx) -> Result<(), Fail> {
     Ok(())
 }
 
+/// Driver log line when the media player shows the icon of the app for an item without an
+/// image.
+const APP_ICON_SHOWN: &str = "showing the app icon";
+
+/// Driver log lines when the media player shows an image of the item.
+const ITEM_IMAGE_SHOWN: [&str; 2] = ["artwork image: ", "artwork url: "];
+
+/// True if the newest image line of the driver log is the app icon.
+fn icon_shown(ctx: &Ctx) -> bool {
+    let log = driver_log(&ctx.driver, ctx.driver.log_start());
+    let icon = log.last_with(&[APP_ICON_SHOWN]);
+    icon.is_some() && icon > log.last_with(&ITEM_IMAGE_SHOWN)
+}
+
+/// Fails when the Apple TV has artwork for the item and the driver still shows the app icon
+/// after 5 s: the driver lost the image of the item. The icon can show until the image of a
+/// new item is loaded.
+async fn ensure_item_image(ctx: &mut Ctx) -> Result<(), Fail> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while icon_shown(ctx) && device_has_artwork(ctx) && Instant::now() < deadline {
+        ctx.client.listen_ms(200).await?;
+    }
+    ensure!(
+        !(icon_shown(ctx) && device_has_artwork(ctx)),
+        "the Apple TV has artwork, the driver shows the app icon"
+    );
+    Ok(())
+}
+
 /// Driver log line when the artwork cannot be fetched.
 const ARTWORK_FAILED: &str = "artwork failed";
 
@@ -4893,6 +4956,7 @@ pub async fn wake_artwork(ctx: &mut Ctx) -> Check {
     ensure!(failed.is_empty(), "{}", failed.join(" | "));
     let after = ctx.client.text(&mp, "media_image_url");
     ensure!(!after.is_empty(), "the image went away 2 s after it showed");
+    ensure_item_image(ctx).await?;
     let note = fetch_artwork(ctx, &after).await?;
     let later = if log.contains(ARTWORK_AT_MRP) {
         ", fetched after the MRP join"

@@ -18,6 +18,7 @@ their notes only on GitHub.
   it on for the remote entity and the media player.
 - A driver that does not run on the Remote, for example in Docker, can accept only clients that
   send the token that `UC_INTEGRATION_WEBSOCKET_TOKEN` sets.
+- When an item has no image, the media player shows the icon of the app that plays it.
 - New simple command `CAPTIONS_TOGGLE`: it turns captions on or off, like the captions button of
   the iPhone remote. Add the entities again to see it.
 

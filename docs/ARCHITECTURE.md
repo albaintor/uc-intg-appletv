@@ -102,6 +102,11 @@ flowchart LR
   gets the URL with the address that it is connected to. Each device actor has its own scope
   of the store (`device/actor/artwork.rs`). The artwork id of the Apple TV names an image, so
   the same image keeps its URL. The manager removes the images of a removed device.
+- App icons (`device/actor/app_icons.rs`): after an app list read, the actor reads the icon of
+  each app over Companion, one request at a time, when the list changed or the store lacks an
+  icon. The icons are kept images of the artwork store (folder `artwork/kept`, at most 10 MB,
+  apart from the 16 MB), named by bundle id. An item without an image shows the icon of its
+  app (`Snapshot::image`). The icon is never an image of the item.
 - `tools/remote-sim` runs the driver against a simulated Remote for tests.
 
 Stop: at Ctrl-C (SIGINT) or, on Unix, SIGTERM, the library closes each Remote connection with the

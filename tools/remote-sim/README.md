@@ -404,6 +404,13 @@ the app. It saves each image as `<bundle id>.png` in `test-results/app-icons/`. 
 bundle ids that only this walk or only the app list of the driver has. It passes when at least one
 image came and runs only with `--only app_icons`. It changes nothing on the Apple TV.
 
+`icon_fallback` checks the app icon of the driver. Start an item without artwork first, for
+example a live TV channel of an app that sends no image. It passes when the media player shows an
+image that the driver serves, the driver log names the app icon as the newest image, and a GET of
+the URL returns an image. It skips when nothing plays, the item has artwork on the Apple TV, or
+the second connection has no MRP. It runs only with `--only icon_fallback` and changes nothing on
+the Apple TV.
+
 `launch_unlisted` shows whether the Apple TV opens an app that its app list does not have. For
 each of some bundle ids that may be system apps, and each id of `--launch-ids`, that is not in the
 app list, it sends the launch over the second connection, asks if an app opened, and presses Home.

@@ -61,3 +61,4 @@ in force. See [docs/workflow.md](../workflow.md) and
 | [0028](0028-a-command-without-an-apple-tv-command-answers-ok.md) | A command without an Apple TV command answers OK and is logged | Accepted, supersedes part of 0011 and 0024 (501 for a command without an Apple TV command) |
 | [0029](0029-a-tag-without-release-notes-gets-no-docker-image.md) | A tag without release notes gets no Docker image | Accepted, supersedes part of 0020 (Docker image without release notes) |
 | [0030](0030-press-and-hold-of-the-media-player-uses-the-same-switch.md) | Press-and-hold of the media player uses the switch of the remote entity | Accepted, supersedes part of 0012 (which entity has the feature) |
+| [0031](0031-an-item-without-an-image-shows-the-icon-of-its-app.md) | An item without an image shows the icon of its app | Accepted |

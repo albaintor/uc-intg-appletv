@@ -239,9 +239,11 @@ press-and-hold off, and the driver logs a warning.
 The folder also holds `log_level.json` (a log level that was chosen in the setup). The cache files
 of the devices are in `UC_DATA_HOME`, and the images in its folder `artwork`. At the start, the
 driver moves cache files of earlier versions from `UC_CONFIG_HOME` to `UC_DATA_HOME`. The images
-that were not used for the longest time are removed at the size limit. A `config.json` that cannot
-be read, or that has a device without a valid identifier, key or pairing key (for example a key that
-does not belong to its identifier), is moved to `config.json.bad-<time>` with an error in the log.
+that were not used for the longest time are removed at the size limit. The app icons are in
+`artwork/kept` and take at most 10 MB more, on disk also when `UC_ARTWORK_CACHE_SIZE_MB` is `0`.
+A `config.json` that cannot be read, or that has a device without a valid identifier, key or
+pairing key (for example a key that does not belong to its identifier), is moved to
+`config.json.bad-<time>` with an error in the log.
 The time is in UTC, for example `20261219T101500Z`. Only the newest 3 of these files are kept. The
 driver then starts without devices. A device whose key an earlier device has is skipped. Another
 value of a device that cannot be used, for example an unknown _Siri protocol_ from a newer version,

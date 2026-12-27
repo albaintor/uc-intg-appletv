@@ -357,7 +357,7 @@ impl AppleTvActor {
         }
     }
 
-    fn apply_now_playing(&mut self, dirty: Dirty, ctx: &mut Ctx<Self>) -> Dirty {
+    pub(super) fn apply_now_playing(&mut self, dirty: Dirty, ctx: &mut Ctx<Self>) -> Dirty {
         // A fast forward or rewind ended on the device, for example at the end of the item.
         if self.seek.is_some()
             && dirty.any(Dirty::RATE)
@@ -381,6 +381,9 @@ impl AppleTvActor {
         if dirty.any(Dirty::ARTWORK) {
             // `dirty` already has the flag that `update_artwork` returns.
             self.update_artwork(ctx);
+        }
+        if dirty.any(Dirty::APP) {
+            self.lookup_app_icon(ctx, false);
         }
         // An item that waits for the first MRP value gets its fetch when the value is used.
         let dirty = dirty | self.fetch_artwork_if_wanted(ctx);
@@ -605,7 +608,7 @@ impl AppleTvActor {
             if act.companion_gen != companion_gen {
                 return;
             }
-            let apps_error = act.apply_apps(apps);
+            let apps_error = act.apply_apps(ctx, apps);
             let accounts_error = match accounts {
                 Ok(accounts) => {
                     let accounts = accounts
@@ -680,9 +683,10 @@ impl AppleTvActor {
         }
     }
 
-    /// Store the fetched apps. Returns the error, if the fetch failed.
+    /// Store the fetched apps, see [`Self::set_apps`]. Returns the error, if the fetch failed.
     fn apply_apps(
         &mut self,
+        ctx: &mut Ctx<Self>,
         result: Option<Result<Vec<ratv::companion::App>, ratv::Error>>,
     ) -> Option<ratv::Error> {
         match result {
@@ -695,16 +699,25 @@ impl AppleTvActor {
                         name: a.name,
                     })
                     .collect();
-                let dirty = self.s.set_apps(apps);
-                if !dirty.is_empty() {
-                    self.save_cache();
-                    self.emit(dirty);
-                }
+                self.set_apps(ctx, apps);
                 None
             }
             Some(Err(e)) => Some(e),
             None => None,
         }
+    }
+
+    /// Store the app list `apps` of the Apple TV, and read or remove app icons for it, see
+    /// [`Self::apps_read`].
+    pub(super) fn set_apps(&mut self, ctx: &mut Ctx<Self>, apps: Vec<AppInfo>) {
+        let gone = apps_gone(&self.s.apps, &apps);
+        let dirty = self.s.set_apps(apps);
+        let changed = !dirty.is_empty();
+        if changed {
+            self.save_cache();
+            self.emit(dirty);
+        }
+        self.apps_read(ctx, changed, gone);
     }
 
     fn save_cache(&self) {
@@ -714,6 +727,15 @@ impl AppleTvActor {
         };
         self.ctx.store.save_cache(self.key.clone(), cache);
     }
+}
+
+/// The bundle ids of `before` that `now` does not have.
+fn apps_gone(before: &[AppInfo], now: &[AppInfo]) -> Vec<String> {
+    let listed = |id: &str| now.iter().any(|a| a.bundle_id == id);
+    (before.iter())
+        .filter(|a| !listed(&a.bundle_id))
+        .map(|a| a.bundle_id.clone())
+        .collect()
 }
 
 /// `true` if a list fetched at `last` is old enough to fetch again. `None` means not fetched yet.
@@ -738,6 +760,25 @@ mod tests {
     use crate::device::actor::tests::{RunCtx, idle_actor, local};
     use crate::device::state::Power;
     use tokio::sync::watch;
+
+    /// The apps that left the app list: the icons of these apps are removed.
+    #[test]
+    fn apps_gone_are_those_only_in_the_list_before() {
+        let apps = |ids: &[&str]| -> Vec<AppInfo> {
+            (ids.iter())
+                .map(|&id| AppInfo {
+                    bundle_id: id.into(),
+                    name: id.to_uppercase(),
+                })
+                .collect()
+        };
+        let before = apps(&["a", "b", "c"]);
+        assert_eq!(vec!["a", "c"], apps_gone(&before, &apps(&["b", "d"])));
+        let none = Vec::<String>::new();
+        assert_eq!(none, apps_gone(&before, &before));
+        assert_eq!(none, apps_gone(&[], &before));
+        assert_eq!(vec!["a", "b", "c"], apps_gone(&before, &[]));
+    }
 
     /// The state that ratv keeps wins over a power read answer: an event that came before the
     /// answer reached the actor is as new or newer. Without a kept state, the answer counts.
