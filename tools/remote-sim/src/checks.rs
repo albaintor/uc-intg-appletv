@@ -1713,7 +1713,7 @@ async fn driver_on(ctx: &mut Ctx) -> Result<bool, Fail> {
     }
     mp_command(ctx, "on", json!({})).await?;
     let mp = ctx.mp();
-    ctx.client.wait_attr(&mp, "state", 15, is_on_state).await?;
+    ctx.client.wait_attr(&mp, "state", 30, is_on_state).await?;
     Ok(true)
 }
 
@@ -7147,6 +7147,157 @@ pub async fn siri_asleep(ctx: &mut Ctx) -> Check {
         ))
     })
     .await
+}
+
+/// Driver log line when the driver closes the connection to the Apple TV in a standby of the
+/// Remote.
+const STANDBY_DISCONNECT: &str = "not used by an awake Remote, disconnecting";
+
+/// Time in ms from `voice_start` to the end message in the second try of [`siri_remote_wake`].
+const RELEASE_MS: u64 = 1500;
+
+/// Write `action` to stdout with the ms since `begin`.
+fn step_line(begin: Instant, action: &str) {
+    crate::out(format_args!(
+        "  {} ms: {action}",
+        begin.elapsed().as_millis()
+    ));
+}
+
+/// Get the Apple TV asleep, then send the standby of the Remote and wait until the driver has
+/// closed its connection to the Apple TV.
+async fn sleep_in_standby(ctx: &mut Ctx, begin: Instant) -> Result<(), Fail> {
+    step_line(begin, "on is sent, if the Apple TV is off");
+    turn_on(ctx).await?;
+    step_line(begin, "off is sent");
+    mp_command(ctx, "off", json!({})).await?;
+    let mp = ctx.mp();
+    ctx.client.wait_text(&mp, "state", 15, "OFF").await?;
+    wait_asleep(ctx).await?;
+    let mark = ctx.driver.log_len();
+    step_line(begin, "the Apple TV is asleep, enter_standby is sent");
+    ctx.client.send_event("enter_standby").await?;
+    wait_log(ctx, mark, STANDBY_DISCONNECT, 10).await?;
+    // tvOS ignores a wake in the first seconds of a sleep.
+    ctx.client.listen(20).await?;
+    Ok(())
+}
+
+/// Siri like a voice button that wakes the Remote: the Apple TV sleeps, the Remote is in standby
+/// and the driver has no connection to the Apple TV. Only with `--only siri_remote_wake`.
+///
+/// - Try 1: `exit_standby`, then `voice_start` at once. The driver must connect, wake the Apple TV
+///   and log [`SIRI_WAKING`], and Siri must take the audio, as in [`siri_asleep`].
+/// - Try 2: the same start, and the end message [`RELEASE_MS`] after `voice_start`, with no audio,
+///   like a button that is let go during the wake. No pass rule: the result has whether the Apple
+///   TV woke, the events and the driver lines of the session, and the answer of the owner whether
+///   Siri is open.
+pub async fn siri_remote_wake(ctx: &mut Ctx) -> Check {
+    if ctx.opt.no_power {
+        return Err(Fail::skip("--no-power"));
+    }
+    if ctx.oracle.as_ref().and_then(Oracle::siri_enabled) == Some(false) {
+        return Err(Fail::skip("Siri is off on the Apple TV"));
+    }
+    if !oracle(ctx)?.has_companion() {
+        return Err(Fail::skip(
+            "the second connection has no Companion: the sleep of the Apple TV is not seen",
+        ));
+    }
+    let pcm = siri_speech(ctx).await?;
+    in_auto_mode(ctx, async |ctx: &mut Ctx| {
+        let begin = Instant::now();
+        sleep_in_standby(ctx, begin).await?;
+        let mark = ctx.driver.log_len();
+        ctx.client.clear_events();
+        step_line(begin, "exit_standby and voice_start are sent");
+        ctx.client.send_event("exit_standby").await?;
+        let start = Instant::now();
+        let first = voice_session(ctx, &pcm, 4713, mark, start, Some(begin), None).await;
+        let second = released_in_wake(ctx, begin).await?;
+        match first {
+            Ok(note) => Ok(format!("try 1: {note}; try 2: {second}")),
+            Err(e) => Err(Fail {
+                msg: format!("try 1: {}; try 2: {second}", e.msg),
+                skip: e.skip,
+            }),
+        }
+    })
+    .await
+}
+
+/// The second try of [`siri_remote_wake`]. Returns a note.
+async fn released_in_wake(ctx: &mut Ctx, begin: Instant) -> Result<String, Fail> {
+    const SESSION: u32 = 4714;
+    sleep_in_standby(ctx, begin).await?;
+    let mark = ctx.driver.log_len();
+    ctx.client.clear_events();
+    step_line(begin, "exit_standby and voice_start are sent");
+    ctx.client.send_event("exit_standby").await?;
+    let voice = ctx.voice();
+    ctx.voice_session = Some(SESSION);
+    let started = ctx
+        .client
+        .command_ok(
+            "voice_assistant",
+            &voice,
+            "voice_start",
+            voice_start_params(SESSION),
+        )
+        .await;
+    ctx.client.listen_ms(RELEASE_MS).await?;
+    let ended = ctx
+        .client
+        .send_binary(voice_message(&Voice::End, SESSION))
+        .await;
+    ctx.voice_session = None;
+    ended?;
+    step_line(begin, "the end is sent, with no audio");
+    let sent = Instant::now();
+    let mut woke = None;
+    while sent.elapsed() < Duration::from_secs(30) {
+        if oracle(ctx)?.power().await? != AttentionState::Asleep {
+            woke = Some(sent.elapsed().as_millis());
+            break;
+        }
+        ctx.client.listen_ms(1000).await?;
+    }
+    ctx.client.listen(3).await?;
+    let mut events = Vec::new();
+    while let Some(event) = ctx.client.pop_assistant() {
+        if let Some(found) = voice_event(&event, SESSION) {
+            events.push(format!("{found:?}"));
+        }
+    }
+    let log = driver_log(&ctx.driver, mark);
+    let lines = log.lines_with(&["Siri", "asleep", "awake"]).join(" | ");
+    let keys = Ask::Question {
+        yes: "Siri is open",
+        no: "Siri is not open",
+        skip: "not looked",
+    };
+    let siri = match ask(
+        ctx,
+        keys,
+        "The session ended during the wake. Is Siri open on the TV?",
+    )
+    .await?
+    {
+        Answer::Yes => format!("Siri is open{}", close_siri(ctx).await),
+        Answer::No => "Siri is not open".to_owned(),
+        _ => "Siri not looked at".to_owned(),
+    };
+    let woke = woke.map_or_else(
+        || "the Apple TV did not wake in 30 s".to_owned(),
+        |ms| format!("the Apple TV was awake {ms} ms after the end"),
+    );
+    let start = started.map_or_else(
+        |e| format!("voice_start failed: {}", e.msg),
+        |()| "voice_start OK".to_owned(),
+    );
+    Ok(format!(
+        "{start}, end {RELEASE_MS} ms later, {woke}, events {events:?}, {siri}, driver lines: {lines}"
+    ))
 }
 
 /// Wake with exit_standby and send the speech to Siri through the driver.

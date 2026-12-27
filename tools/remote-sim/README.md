@@ -451,6 +451,15 @@ notes the time from the address to the next setup page, then aborts the setup. T
 be the PIN page, so the Apple TV can show a PIN for a moment. It runs only with
 `--only setup_search` and skips without `--search-address`.
 
+`siri_remote_wake` tests Siri like a voice button that wakes the Remote, in the _Auto_ mode. The
+Apple TV sleeps, the Remote is in standby and the driver has no connection to the Apple TV. Try
+1 sends `exit_standby` and `voice_start` at once: the driver must connect, wake the Apple TV
+(`Apple TV is asleep, waking it`) and Siri must take the audio, as in `siri_asleep`. Try 2 has
+the same start and sends the end 1.5 s after `voice_start`, with no audio, like a button that is
+let go during the wake. Try 2 has no pass rule: the result has whether the Apple TV woke, the
+events and the driver lines of the session, and it asks you whether Siri is open. It writes each
+action with its time and runs only with `--only siri_remote_wake`.
+
 The driver log is in the folder that the run prints. Checks read only the log lines after the last
 driver start or after a point in their step. They look for texts only in lines of the driver itself,
 not in lines of ratv. `debug_log` also counts the debug lines of ratv. The `log` step reads the

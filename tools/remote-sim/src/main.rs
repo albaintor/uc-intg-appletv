@@ -7,7 +7,8 @@
 //! `atv_restart`, `conn_lost`, `wrong_creds`, `hold`, `hold_lost`, `hold_media_player`,
 //! `standby_run`, `unreachable`, `key_up_standby`, `key_up_awake`, `hold_pace`, `skip_ways`,
 //! `open_url`, `captions_toggle`, `app_icons`, `icon_fallback`, `launch_unlisted`,
-//! `now_playing_fields`, `mute_key` and `setup_search` run only when `--only` names them.
+//! `now_playing_fields`, `mute_key`, `setup_search` and `siri_remote_wake` run only when `--only`
+//! names them.
 //!
 //! The driver pairing comes from a `config.json` of the driver: the setup restores it as a
 //! backup. Values are compared with a second connection that has its own pairing, see
@@ -53,7 +54,7 @@ use std::time::{Duration, Instant};
 use ws::Client;
 
 /// All steps in the order of [`run`].
-const STEPS: [&str; 68] = [
+const STEPS: [&str; 69] = [
     "metadata",
     "setup_input",
     "setup",
@@ -120,6 +121,7 @@ const STEPS: [&str; 68] = [
     "now_playing_fields",
     "mute_key",
     "setup_search",
+    "siri_remote_wake",
     "restore_power",
     "log",
 ];
@@ -130,7 +132,7 @@ const BASE_STEPS: [&str; 3] = ["setup", "entities", "states"];
 const END_STEPS: [&str; 2] = ["restore_power", "log"];
 
 /// Steps that run only when `--only` names them.
-const OPT_IN_STEPS: [&str; 21] = [
+const OPT_IN_STEPS: [&str; 22] = [
     "third_party",
     "atv_restart",
     "conn_lost",
@@ -152,6 +154,7 @@ const OPT_IN_STEPS: [&str; 21] = [
     "now_playing_fields",
     "mute_key",
     "setup_search",
+    "siri_remote_wake",
 ];
 
 /// A step runs if `--only` is empty or names it, or if it is in [`BASE_STEPS`] or
@@ -1541,6 +1544,8 @@ async fn middle_steps(ctx: &mut Ctx) {
     ctx.step("mute_key", checks::mute_key).await;
     // Starts a pairing on the Apple TV, so only with `--only setup_search`.
     ctx.step("setup_search", checks::setup_search).await;
+    // Sleeps and wakes the Apple TV two times, so only with `--only siri_remote_wake`.
+    ctx.step("siri_remote_wake", checks::siri_remote_wake).await;
 }
 
 #[cfg(test)]
