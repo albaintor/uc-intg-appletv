@@ -41,7 +41,7 @@ Phase 4 is the fix for the result of task 3.2 (design.md, Decisions, 6).
 - [x] 4.4 `tools/remote-sim`: the step `mute_key` asks after each command whether the sound plays, and logs the wait of the driver after the wake; `tools/remote-sim/README.md`; `docs/ARCHITECTURE.md`; the spec delta
 - [x] 4.5 Run `openspec validate`, `cargo clippy --locked --all-targets -- -D warnings` and the touched tests, for the driver and for `tools/remote-sim`
 - [x] 4.6 Run the full check set of README.md, Development, once
-- [ ] 4.7 remote-sim with `--only mute_key` against an Apple TV with audio over HDMI-CEC, with the approval of the maintainer for the run: the first `mute_toggle` after the wake must stop the sound. Write the result and the waited time of the driver log line `mute_toggle: waited` into design.md. A wait of about 1 s or more is a new decision of the maintainer
+- [x] 4.7 remote-sim with `--only mute_key` against an Apple TV with audio over HDMI-CEC, with the approval of the maintainer for the run: the first `mute_toggle` after the wake must stop the sound. Write the result and the waited time of the driver log line `mute_toggle: waited` into design.md. A wait of about 1 s or more is a new decision of the maintainer
 
 ## Workflow follow-up
 

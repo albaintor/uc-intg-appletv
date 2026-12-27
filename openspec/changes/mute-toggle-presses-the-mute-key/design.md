@@ -289,3 +289,12 @@ state was the same after each command: `available` true, `capabilities` 1, `mute
   at a connection close. Not checked: which volume report turned the flag off, and how long
   after the connect the capabilities came.
 
+Second run of 2026-12-27 with the wait (task 4.7), same setup, dev build of the driver:
+
+- `mute` and `unmute` did nothing. `mute_toggle` two times and the Mute key two times turned
+  the sound off and on.
+- The first `mute_toggle` after the standby and the wake was planned as `[MuteToggle(true)]`,
+  0.2 ms after the line `MRP connected`. The driver waited 19 ms for the volume capabilities,
+  got capabilities 1 and pressed the Mute key. The sound went off. The second toggle was
+  planned as `[Press(Mute)]` and the sound came back.
+- The log line of the wait has the device name from the log span.
