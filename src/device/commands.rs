@@ -434,13 +434,11 @@ impl Call {
     }
 
     /// After [`ratv::Error::Closed`] nothing of the call was sent: a call of one message, see
-    /// [`Self::one_message`], or a press. The Apple TV gets both key events of a Companion press
-    /// or neither, and [`Sender::exec`] gives another error for a press that MRP may have sent
-    /// in part.
+    /// [`Self::one_message`], or a press. The Apple TV gets both key events of a press or
+    /// neither, over Companion and over MRP.
     ///
-    /// Check on each ratv update: `press` of the Companion client must queue its two events
-    /// together, `AppleTv::press` must use one protocol for a call, and an MRP send must give
-    /// `Closed` only on a closed connection.
+    /// Check on each ratv update: `press` of the Companion client and of the MRP client must
+    /// queue its two events together, and `AppleTv::press` must use one protocol for a call.
     pub const fn unsent_when_closed(&self) -> bool {
         self.one_message() || matches!(self, Self::Press(_))
     }
@@ -456,8 +454,7 @@ pub struct RunError {
 
 /// Run the calls in order, each one with `step`: [`Sender::exec`] for the device. Stops
 /// at the first error. On error, `unsent` is `true` only if the first call failed and sent
-/// nothing (see [`not_sent`]). `step` must not give [`ratv::Error::Closed`] for a press that
-/// may be sent in part, see [`Sender::exec`].
+/// nothing (see [`not_sent`]).
 pub async fn exec_all(
     calls: Vec<Call>,
     mut step: impl AsyncFnMut(Call) -> Result<(), ratv::Error>,
@@ -481,17 +478,6 @@ const fn not_sent(e: &ratv::Error, unsent_when_closed: bool) -> bool {
         ratv::Error::Closed => unsent_when_closed,
         _ => false,
     }
-}
-
-/// A press that failed with [`ratv::Error::Closed`] may have sent its key down: MRP was open
-/// before the press (`mrp_before`) and is closed after it (`mrp_after`).
-///
-/// Over MRP a press is two messages, and each fails with `Closed` only on a closed connection.
-/// A closed connection does not open again. So with MRP closed before the press, the key down
-/// was not sent, and with MRP open after it, the error came from Companion, which sends both
-/// key events or neither.
-const fn press_half_sent(mrp_before: bool, mrp_after: bool) -> bool {
-    mrp_before && !mrp_after
 }
 
 /// Runs calls on the handle of a device and keeps the key that a call holds down.
@@ -526,18 +512,7 @@ impl Sender {
             },
             Call::TurnOn => tv.turn_on().await,
             Call::TurnOff => tv.turn_off().await,
-            Call::Press(k) => {
-                let mrp_before = tv.is_open(Protocol::Mrp);
-                match tv.press(k).await {
-                    Err(ratv::Error::Closed)
-                        if press_half_sent(mrp_before, tv.is_open(Protocol::Mrp)) =>
-                    {
-                        // The error of a request that may have been sent, see `not_sent`.
-                        Err(ratv::Error::Disconnected)
-                    }
-                    result => result,
-                }
-            }
+            Call::Press(k) => tv.press(k).await,
             Call::Hold(k, d) => tv.hold(k, d).await,
             Call::PlayPause => tv.play_pause().await,
             Call::Play => tv.play().await,
@@ -720,17 +695,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_press_is_half_sent_only_when_mrp_closed_during_it() {
-        assert!(press_half_sent(true, false));
-        assert!(!press_half_sent(false, false), "the key down fails");
-        assert!(!press_half_sent(true, true), "the error is from Companion");
-        // A closed connection does not open again.
-        assert!(!press_half_sent(false, true));
-    }
-
     /// A press that is the first call and fails with `Closed` is unsent. It is not unsent with
-    /// `Disconnected`, the error of a press that may be sent in part, or as a later call.
+    /// `Disconnected`, the error of a press that may be sent, or as a later call.
     #[tokio::test]
     async fn a_closed_press_is_unsent_only_as_the_first_call() {
         let press = || Call::Press(Key::Up);
