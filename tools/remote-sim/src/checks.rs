@@ -3102,8 +3102,75 @@ pub async fn now_playing_fields(ctx: &mut Ctx) -> Check {
     Ok(p.lines.join("; "))
 }
 
-/// Log of [`skip_ways`], [`open_url`], [`captions_toggle`], [`app_icons`] and
-/// [`now_playing_fields`].
+/// What the Mute key does, for example while HDMI-CEC controls the volume. Control first: `mute`
+/// and `unmute` of the media player through the driver. Then `Key::Mute` two times over the
+/// second connection. After each command it logs the volume state of the second connection and
+/// asks whether the sound stopped or came back. It has no pass rule. Only with
+/// `--only mute_key`: it can leave the sound off.
+pub async fn mute_key(ctx: &mut Ctx) -> Check {
+    const KEY: &str = "Key::Mute";
+    if !terminal() {
+        return Err(Fail::skip(NO_TERMINAL));
+    }
+    if oracle_mrp(ctx)?.playback_state() != Some(PlaybackState::Playing) {
+        return Err(Fail::skip("nothing plays: the probe needs sound"));
+    }
+    let mut p = Probe {
+        name: "mute_key",
+        start: Instant::now(),
+        lines: Vec::new(),
+    };
+    p.note(format!("before: {}", volume_text(ctx)));
+    let stopped = ("the sound stopped", "the sound still plays");
+    let back = ("the sound came back", "the sound is still off");
+    for (command, question, (yes, no)) in [
+        ("mute", "Did the sound stop?", stopped),
+        ("unmute", "Did the sound come back?", back),
+        (KEY, "First press. Did the sound stop?", stopped),
+        (KEY, "Second press. Did the sound come back?", back),
+    ] {
+        let sent = if command == KEY {
+            sent_text(&oracle_mrp(ctx)?.press(ratv::Key::Mute).await)
+        } else {
+            let mp = ctx.mp();
+            let code = command_code(ctx, "media_player", &mp, command, json!({})).await?;
+            format!("code {code}")
+        };
+        p.note(format!("{command}: {sent}"));
+        ctx.client.listen(2).await?;
+        p.note(format!("2 s after {command}: {}", volume_text(ctx)));
+        let keys = Ask::Question {
+            yes,
+            no,
+            skip: SKIP_CHECK,
+        };
+        let text = format!("{command} was sent. {question}");
+        match ask(ctx, keys, &text).await? {
+            Answer::Yes => p.note(format!("{command}: {yes}")),
+            Answer::No => p.note(format!("{command}: {no}")),
+            other => {
+                p.note(format!("stopped: {}", other.not_done("not answered")));
+                break;
+            }
+        }
+    }
+    p.note("if the sound is still off, turn it on with your own remote".to_owned());
+    Ok(p.lines.join("; "))
+}
+
+/// Volume state on the second connection as text.
+fn volume_text(ctx: &Ctx) -> String {
+    match oracle_mrp(ctx).ok().and_then(MrpView::volume) {
+        Some(v) => format!(
+            "muted {:?}, level {:?}, available {:?}, capabilities {:?}",
+            v.muted, v.level, v.available, v.capabilities
+        ),
+        None => "no volume state".to_owned(),
+    }
+}
+
+/// Log of [`skip_ways`], [`open_url`], [`captions_toggle`], [`app_icons`],
+/// [`now_playing_fields`] and [`mute_key`].
 struct Probe {
     /// Step name at the start of each printed line.
     name: &'static str,

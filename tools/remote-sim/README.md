@@ -245,6 +245,7 @@ Some checks ask on the terminal:
 - To cut the network of this computer and to connect it again (`unreachable`).
 - To choose 1x on the TV when the speed is still not 1x at the end of the `speed`
   check.
+- Whether the sound stopped and came back after each mute command (`mute_key`).
 
 The prompt says what each key does. For the Siri question, s + Enter does not wait for the answer.
 The results file has the questions and the answers.
@@ -424,6 +425,13 @@ connection one time. It logs one line for each field that is set, with the bundl
 and the title of the item, and one line with the fields that are not set. It passes when now
 playing has an item. It skips when nothing plays or the second connection has no MRP. It runs only
 with `--only now_playing_fields` and changes nothing on the Apple TV.
+
+`mute_key` shows what the Mute key does, for example while HDMI-CEC controls the volume. Play an
+item with sound first. As a control, it sends `mute` and `unmute` of the media player through the
+driver. Then it presses the Mute key two times over the second connection. After each command it
+logs the volume state that the Apple TV reports and asks whether the sound stopped or came back.
+It logs each command with its time. It has no pass rule and runs only with `--only mute_key`. It
+can leave the sound off: turn it on with your own remote then.
 
 The driver log is in the folder that the run prints. Checks read only the log lines after the last
 driver start or after a point in their step. They look for texts only in lines of the driver itself,
