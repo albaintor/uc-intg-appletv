@@ -359,6 +359,14 @@ stay on one path (`Disconnect`).
 - Real Remote: folded into task 3.5 of `sdk-bump-ae9b67e` (a held button that wakes the Remote
   keeps its repeat), which runs in task 7.6 of `ratv-siri-asleep-and-endpoint`.
 - Nothing to migrate: no stored data changes.
+- Result of task 3.5, remote-sim, 2026-12-25 (the tvOS version was not noted): `suspended_wake`
+  passed: the standby was found with its end, the connection was kept and the repeat of the
+  wake ran. `quick_wake`, `siri_suspended` and `standby` passed.
+- Result of task 3.6, real Remote, 2026-12-27 (Remote 3, driver `0.0.4-pre05g96192d5`
+  installed on the Remote, which has this change, tvOS 27.3): a held Down button that woke the
+  Remote from standby kept its repeat. The log has 16 `cursor_down` commands in 2.3 s, the
+  first one 90 ms after the wake of the Remote, while the driver still connected MRP. The
+  maintainer saw the focus move.
 - Archive order: `ratv-siri-asleep-and-endpoint`, then `sdk-bump-ae9b67e`, then this change. The
   `remote-presence` delta modifies the requirement "A standby that has ended by the time the
   driver looks counts as a standby", which `sdk-bump-ae9b67e` adds; archive refuses it before.

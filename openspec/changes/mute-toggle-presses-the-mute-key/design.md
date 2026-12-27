@@ -298,3 +298,12 @@ Second run of 2026-12-27 with the wait (task 4.7), same setup, dev build of the 
   got capabilities 1 and pressed the Mute key. The sound went off. The second toggle was
   planned as `[Press(Mute)]` and the sound came back.
 - The log line of the wait has the device name from the log span.
+
+Real Remote, 2026-12-27 (task 3.3): Remote 3, driver `0.0.4-pre05g96192d5` installed on the
+Remote, tvOS 27.3, audio over HDMI-CEC.
+
+- The maintainer pressed mute two times; the sound went off and came back.
+- Both presses came as `mute_toggle`. The first one, right after a wake of the Remote, was
+  planned as `[MuteToggle(true)]`, waited 36 ms for the volume capabilities, got capabilities 1
+  and pressed the Mute key. The second one was planned as `[Press(Mute)]`.
+- Not noted: which control of the Remote sent each press. No `mute` or `unmute` command came.

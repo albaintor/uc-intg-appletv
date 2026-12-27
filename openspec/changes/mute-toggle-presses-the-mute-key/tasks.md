@@ -29,7 +29,7 @@ Phase 3 depends on phase 2 and needs the approval of the maintainer for the run.
 
 - [x] 3.1 remote-sim with `--only mute_key` against an Apple TV with audio over HDMI-CEC: the first `mute_toggle` stops the sound and the second brings it back. Write the result into design.md
 - [x] 3.2 In the same run, the first `mute_toggle` after a standby and a wake (this shows only the case of a first volume report without capabilities, not a driver start or an MRP close): note which call the driver planned (a press of the Mute key or set mute) and whether the sound stopped; then the second toggle. Write the result into design.md (Risks, the first risk). A fix for a toggle that set mute is a new decision of the maintainer (ADR 0019)
-- [ ] 3.3 On a real Remote with audio over HDMI-CEC: press mute on the media player widget and on a mapped button, and read the command name in the driver log (`mute_toggle`, `mute` or `unmute`). Write the result into design.md
+- [x] 3.3 On a real Remote with audio over HDMI-CEC: press mute on the media player widget and on a mapped button, and read the command name in the driver log (`mute_toggle`, `mute` or `unmute`). Write the result into design.md
 
 ## 4. The first toggle of a connection waits for the capabilities
 

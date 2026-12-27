@@ -182,6 +182,17 @@ Open points:
   at the new pin. remote-sim runs and one check on a real Remote by the maintainer (tasks.md,
   3.2 to 3.5).
 - Nothing to migrate: no stored data changes.
+- Result of task 3.5, real Remote, 2026-12-27 (Remote 3, driver `0.0.4-pre05g96192d5` installed
+  on the Remote, tvOS 27.3):
+  - The voice button woke the Remote from standby. `voice_start` came 0.3 s after the wake, the
+    driver had connected to the Apple TV in 311 ms, and the session started Siri. The log has
+    no `Siri session <id> not started: connection closed`. The session then got no audio from
+    the Remote and ended at the 15 s time limit of the Remote; the cause is in design.md of
+    `ratv-siri-asleep-and-endpoint` ("Results of the step on the real Remote").
+  - A held Down button that woke the Remote kept its repeat: 16 `cursor_down` commands in
+    2.3 s, the first one 90 ms after the wake. The maintainer saw the focus move.
+  - The maintainer says that the time of the standby does not matter, so "more than one
+    minute" in task 3.5 is not a condition of the test.
 
 ## Open Questions
 

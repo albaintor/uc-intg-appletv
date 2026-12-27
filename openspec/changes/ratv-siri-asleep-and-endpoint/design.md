@@ -551,9 +551,8 @@ Results of the device runs, tvOS 27.2.1, tools/remote-sim, all checks passed:
   passed: the Apple TV sent the signal without the registration, the note says
   `Siri ended the session after 1536 ms of 2240 ms of audio`, and the connect time did not
   change (Companion 34 and 48 ms, 52 and 36 ms at `a99f1fc`).
-- The step on the real Remote (task 7.6) is open. The sim step `siri_remote_wake` covers what
-  the driver does in it, see below. What the Remote shows, and what it sends for a button that
-  is let go early, still need the real Remote.
+- The step on the real Remote (task 7.6) ran on 2026-12-27, see "Results of the step on the
+  real Remote" below. The sim step `siri_remote_wake` covers what the driver does in it.
 
 Results of the sim step `siri_remote_wake`, 2026-12-27, tvOS 27.3, ratv `22809b4`. The Apple TV
 sleeps, the Remote is in standby and the driver has no connection to the Apple TV. Then the sim
@@ -570,6 +569,29 @@ sends `exit_standby` and `voice_start`:
   ended after 15 s with `Apple TV did not wake up in time for Siri`. ratv does not know the
   sleep start on a new connection, sends one Wake at once and tvOS ignores it. A wake retry is
   asked from ratv.
+
+Results of the step on the real Remote (task 7.6), 2026-12-27: Remote 3, driver
+`0.0.4-pre05g96192d5` installed on the Remote, tvOS 27.3, Siri mode Auto. The Apple TV slept and
+the Remote was in standby. The maintainer pressed the voice button, spoke at once and let the
+button go. Two tries, with the same result:
+
+- The Remote sends `timeout: Some(15)` in `voice_start`, so the library ends a session 15 s
+  after `voice_start`.
+- The driver woke the Apple TV in both tries: `Apple TV is asleep, waking it`, then
+  `Apple TV is awake after 5407 ms` and `Apple TV is awake after 8774 ms`. Siri started, and
+  the Remote got `ready` 5.4 s and 8.8 s after `voice_start` (the core of the Remote logged
+  `Voice command started`).
+- The Remote sent no audio and no end after `ready`: ratv logged `Siri released` with
+  `packets=0`. Siri was open on the TV with no question, for 9.6 s and 6.2 s. The session ended
+  at 15 s with `Timeout` and `the voice command took too long`.
+- So speech before `ready` is lost, and the Remote sends nothing for a button that is let go
+  before `ready`. Siri on a sleeping Apple TV works only when the user holds the button until
+  the Remote listens. The maintainer saw that the Remote seemed to wait; what it shows was not
+  noted.
+- With the Apple TV awake, in the same log: `ready` came 6 ms after `voice_start`, the audio
+  came (4 and 11 chunks) and both sessions finished.
+- The maintainer chose a follow-up change: for a sleeping Apple TV the driver sends `ready` at
+  once and keeps the audio until Siri has started.
 
 ## Open Questions
 
