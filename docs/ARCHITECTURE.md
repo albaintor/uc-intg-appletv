@@ -691,6 +691,11 @@ sequenceDiagram
   of a repeat or key hold that a `StandbyEnded` ended while it ran is not sent once more: no
   stop would end its repeat or its held key. A later stop changes this: the run is then sent
   once more, and its phase ends at once.
+- A key press that fails because the connection has closed counts as not sent: ratv queues
+  the key down and the key up of a Companion press together, so the Apple TV gets both or
+  neither. Over MRP a press is two messages. When MRP was open before the press and is closed
+  after it, the key down may be sent, and the press is not sent once more
+  (`press_half_sent` in `device/commands.rs`).
 - Shuffle and repeat that the app does not list are refused before the result, while MRP is open,
   now playing is known and no other command waits or runs. When nothing plays after Home, there
   is no list: the command is accepted and the error is only logged.

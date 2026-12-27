@@ -50,6 +50,8 @@ their notes only on GitHub.
 
 ### Fixed
 
+- A button press at the moment the connection to the Apple TV closes is no longer lost: it is
+  sent after the reconnect.
 - The setup no longer fails after the PIN for an Apple TV with unusual characters in its name
   or with a very long name.
 - An Apple TV without a usable identifier is no longer offered in the setup.

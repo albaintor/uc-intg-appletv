@@ -404,7 +404,8 @@ impl Call {
     /// The call sends one message to the device, so after [`ratv::Error::Closed`] nothing of it
     /// was sent. Presses, holds and calls that try another way after an error send more.
     /// `launch_app` sends its second request only after the device answered that it has no
-    /// handler for the first, so the first request opened nothing.
+    /// handler for the first, so the first request opened nothing. A press is unsent after
+    /// `Closed` for another reason, see [`Self::unsent_when_closed`].
     ///
     /// Check on each ratv update: the list must match what the ratv calls in [`Sender::exec`]
     /// send. The test helper `sends_one_message` names the ratv call of each entry, and the
@@ -431,6 +432,18 @@ impl Call {
             _ => false,
         }
     }
+
+    /// After [`ratv::Error::Closed`] nothing of the call was sent: a call of one message, see
+    /// [`Self::one_message`], or a press. The Apple TV gets both key events of a Companion press
+    /// or neither, and [`Sender::exec`] gives another error for a press that MRP may have sent
+    /// in part.
+    ///
+    /// Check on each ratv update: `press` of the Companion client must queue its two events
+    /// together, `AppleTv::press` must use one protocol for a call, and an MRP send must give
+    /// `Closed` only on a closed connection.
+    pub const fn unsent_when_closed(&self) -> bool {
+        self.one_message() || matches!(self, Self::Press(_))
+    }
 }
 
 /// Error of a run of calls.
@@ -443,15 +456,16 @@ pub struct RunError {
 
 /// Run the calls in order, each one with `step`: [`Sender::exec`] for the device. Stops
 /// at the first error. On error, `unsent` is `true` only if the first call failed and sent
-/// nothing (see [`not_sent`]).
+/// nothing (see [`not_sent`]). `step` must not give [`ratv::Error::Closed`] for a press that
+/// may be sent in part, see [`Sender::exec`].
 pub async fn exec_all(
     calls: Vec<Call>,
     mut step: impl AsyncFnMut(Call) -> Result<(), ratv::Error>,
 ) -> Result<(), RunError> {
     for (i, call) in calls.into_iter().enumerate() {
-        let one_message = call.one_message();
+        let unsent_when_closed = call.unsent_when_closed();
         if let Err(error) = step(call).await {
-            let unsent = i == 0 && not_sent(&error, one_message);
+            let unsent = i == 0 && not_sent(&error, unsent_when_closed);
             return Err(RunError { error, unsent });
         }
     }
@@ -459,13 +473,25 @@ pub async fn exec_all(
 }
 
 /// Nothing of a call was sent and a new connection can help: it had no connection, or the
-/// connection was closed before its only message was sent.
-const fn not_sent(e: &ratv::Error, one_message: bool) -> bool {
+/// connection was closed before the call sent a message (`unsent_when_closed`, see
+/// [`Call::unsent_when_closed`]).
+const fn not_sent(e: &ratv::Error, unsent_when_closed: bool) -> bool {
     match e {
         ratv::Error::NotConnected(_) => true,
-        ratv::Error::Closed => one_message,
+        ratv::Error::Closed => unsent_when_closed,
         _ => false,
     }
+}
+
+/// A press that failed with [`ratv::Error::Closed`] may have sent its key down: MRP was open
+/// before the press (`mrp_before`) and is closed after it (`mrp_after`).
+///
+/// Over MRP a press is two messages, and each fails with `Closed` only on a closed connection.
+/// A closed connection does not open again. So with MRP closed before the press, the key down
+/// was not sent, and with MRP open after it, the error came from Companion, which sends both
+/// key events or neither.
+const fn press_half_sent(mrp_before: bool, mrp_after: bool) -> bool {
+    mrp_before && !mrp_after
 }
 
 /// Runs calls on the handle of a device and keeps the key that a call holds down.
@@ -500,7 +526,18 @@ impl Sender {
             },
             Call::TurnOn => tv.turn_on().await,
             Call::TurnOff => tv.turn_off().await,
-            Call::Press(k) => tv.press(k).await,
+            Call::Press(k) => {
+                let mrp_before = tv.is_open(Protocol::Mrp);
+                match tv.press(k).await {
+                    Err(ratv::Error::Closed)
+                        if press_half_sent(mrp_before, tv.is_open(Protocol::Mrp)) =>
+                    {
+                        // The error of a request that may have been sent, see `not_sent`.
+                        Err(ratv::Error::Disconnected)
+                    }
+                    result => result,
+                }
+            }
             Call::Hold(k, d) => tv.hold(k, d).await,
             Call::PlayPause => tv.play_pause().await,
             Call::Play => tv.play().await,
@@ -640,7 +677,7 @@ mod tests {
         assert!(not_sent(&closed, true));
         assert!(
             !not_sent(&closed, false),
-            "a press can have sent its key down"
+            "a hold can have sent its key down"
         );
         for e in [
             ratv::Error::Disconnected,
@@ -663,6 +700,61 @@ mod tests {
         ] {
             assert!(!call.one_message(), "{call:?}");
         }
+    }
+
+    #[test]
+    fn a_press_is_unsent_when_closed() {
+        assert!(Call::Press(Key::Select).unsent_when_closed());
+        assert!(Call::KeyDown(Key::Select).unsent_when_closed());
+        assert!(Call::Volume(0.5, Vec::new()).unsent_when_closed());
+        for call in [
+            Call::Hold(Key::Select, Duration::from_secs(1)),
+            Call::ControlCenter,
+            Call::AppSwitcher,
+            Call::ContextMenu,
+            Call::TurnOn,
+            Call::PlayPause,
+            Call::Volume(0.5, vec!["uid".into()]),
+        ] {
+            assert!(!call.unsent_when_closed(), "{call:?}");
+        }
+    }
+
+    #[test]
+    fn a_press_is_half_sent_only_when_mrp_closed_during_it() {
+        assert!(press_half_sent(true, false));
+        assert!(!press_half_sent(false, false), "the key down fails");
+        assert!(!press_half_sent(true, true), "the error is from Companion");
+        // A closed connection does not open again.
+        assert!(!press_half_sent(false, true));
+    }
+
+    /// A press that is the first call and fails with `Closed` is unsent. It is not unsent with
+    /// `Disconnected`, the error of a press that may be sent in part, or as a later call.
+    #[tokio::test]
+    async fn a_closed_press_is_unsent_only_as_the_first_call() {
+        let press = || Call::Press(Key::Up);
+        let fails = |error: fn() -> ratv::Error| {
+            async move |call: Call| {
+                if call == Call::Press(Key::Up) {
+                    Err(error())
+                } else {
+                    Ok(())
+                }
+            }
+        };
+        let end = exec_all(vec![press()], fails(|| ratv::Error::Closed)).await;
+        assert!(end.expect_err("the press fails").unsent);
+
+        let end = exec_all(vec![press()], fails(|| ratv::Error::Disconnected)).await;
+        assert!(!end.expect_err("the press fails").unsent);
+
+        let calls = vec![Call::Press(Key::Down), press()];
+        let end = exec_all(calls, fails(|| ratv::Error::Closed)).await;
+        assert!(
+            !end.expect_err("the press fails").unsent,
+            "the first press was sent"
+        );
     }
 
     /// Check on each ratv update. `true`: the ratv call in [`Sender::exec`] sends one message and
