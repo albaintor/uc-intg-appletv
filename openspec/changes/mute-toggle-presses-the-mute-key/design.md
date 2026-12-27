@@ -64,10 +64,11 @@ audio over HDMI-CEC:
 ## Goals / Non-Goals
 
 Goals: with volume capabilities that lack the mute flag, the mute toggle of both entities
-changes the sound, and the Remote gets no mute state that the Apple TV cannot report.
+changes the sound, also as the first command of a new connection, and the Remote gets no mute
+state that the Apple TV cannot report.
 
-Non-Goals: a change of `mute` and `unmute`; a change with unknown capabilities or with the mute
-flag; a mute state that the driver keeps itself; a way to read the real mute state of the TV or
+Non-Goals: a change of `mute` and `unmute`; a change with the mute flag, or with capabilities
+that stay unknown; a mute state that the driver keeps itself; a way to read the real mute state of the TV or
 receiver; a change of the volume features or of the volume control sensor.
 
 ## Decisions
@@ -136,20 +137,94 @@ The state check of the sim compares `muted` of the media player with the Apple T
 this out while the capabilities of the second connection are known and lack the mute flag: the
 driver sends no `muted` then.
 
+### 6. The first mute toggle of a connection waits for the volume capabilities
+
+The device run showed a `mute_toggle` that was planned before the capabilities were known
+(Device runs, task 3.2). The maintainer chose on 2026-12-27: such a toggle waits for the first
+capabilities, at most 1 s, and then decides. Capabilities without the mute flag: one press of
+the Mute key. Else: set mute, as before. If a device shows that the wait takes about 1 s or
+more, the maintainer chooses another fix. So the wait writes one debug log line with its time
+and its choice: `mute_toggle: waited <n> ms for the volume capabilities, got <capabilities>:
+press the Mute key`, or `: set mute` at the end. The line has no device name: the code that
+runs a call does not know it. It follows the line with the planned calls.
+
+Where the wait runs:
+
+- The plan is made in the actor, which must not wait. The calls run in `Sender::exec`, in a
+  spawned future that has the ratv handle. So the wait is in a call of its own,
+  `Call::MuteToggle(bool)`, with the value for set mute. `Sender::exec` runs it with
+  `mute_key_after_wait`: it reads the volume channel of the open MRP client, waits at most
+  `CAPABILITIES_WAIT` (1 s) until the channel has capabilities, and then presses `Key::Mute`
+  or calls `set_muted`. ratv waits for the volume state in the same way
+  (`check_volume`, `crates/ratv/src/apple_tv.rs`).
+- The call reads the channel, not the snapshot. So capabilities that the channel has, but that
+  the actor has not copied yet, count. With known capabilities the call decides at once.
+
+When the plan uses the call:
+
+- `Planner::plan` gives `Call::MuteToggle` for `Action::MuteToggle` when `Snapshot::mute_key`
+  is false and `Planner::volume_due` is true. The order of the rules is: the Mute key rule
+  (press, no wait), then `volume_due` (the call that waits), then set mute.
+- The actor sets `volume_due` (`AppleTvActor::volume_due`): the handle has a volume channel,
+  and got it less than `FIRST_STATE_WAIT` (1 s) ago (`volume_at`, set in `on_connected`). The
+  actor has a volume channel only while MRP is open.
+- Without MRP there is no volume channel, so the plan is `Call::Mute` and nothing waits, as
+  before. When MRP closes between the plan and the run, the call does not wait and sets mute,
+  which fails as before.
+- The time limit of `volume_due` is there for an Apple TV that never reports capabilities:
+  without it, each toggle would wait 1 s. Not checked: whether such an Apple TV exists. After
+  that time the actor uses the volume state as it is also for the attributes
+  (`first_state_wait`).
+- A flag that is kept from the connection before (decision 2) still gives a press at once.
+
+What stays the same:
+
+- The value for set mute is `self.muted != Some(true)`, as for `Call::Mute`, and a later toggle
+  of the same command sees it. `Expect::from_calls` reads the value of both calls, so
+  `expected_mute` is set as before when the call sets mute. After a press of the Mute key the
+  value is not read: the Mute key rule is on then, and each volume report, each close and an
+  MRP close clear it.
+- `Call::one_message` is false for the call: it can be a press. `Call::unsent_when_closed` is
+  true: the wait sends nothing, set mute is one message, and a press is unsent after `Closed`
+  (decision 4). So a first call that fails with `Closed` is sent again, and planned again.
+- A held `mute_toggle` runs once (`HoldKind::Once`), so no repeat sends the call again. In a
+  sequence or with a repeat count, each toggle is its own call. `Sender` lets only the first
+  one wait, so a command waits at most 1 s.
+- The wait holds the command lock like every running command, and the actor is not blocked.
+  1 s is less than the 5 s that ratv waits for an answer, than `DISCONNECT_WAIT` (2 s) and
+  than `COMMAND_MAX_WAIT` (10 s). `set_muted` of ratv waits for the volume state until 1 s
+  after the MRP connect. After a full wait of the driver, that time is over.
+
+Alternatives:
+
+- The actor waits before it plans. Rejected: the actor would need a new waiting state for a
+  command, next to the wait for the connect and for the MRP join.
+- The snapshot keeps "capabilities not known" as a third state. Rejected: the plan would still
+  need to know whether MRP is open, and the snapshot can be older than the channel.
+- Every mute toggle is the new call. Rejected: the plan and its log line would change for
+  every Apple TV, also where nothing is wrong.
+
 ### Bounds
 
-None. One flag of the snapshot.
+One flag of the snapshot. A command waits at most 1 s (`CAPABILITIES_WAIT`) for the volume
+capabilities, and only when it is planned in the first second (`FIRST_STATE_WAIT`) after the
+handle got its volume channel.
 
 ## Risks / Trade-offs
 
 - [The first `mute_toggle` on a new connection is planned before the volume capabilities are
   read, so it sets mute and the sound does not change. Example: the mute button pressed on a
-  sleeping Remote] → Open. After a connection close the flag of the connection before is kept
-  (decision 2), so the case needs a first connect after a driver start, an MRP close, or a
-  first volume report without capabilities. Not seen on a device. Task 3.2 runs a standby and a
-  wake, so it shows only the case of a first volume report without capabilities. The first
-  connect after a driver start and an MRP close stay not checked. A fix waits for a device
-  result (ADR 0019).
+  sleeping Remote] → Seen on a device (Device runs, task 3.2). Handled by decision 6: the
+  toggle waits for the capabilities. Not checked on a device: the fix, and how long the wait
+  takes (task 4.7). The first connect after a driver start and an MRP close use the same code
+  and stay not checked on a device.
+- [The capabilities come later than 1 s after the toggle, or later than 1 s after the handle
+  got its volume channel] → The toggle sets mute, and the sound does not change with HDMI-CEC.
+  The debug log line shows the wait. The maintainer then chooses another fix. Not checked: the
+  time on a device (task 4.7).
+- [An Apple TV that can set mute gets a `mute_toggle` in the first second of a connection] →
+  The toggle waits until the capabilities come, at most 1 s, and then sets mute. Not checked:
+  how long that takes on a device.
 - [The Apple TV reports `muted` before it reports the capabilities] → The driver sends that
   `muted` to the Remote, and the Remote keeps it. The same can happen at each new connection:
   a volume report without capabilities ends the rule until the capabilities come. Not checked:
@@ -186,12 +261,31 @@ Failure Mode Analysis (the connection to the Apple TV and its reconnect):
 Verification target: unit tests (default features) for the plan with and without the mute flag
 and with unknown capabilities, for `mute` and `unmute`, for the flag (volume reports, a close
 and an MRP close) and for the attribute (left out while the rule holds, sent when it does
-not). Then one run of the sim step `mute_key` against an Apple TV with audio over HDMI-CEC,
+not), and for the wait (the plan with and without `volume_due`, known capabilities, capabilities
+that come in the wait, none in the wait, a closed channel). Then one run of the sim step `mute_key` against an Apple TV with audio over HDMI-CEC,
 with the approval of the maintainer: the first `mute_toggle` stops the sound and the second
 brings it back; the same for the first `mute_toggle` after a wake of the Remote, where the log
 shows which call was planned. No stored data changes. A rollback reverts the commit.
 
 ## Open Questions
 
-- Does the first `mute_toggle` after a connect need a fix (Risks, the first risk)? Task 3.2
-  gives the device evidence. It blocks no task of phases 1 and 2.
+- Does the first `mute_toggle` after a connect need a fix (Risks, the first risk)? Answered by
+  task 3.2: yes. Decision 6 is the fix.
+- Is the wait of decision 6 short enough on a device? Task 4.7 gives the time. It blocks no
+  other task.
+
+## Device runs
+
+Run of 2026-12-27, remote-sim `--only mute_key`, tvOS 27.3, audio over HDMI-CEC. The volume
+state was the same after each command: `available` true, `capabilities` 1, `muted` false.
+
+- Task 3.1: `mute_toggle` through the driver stopped the sound, and the second `mute_toggle`
+  brought it back. `mute` and `unmute` did nothing, as in the probe.
+- Task 3.2: the risk is real. `mute_toggle` was sent 4 ms after `exit_standby`; the full
+  connect came 212 ms after `exit_standby`. The driver planned `[Mute(true)]`, and the sound
+  kept playing. The driver log of the run has the plan 65 microseconds after its line
+  `MRP connected`. The second `mute_toggle`, 7 s later, was planned as `[Press(Mute)]`. So the
+  rule was off when the first command after the connect was planned, although the flag is kept
+  at a connection close. Not checked: which volume report turned the flag off, and how long
+  after the connect the capabilities came.
+

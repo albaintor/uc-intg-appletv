@@ -32,7 +32,7 @@ use tokio_stream::wrappers::BroadcastStream;
 /// Companion connects in about 30 ms, so a longer time means that a step stalled.
 const COMPANION_HEAD_START: Duration = STALL_TIMEOUT;
 /// Longest wait for the first now playing and volume state after a connect.
-const FIRST_STATE_WAIT: Duration = Duration::from_secs(1);
+pub(super) const FIRST_STATE_WAIT: Duration = Duration::from_secs(1);
 
 /// How [`AppleTvActor::on_connected`] got its handle.
 #[derive(Clone, Copy)]
@@ -319,6 +319,7 @@ impl AppleTvActor {
             );
             replace_handle(ctx, &mut self.timers.volume, h);
             self.volume = Some(rx);
+            self.volume_at = Some(now);
         }
         // The stream of a kept Companion still runs.
         if !keep_companion && let Some(companion) = tv.companion() {

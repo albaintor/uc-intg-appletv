@@ -13,8 +13,11 @@ reports `muted` false also while the sound is off (design.md, Context).
   the media player and `MUTE_TOGGLE` of the remote entity press the Mute key one time.
 - `mute` and `unmute` stay as they are. With unknown capabilities, or with the mute flag,
   `mute_toggle` stays as it is.
-- In that case the media player sends no `muted` attribute: the Apple TV cannot report the mute
-  state, and the driver does not guess it. The Remote keeps what it has.
+- On a new connection, the capabilities come a short time after the connect. A `mute_toggle`
+  in that time waits at most 1 s for them, and then presses the Mute key or sets mute.
+- With capabilities that lack the mute flag, the media player sends no `muted` attribute: the
+  Apple TV cannot report the mute state, and the driver does not guess it. The Remote keeps
+  what it has.
 - ADR 0032 supersedes ADR 0014: it keeps its decisions and adds these two.
 
 ## Capabilities
@@ -42,7 +45,8 @@ None.
 - No work in `ucr-integration` or `ratv`: ratv `22809b4` has `Key::Mute` and
   `Volume::capabilities`. No new dependency.
 - Code: `src/device/state.rs`, `src/device/commands.rs`, `src/entities/media_player.rs`,
-  `src/device/actor/connect.rs` (a test only), `tools/remote-sim/src/checks.rs` (the `mute_key`
+  `src/device/actor/connect.rs`, `src/device/actor/run.rs` and `src/device/actor/mod.rs` (the
+  wait of the first toggle), `tools/remote-sim/src/checks.rs` (the `mute_key`
   step also sends `mute_toggle`; the state check leaves `muted` out in that case).
 - Docs: `README.md`, `docs/ARCHITECTURE.md`, `CHANGELOG.md`, `tools/remote-sim/README.md`,
   `docs/adr/0032-mute-toggle-presses-the-mute-key-when-the-apple-tv-cannot-set-mute.md`,

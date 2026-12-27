@@ -248,7 +248,7 @@ Some checks ask on the terminal:
 - To cut the network of this computer and to connect it again (`unreachable`).
 - To choose 1x on the TV when the speed is still not 1x at the end of the `speed`
   check.
-- Whether the sound stopped and came back after each mute command (`mute_key`).
+- Whether the sound plays after each mute command (`mute_key`).
 
 The prompt says what each key does. For the Siri question, s + Enter does not wait for the answer.
 The results file has the questions and the answers.
@@ -433,11 +433,11 @@ with `--only now_playing_fields` and changes nothing on the Apple TV.
 item with sound first. As a control, it sends `mute` and `unmute` of the media player through the
 driver. Then it sends `mute_toggle` two times through the driver, and presses the Mute key two
 times over the second connection. After each command it logs the volume state that the Apple TV
-reports, and asks whether the sound stopped or came back. Last, it checks the first `mute_toggle`
-on a new connection: it sends `enter_standby`, so the driver closes its connection, then
-`exit_standby` and `mute_toggle` at once, and one more `mute_toggle`. For both it logs the calls
-that the driver planned, from the driver log, and asks about the sound. It logs each command with
-its time. It has no pass rule and runs only with `--only mute_key`. It can leave the sound off:
+reports, and asks whether the sound plays now: yes when it plays, no when it is off. Last, it
+checks the first `mute_toggle` on a new connection: it sends `enter_standby`, so the driver closes
+its connection, then `exit_standby` and `mute_toggle` at once, and one more `mute_toggle`. For
+both it logs the calls that the driver planned, and how long the driver waited for the volume
+capabilities, from the driver log, and asks about the sound. It logs each command with its time. It has no pass rule and runs only with `--only mute_key`. It can leave the sound off:
 turn it on with your own remote then.
 
 The driver log is in the folder that the run prints. Checks read only the log lines after the last

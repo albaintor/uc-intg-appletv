@@ -9,16 +9,21 @@ use crate::entities::media_player::{Action, SelectOp, Swipe};
 use crate::entities::{SelectKind, select};
 use crate::errors::ServiceError;
 use crate::logging::RemoteText;
+use log::debug;
 use ratv::mrp::{
-    Command, LanguageOption, NowPlaying, RepeatMode, ShuffleMode, SubtitleState, language_index,
-    listed, skip_interval, subtitle_state,
+    Command, LanguageOption, NowPlaying, RepeatMode, ShuffleMode, SubtitleState, Volume,
+    VolumeCapabilities, language_index, listed, skip_interval, subtitle_state,
 };
 use ratv::{AppleTv, Key, KeyHold, Protocol};
 use std::ops::Deref;
 use std::time::Duration;
+use tokio::sync::watch;
+use tokio::time::{Instant, timeout};
 
 /// Time for a swipe.
 const SWIPE_TIME: Duration = Duration::from_millis(200);
+/// Longest wait of a [`Call::MuteToggle`] for the volume capabilities.
+const CAPABILITIES_WAIT: Duration = Duration::from_secs(1);
 
 /// Active fast forward or rewind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,6 +61,10 @@ pub enum Call {
     /// Level from 0.0 to 1.0, and other outputs that get the same level.
     Volume(f32, Vec<String>),
     Mute(bool),
+    /// A mute toggle while the first volume capabilities of the connection can still come:
+    /// wait for them, then press the Mute key, or set mute to the value, see
+    /// [`mute_key_after_wait`].
+    MuteToggle(bool),
     Repeat(RepeatMode),
     Shuffle(ShuffleMode),
     Swipe(Swipe),
@@ -85,6 +94,9 @@ pub struct Planner<'a> {
     /// Power and mute for toggles: the last set values until the device reports them.
     pub power: Power,
     pub muted: Option<bool>,
+    /// The first volume capabilities of the connection can still come, so a mute toggle waits
+    /// for them.
+    pub volume_due: bool,
 }
 
 impl Planner<'_> {
@@ -149,6 +161,7 @@ impl Planner<'_> {
             Action::VolumeDown => Call::Press(Key::VolumeDown),
             // The Apple TV cannot set mute: the Mute key toggles it.
             Action::MuteToggle if s.mute_key => Call::Press(Key::Mute),
+            Action::MuteToggle if self.volume_due => Call::MuteToggle(self.muted != Some(true)),
             Action::MuteToggle => Call::Mute(self.muted != Some(true)),
             Action::Mute(m) => Call::Mute(*m),
             Action::Repeat(m) => Call::Repeat(*m),
@@ -221,7 +234,7 @@ impl Planner<'_> {
         match call {
             Call::TurnOn => self.power = Power::On,
             Call::TurnOff => self.power = Power::Off,
-            Call::Mute(m) => self.muted = Some(m),
+            Call::Mute(m) | Call::MuteToggle(m) => self.muted = Some(m),
             _ => {}
         }
         out.push(call);
@@ -437,12 +450,13 @@ impl Call {
 
     /// After [`ratv::Error::Closed`] nothing of the call was sent: a call of one message, see
     /// [`Self::one_message`], or a press. The Apple TV gets both key events of a press or
-    /// neither, over Companion and over MRP.
+    /// neither, over Companion and over MRP. A [`Self::MuteToggle`] sends a press or the one
+    /// message of set mute, and its wait sends nothing.
     ///
     /// Check on each ratv update: `press` of the Companion client and of the MRP client must
     /// queue its two events together, and `AppleTv::press` must use one protocol for a call.
     pub const fn unsent_when_closed(&self) -> bool {
-        self.one_message() || matches!(self, Self::Press(_))
+        self.one_message() || matches!(self, Self::Press(_) | Self::MuteToggle(_))
     }
 }
 
@@ -489,11 +503,18 @@ pub struct Sender {
     tv: AppleTv,
     /// The key of the last [`Call::KeyDown`], until [`Call::KeyUp`] releases it.
     key: Option<KeyHold>,
+    /// A [`Call::MuteToggle`] has waited for the volume capabilities. The next one does not
+    /// wait, so all calls of a command wait at most [`CAPABILITIES_WAIT`].
+    waited: bool,
 }
 
 impl Sender {
     pub const fn new(tv: AppleTv) -> Self {
-        Self { tv, key: None }
+        Self {
+            tv,
+            key: None,
+            waited: false,
+        }
     }
 
     /// Run one call.
@@ -541,6 +562,23 @@ impl Sender {
                 Ok(())
             }
             Call::Mute(m) => tv.set_muted(m).await,
+            Call::MuteToggle(m) => {
+                // `volume()` of the handle also returns the channel of a closed MRP client.
+                let volume = tv
+                    .mrp()
+                    .filter(|c| c.is_connected())
+                    .map(ratv::mrp::Client::volume);
+                let limit = if std::mem::replace(&mut self.waited, true) {
+                    Duration::ZERO
+                } else {
+                    CAPABILITIES_WAIT
+                };
+                if mute_key_after_wait(volume, limit).await {
+                    tv.press(Key::Mute).await
+                } else {
+                    tv.set_muted(m).await
+                }
+            }
             Call::Repeat(m) => tv.set_repeat(m).await,
             Call::Shuffle(m) => tv.set_shuffle(m).await,
             Call::Swipe(d) => {
@@ -576,6 +614,34 @@ impl Sender {
     }
 }
 
+/// The choice of a [`Call::MuteToggle`]. Waits at most `limit` until `volume` has the volume
+/// capabilities, and logs the time. `true`: they lack the mute flag, so the Mute key toggles the
+/// mute, as with [`Snapshot::mute_key`]. `false`: set mute. This is also the choice without
+/// capabilities after the wait, and without `volume`: MRP is not open.
+async fn mute_key_after_wait(volume: Option<watch::Receiver<Volume>>, limit: Duration) -> bool {
+    let Some(mut volume) = volume else {
+        return false;
+    };
+    let start = Instant::now();
+    let known = volume.wait_for(|v| v.capabilities.is_some());
+    // No value: the time is over, or MRP closed.
+    let capabilities = match timeout(limit, known).await {
+        Ok(Ok(v)) => v.capabilities,
+        _ => None,
+    };
+    let key = capabilities.is_some_and(|c| !c.contains(VolumeCapabilities::MUTE));
+    debug!(
+        "mute_toggle: waited {} ms for the volume capabilities, got {capabilities:?}: {}",
+        start.elapsed().as_millis(),
+        if key {
+            "press the Mute key"
+        } else {
+            "set mute"
+        }
+    );
+    key
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -587,6 +653,7 @@ mod tests {
             seek,
             power: s.power,
             muted: s.muted,
+            volume_due: false,
         };
         let mut out = Vec::new();
         for a in actions {
@@ -682,6 +749,7 @@ mod tests {
     #[test]
     fn a_press_is_unsent_when_closed() {
         assert!(Call::Press(Key::Select).unsent_when_closed());
+        assert!(Call::MuteToggle(true).unsent_when_closed());
         assert!(Call::KeyDown(Key::Select).unsent_when_closed());
         assert!(Call::Volume(0.5, Vec::new()).unsent_when_closed());
         for call in [
@@ -757,6 +825,7 @@ mod tests {
             // `set_volume`, then one `set_output_volume` for each other output.
             Call::Volume(_, others) => others.is_empty(),
             // More than one message, or another way after an error. A sleep sends nothing.
+            // A mute toggle that waits sends `set_muted` or `press`.
             Call::TurnOn
             | Call::TurnOff
             | Call::Press(_)
@@ -775,6 +844,7 @@ mod tests {
             | Call::AppSwitcher
             | Call::ContextMenu
             | Call::ControlCenter
+            | Call::MuteToggle(_)
             | Call::Swipe(_)
             | Call::NextChapter
             | Call::PreviousChapter
@@ -809,6 +879,7 @@ mod tests {
             Call::Volume(0.5, Vec::new()),
             Call::Volume(0.5, vec!["uid".into()]),
             Call::Mute(true),
+            Call::MuteToggle(true),
             Call::Repeat(RepeatMode::All),
             Call::Shuffle(ShuffleMode::Songs),
             Call::Swipe(Swipe::Left),
@@ -829,11 +900,11 @@ mod tests {
         for call in &calls {
             assert_eq!(sends_one_message(call), call.one_message(), "{call:?}");
         }
-        // 39 kinds of calls, and the volume call two times.
+        // 40 kinds of calls, and the volume call two times.
         let kinds: std::collections::HashSet<_> =
             calls.iter().map(std::mem::discriminant).collect();
-        assert_eq!(39, kinds.len());
-        assert_eq!(40, calls.len());
+        assert_eq!(40, kinds.len());
+        assert_eq!(41, calls.len());
     }
 
     #[test]
@@ -971,6 +1042,125 @@ mod tests {
         }
     }
 
+    /// While the first volume capabilities can still come, a mute toggle without the Mute key
+    /// rule is a call that waits for them. It has the value of set mute, and a later toggle
+    /// sees it. With the Mute key rule there is no wait. Mute and unmute set mute.
+    #[test]
+    fn mute_toggle_waits_while_the_capabilities_are_due() {
+        let mut s = Snapshot {
+            muted: Some(true),
+            ..Snapshot::default()
+        };
+        let plan = |s: &Snapshot, actions: &[Action]| {
+            let mut p = Planner {
+                s,
+                seek: &mut None,
+                power: s.power,
+                muted: s.muted,
+                volume_due: true,
+            };
+            let mut out = Vec::new();
+            for a in actions {
+                p.plan(a, &mut out).expect("plan");
+            }
+            out
+        };
+        let toggles = [Action::MuteToggle, Action::MuteToggle];
+        assert_eq!(
+            vec![Call::MuteToggle(false), Call::MuteToggle(true)],
+            plan(&s, &toggles)
+        );
+        assert_eq!(
+            vec![Call::Mute(true), Call::Mute(false)],
+            plan(&s, &[Action::Mute(true), Action::Mute(false)])
+        );
+        s.mute_key = true;
+        assert_eq!(
+            vec![Call::Press(Key::Mute), Call::Press(Key::Mute)],
+            plan(&s, &toggles)
+        );
+    }
+
+    /// The paused clock of a test moved by `expected`. The timer of tokio counts in steps of
+    /// 1 ms.
+    fn moved(start: Instant, expected: Duration) -> bool {
+        let moved = start.elapsed();
+        expected <= moved && moved < expected + Duration::from_millis(2)
+    }
+
+    /// Volume state with these capabilities.
+    fn volume_with(capabilities: Option<VolumeCapabilities>) -> Volume {
+        let mut volume = Volume::default();
+        volume.capabilities = capabilities;
+        volume
+    }
+
+    /// Known capabilities give the choice at once: the Mute key only when they lack the mute
+    /// flag. Without a volume channel the choice is set mute, at once.
+    #[tokio::test(start_paused = true)]
+    async fn known_capabilities_need_no_wait() {
+        let relative = VolumeCapabilities::RELATIVE;
+        let start = Instant::now();
+        for (capabilities, key) in [
+            (relative, true),
+            (VolumeCapabilities(0), true),
+            (relative | VolumeCapabilities::MUTE, false),
+        ] {
+            let (_tx, rx) = watch::channel(volume_with(Some(capabilities)));
+            for limit in [CAPABILITIES_WAIT, Duration::ZERO] {
+                assert_eq!(
+                    key,
+                    mute_key_after_wait(Some(rx.clone()), limit).await,
+                    "{capabilities:?}"
+                );
+            }
+        }
+        assert!(!mute_key_after_wait(None, CAPABILITIES_WAIT).await);
+        assert!(moved(start, Duration::ZERO));
+    }
+
+    /// Capabilities that come in the wait end it and give the choice.
+    #[tokio::test(start_paused = true)]
+    async fn capabilities_in_the_wait_give_the_choice() {
+        let delay = CAPABILITIES_WAIT / 4;
+        for (capabilities, key) in [
+            (VolumeCapabilities::RELATIVE, true),
+            (VolumeCapabilities::MUTE, false),
+        ] {
+            let (tx, rx) = watch::channel(volume_with(None));
+            let start = Instant::now();
+            let report = async {
+                // Part of the time check: the capabilities come in the wait.
+                tokio::time::sleep(delay).await;
+                // A report without capabilities does not end the wait.
+                tx.send_modify(|v| v.muted = Some(false));
+                // Part of the time check: the capabilities come in the wait.
+                tokio::time::sleep(delay).await;
+                tx.send_modify(|v| v.capabilities = Some(capabilities));
+            };
+            let (choice, ()) =
+                tokio::join!(mute_key_after_wait(Some(rx), CAPABILITIES_WAIT), report);
+            assert_eq!(key, choice, "{capabilities:?}");
+            assert!(moved(start, delay * 2), "{capabilities:?}");
+        }
+    }
+
+    /// Without capabilities the wait ends after its limit, or when MRP closes, and the choice
+    /// is set mute.
+    #[tokio::test(start_paused = true)]
+    async fn no_capabilities_in_the_wait_set_mute() {
+        let (tx, rx) = watch::channel(volume_with(None));
+        let start = Instant::now();
+        assert!(!mute_key_after_wait(Some(rx.clone()), CAPABILITIES_WAIT).await);
+        assert!(moved(start, CAPABILITIES_WAIT));
+        assert!(!mute_key_after_wait(Some(rx.clone()), Duration::ZERO).await);
+        assert!(moved(start, CAPABILITIES_WAIT));
+        // The channel of a closed MRP client.
+        drop(tx);
+        assert!(!mute_key_after_wait(Some(rx), CAPABILITIES_WAIT).await);
+        assert!(moved(start, CAPABILITIES_WAIT));
+    }
+
     #[test]
     fn seek_is_ended_before_playback() {
         let s = Snapshot::default();
@@ -1071,6 +1261,7 @@ mod tests {
             seek: &mut None,
             power: Power::Unknown,
             muted: None,
+            volume_due: false,
         };
         let mut out = Vec::new();
         assert_eq!(
@@ -1089,6 +1280,7 @@ mod tests {
             seek: &mut None,
             power: Power::Unknown,
             muted: None,
+            volume_due: false,
         };
         for (action, name) in [
             (Action::Repeat(RepeatMode::All), "repeat"),
@@ -1228,6 +1420,7 @@ mod tests {
             seek: &mut None,
             power: Power::Unknown,
             muted: None,
+            volume_due: false,
         };
         assert_eq!(
             Err(ServiceError::BadRequest("Invalid option".into())),
@@ -1242,6 +1435,7 @@ mod tests {
             seek: &mut None,
             power: Power::Unknown,
             muted: None,
+            volume_due: false,
         };
         assert_eq!(
             Err(ServiceError::BadRequest("No subtitles".into())),
@@ -1505,6 +1699,7 @@ mod tests {
                 seek: &mut seek,
                 power: s.power,
                 muted: s.muted,
+                volume_due: false,
             };
             let mut out = Vec::new();
             for action in &actions {

@@ -471,6 +471,10 @@ Each kind module has `entity`, which builds the entity for the library.
   for example with HDMI-CEC audio. The Apple TV does not report the mute then, so the media
   player sends no `muted` (ADR 0032). `Snapshot::update_volume` sets the flag from each volume
   update. It stays when the connection closes, like the volume values, and ends when MRP closes.
+  A mute toggle without the flag, in the first second after the handle got its volume channel
+  (`AppleTvActor::volume_due`), is a `Call::MuteToggle`: `Sender::exec` waits at most 1 s for
+  the volume capabilities in the channel (`mute_key_after_wait`), logs the time, and then
+  presses the Mute key or sets mute.
 
 ## Entity command
 

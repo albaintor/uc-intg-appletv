@@ -31,12 +31,16 @@ parts touches this change.
 - docs/adr/0019-a-fix-for-an-unseen-apple-tv-case-waits-for-device-evidence.md - the case was
   seen on a device (design.md, Context). No device has shown the capabilities of an Apple TV
   without volume control; the rule there follows the choice of the maintainer. A first toggle
-  that is planned before the capabilities are read was not seen: it gets a device check first
-  (tasks.md, 3.2) and no fix.
+  that is planned before the capabilities are read was seen on a device (design.md, Device
+  runs), so it has a fix: the toggle waits for the capabilities (design.md, Decisions, 6).
 - docs/adr/0022-allocation-tests-guard-the-hot-paths.md - `Snapshot::update_volume` gets one
   flag check and no allocation.
 - docs/adr/0030-press-and-hold-of-the-media-player-uses-the-same-switch.md - a held
   `mute_toggle` runs once, with the same plan.
+- docs/adr/0032-mute-toggle-presses-the-mute-key-when-the-apple-tv-cannot-set-mute.md - it
+  says that `mute_toggle` sets mute while the capabilities are not known. With decision 6 of
+  design.md, a toggle on a new connection first waits at most 1 s for them. The ADR does not
+  name this wait.
 
 ## Repository-Level ADRs Created
 

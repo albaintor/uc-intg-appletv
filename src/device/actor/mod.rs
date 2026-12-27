@@ -318,6 +318,8 @@ pub struct AppleTvActor {
     artwork_state: ArtworkFetchState,
     np: Option<watch::Receiver<NowPlaying>>,
     volume: Option<watch::Receiver<Volume>>,
+    /// When the handle got [`Self::volume`]. Read only while that is set.
+    volume_at: Option<Instant>,
     seek: Option<Seek>,
     /// The kept hold, the hold ids, the lost ends and the count of the commands that wait. A
     /// new command is refused at [`MAX_WAITING_CMDS`] waiting commands.
@@ -434,6 +436,7 @@ impl AppleTvActor {
             artwork_state: ArtworkFetchState::Idle,
             np: None,
             volume: None,
+            volume_at: None,
             seek: None,
             holds: HoldBook::default(),
             siri: None,

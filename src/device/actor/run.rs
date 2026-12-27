@@ -3,7 +3,7 @@
 
 //! Commands of the Remote: checks, the command queue, the run and the retry.
 
-use super::connect::{JoinWait, connect_ended};
+use super::connect::{FIRST_STATE_WAIT, JoinWait, connect_ended};
 use super::holds::{
     Held, HoldExit, HoldId, LostEnd, LostEnds, PowerRead, WakeEnds, releases_on_newer_handle,
 };
@@ -33,6 +33,7 @@ impl AppleTvActor {
             seek: &mut seek,
             power: self.expected_power.unwrap_or(self.s.power),
             muted: self.expected_mute.or(self.s.muted),
+            volume_due: self.volume_due(),
         };
         let capacity = plan_capacity(run.actions.len(), run.repeat as usize, !run.delay.is_zero());
         let mut calls = Vec::with_capacity(capacity);
@@ -46,6 +47,17 @@ impl AppleTvActor {
         }
         self.seek = seek;
         Ok(calls)
+    }
+}
+
+impl AppleTvActor {
+    /// MRP is open and its volume channel is younger than [`FIRST_STATE_WAIT`]: the first
+    /// volume capabilities of the connection can still come.
+    fn volume_due(&self) -> bool {
+        self.volume.is_some()
+            && self
+                .volume_at
+                .is_some_and(|at| at.elapsed() < FIRST_STATE_WAIT)
     }
 }
 
@@ -1356,7 +1368,9 @@ impl Expect {
                 Call::SwitchAccount(id) => e.account = Some(id.clone()),
                 // The app in front is not reported either.
                 Call::LaunchApp(id) => e.launched = Some(id.clone()),
-                Call::Mute(m) => e.mute = Some(*m),
+                // After a press of the Mute key the value is not read: the Mute key rule is on
+                // then, and each volume report clears the value.
+                Call::Mute(m) | Call::MuteToggle(m) => e.mute = Some(*m),
                 Call::TurnOn => e.power = Some(Power::On),
                 Call::TurnOff => e.power = Some(Power::Off),
                 Call::BeginFastForward | Call::BeginRewind => e.begins_seek = true,
@@ -1601,6 +1615,46 @@ mod tests {
                 with_delay.push(call);
             }
             assert_eq!(with_delay, plan(100).await.expect("send"));
+        })
+        .await;
+    }
+
+    /// A mute toggle waits for the volume capabilities only while MRP is open and its volume
+    /// channel is younger than `FIRST_STATE_WAIT`.
+    #[tokio::test]
+    async fn mute_toggle_waits_only_on_a_new_volume_channel() {
+        local(async {
+            let actor = idle_actor("mute-wait");
+            let run = command(EntityKind::MediaPlayer, "mute_toggle", Value::Null).run;
+            let plans = actor
+                .send(Run(move |act: &mut AppleTvActor| {
+                    act.s.power = Power::On;
+                    let (_tx, rx) = watch::channel(ratv::mrp::Volume::default());
+                    let now = Instant::now();
+                    let old = now.checked_sub(FIRST_STATE_WAIT);
+                    let cases = [
+                        (Some(rx.clone()), Some(now)),
+                        (Some(rx), old),
+                        (None, Some(now)),
+                    ];
+                    let plans = cases.map(|(volume, at)| {
+                        act.volume = volume;
+                        act.volume_at = at;
+                        act.plan(&run).expect("plan")
+                    });
+                    act.volume_at = None;
+                    plans
+                }))
+                .await
+                .expect("send");
+            assert_eq!(
+                [
+                    vec![Call::MuteToggle(true)],
+                    vec![Call::Mute(true)],
+                    vec![Call::Mute(true)],
+                ],
+                plans
+            );
         })
         .await;
     }

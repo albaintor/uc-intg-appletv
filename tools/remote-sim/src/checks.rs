@@ -3109,7 +3109,7 @@ pub async fn now_playing_fields(ctx: &mut Ctx) -> Check {
 /// What the Mute key does, for example while HDMI-CEC controls the volume. Control first: `mute`
 /// and `unmute` of the media player through the driver. Then `mute_toggle` two times through the
 /// driver, and `Key::Mute` two times over the second connection. After each command it logs the
-/// volume state of the second connection and asks whether the sound stopped or came back. Then
+/// volume state of the second connection and asks whether the sound plays. Then
 /// [`mute_toggle_after_wake`]. It has no pass rule. Only with `--only mute_key`: it can leave the
 /// sound off.
 pub async fn mute_key(ctx: &mut Ctx) -> Check {
@@ -3127,21 +3127,13 @@ pub async fn mute_key(ctx: &mut Ctx) -> Check {
     };
     p.note(format!("before: {}", volume_text(ctx)));
     let mut answered = true;
-    for (command, question, texts) in [
-        ("mute", "Did the sound stop?", SOUND_STOPPED),
-        ("unmute", "Did the sound come back?", SOUND_BACK),
-        (
-            "mute_toggle",
-            "First toggle. Did the sound stop?",
-            SOUND_STOPPED,
-        ),
-        (
-            "mute_toggle",
-            "Second toggle. Did the sound come back?",
-            SOUND_BACK,
-        ),
-        (KEY, "First press. Did the sound stop?", SOUND_STOPPED),
-        (KEY, "Second press. Did the sound come back?", SOUND_BACK),
+    for (command, which) in [
+        ("mute", ""),
+        ("unmute", ""),
+        ("mute_toggle", " First toggle."),
+        ("mute_toggle", " Second toggle."),
+        (KEY, " First press."),
+        (KEY, " Second press."),
     ] {
         let sent = if command == KEY {
             sent_text(&oracle_mrp(ctx)?.press(ratv::Key::Mute).await)
@@ -3153,7 +3145,7 @@ pub async fn mute_key(ctx: &mut Ctx) -> Check {
         p.note(format!("{command}: {sent}"));
         ctx.client.listen(2).await?;
         p.note(format!("2 s after {command}: {}", volume_text(ctx)));
-        answered = ask_sound(ctx, &mut p, command, question, texts).await?;
+        answered = ask_sound(ctx, &mut p, command, which).await?;
         if !answered {
             break;
         }
@@ -3165,26 +3157,17 @@ pub async fn mute_key(ctx: &mut Ctx) -> Check {
     Ok(p.lines.join("; "))
 }
 
-/// Notes of [`mute_key`] for the answers yes and no to "did the sound stop".
-const SOUND_STOPPED: (&str, &str) = ("the sound stopped", "the sound still plays");
-
-/// Notes of [`mute_key`] for the answers yes and no to "did the sound come back".
-const SOUND_BACK: (&str, &str) = ("the sound came back", "the sound is still off");
-
-/// Ask `question` after `command` and note the answer. False if it was not answered.
-async fn ask_sound(
-    ctx: &mut Ctx,
-    p: &mut Probe,
-    command: &str,
-    question: &str,
-    (yes, no): (&'static str, &'static str),
-) -> Result<bool, Fail> {
+/// Ask whether the sound plays after `command` and note the answer: yes, it plays, or no, it
+/// is off. `which` names the command when the step sends it more than once. False if it was not
+/// answered.
+async fn ask_sound(ctx: &mut Ctx, p: &mut Probe, command: &str, which: &str) -> Result<bool, Fail> {
+    let (yes, no) = ("the sound plays", "the sound is off");
     let keys = Ask::Question {
         yes,
         no,
         skip: SKIP_CHECK,
     };
-    let text = format!("{command} was sent. {question}");
+    let text = format!("{command} was sent.{which} Does the sound play now?");
     match ask(ctx, keys, &text).await? {
         Answer::Yes => p.note(format!("{command}: {yes}")),
         Answer::No => p.note(format!("{command}: {no}")),
@@ -3199,26 +3182,23 @@ async fn ask_sound(
 /// The part of [`mute_key`] for the first `mute_toggle` on a new connection: the driver can plan
 /// it before it has read the volume capabilities. It sends `enter_standby`, so the driver closes
 /// its connection, then `exit_standby` and `mute_toggle` with no wait for the connect, like a
-/// Remote that wakes on its mute button. It logs the calls that the driver planned, from the
-/// driver log, and asks whether the sound stopped. Then one more `mute_toggle`, the same way.
+/// Remote that wakes on its mute button. It logs the calls that the driver planned and how long
+/// the driver waited for the volume capabilities, from the driver log, and asks whether the
+/// sound plays. Then one more `mute_toggle`, the same way.
 async fn mute_toggle_after_wake(ctx: &mut Ctx, p: &mut Probe) -> Result<(), Fail> {
     /// Driver log line with the planned calls of `mute_toggle`.
     const PLANNED: &str = "] mute_toggle -> ";
+    /// Driver log line with the wait of `mute_toggle` for the volume capabilities.
+    const WAITED: &str = "mute_toggle: waited ";
     remote_sleep(ctx).await?;
     p.note("3 s after enter_standby".to_owned());
     let mut mark = ctx.driver.log_len();
     ctx.client.send_event("exit_standby").await?;
     let start = Instant::now();
     p.note("exit_standby sent".to_owned());
-    for (i, (question, texts)) in [
-        (
-            "First toggle after the wake. Did the sound stop?",
-            SOUND_STOPPED,
-        ),
-        (
-            "Second toggle after the wake. Did the sound come back?",
-            SOUND_BACK,
-        ),
+    for (i, which) in [
+        " First toggle after the wake.",
+        " Second toggle after the wake.",
     ]
     .into_iter()
     .enumerate()
@@ -3233,11 +3213,12 @@ async fn mute_toggle_after_wake(ctx: &mut Ctx, p: &mut Probe) -> Result<(), Fail
         ctx.client.listen(2).await?;
         let log = driver_log(&ctx.driver, mark);
         let planned: Vec<&str> = log.matches(&[PLANNED]).map(|l| l.message).collect();
+        let waited: Vec<&str> = log.matches(&[WAITED]).map(|l| l.message).collect();
         p.note(format!(
-            "2 s after mute_toggle: driver planned {planned:?}, {}",
+            "2 s after mute_toggle: driver planned {planned:?}, driver waited {waited:?}, {}",
             volume_text(ctx)
         ));
-        if !ask_sound(ctx, p, "mute_toggle", question, texts).await? {
+        if !ask_sound(ctx, p, "mute_toggle", which).await? {
             break;
         }
         mark = ctx.driver.log_len();

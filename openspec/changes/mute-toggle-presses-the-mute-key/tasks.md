@@ -27,11 +27,23 @@ Phase 2 depends on phase 1.
 
 Phase 3 depends on phase 2 and needs the approval of the maintainer for the run.
 
-- [ ] 3.1 remote-sim with `--only mute_key` against an Apple TV with audio over HDMI-CEC: the first `mute_toggle` stops the sound and the second brings it back. Write the result into design.md
-- [ ] 3.2 In the same run, the first `mute_toggle` after a standby and a wake (this shows only the case of a first volume report without capabilities, not a driver start or an MRP close): note which call the driver planned (a press of the Mute key or set mute) and whether the sound stopped; then the second toggle. Write the result into design.md (Risks, the first risk). A fix for a toggle that set mute is a new decision of the maintainer (ADR 0019)
+- [x] 3.1 remote-sim with `--only mute_key` against an Apple TV with audio over HDMI-CEC: the first `mute_toggle` stops the sound and the second brings it back. Write the result into design.md
+- [x] 3.2 In the same run, the first `mute_toggle` after a standby and a wake (this shows only the case of a first volume report without capabilities, not a driver start or an MRP close): note which call the driver planned (a press of the Mute key or set mute) and whether the sound stopped; then the second toggle. Write the result into design.md (Risks, the first risk). A fix for a toggle that set mute is a new decision of the maintainer (ADR 0019)
 - [ ] 3.3 On a real Remote with audio over HDMI-CEC: press mute on the media player widget and on a mapped button, and read the command name in the driver log (`mute_toggle`, `mute` or `unmute`). Write the result into design.md
+
+## 4. The first toggle of a connection waits for the capabilities
+
+Phase 4 is the fix for the result of task 3.2 (design.md, Decisions, 6).
+
+- [x] 4.1 `src/device/commands.rs`: `Call::MuteToggle`, `Planner::volume_due`, `mute_key_after_wait` with the debug log line, `Sender::exec`, `Call::unsent_when_closed`
+- [x] 4.2 `src/device/actor/`: `volume_at` (`mod.rs`, `connect.rs`), `volume_due` and `Expect::from_calls` (`run.rs`)
+- [x] 4.3 Unit tests: `mute_toggle_waits_while_the_capabilities_are_due`, `known_capabilities_need_no_wait`, `capabilities_in_the_wait_give_the_choice`, `no_capabilities_in_the_wait_set_mute`, `one_message_list`, `a_press_is_unsent_when_closed` (`commands.rs`), `mute_toggle_waits_only_on_a_new_volume_channel` (`run.rs`)
+- [x] 4.4 `tools/remote-sim`: the step `mute_key` asks after each command whether the sound plays, and logs the wait of the driver after the wake; `tools/remote-sim/README.md`; `docs/ARCHITECTURE.md`; the spec delta
+- [x] 4.5 Run `openspec validate`, `cargo clippy --locked --all-targets -- -D warnings` and the touched tests, for the driver and for `tools/remote-sim`
+- [x] 4.6 Run the full check set of README.md, Development, once
+- [ ] 4.7 remote-sim with `--only mute_key` against an Apple TV with audio over HDMI-CEC, with the approval of the maintainer for the run: the first `mute_toggle` after the wake must stop the sound. Write the result and the waited time of the driver log line `mute_toggle: waited` into design.md. A wait of about 1 s or more is a new decision of the maintainer
 
 ## Workflow follow-up
 
-- Archive in its own commit after tasks 3.1, 3.2 and 3.3.
+- Archive in its own commit after tasks 3.3, 4.6 and 4.7.
 - `openspec/changes/ratv-siri-asleep-and-endpoint/adr.md` names ADR 0014 in its list of ADRs; ADR 0032 supersedes it.

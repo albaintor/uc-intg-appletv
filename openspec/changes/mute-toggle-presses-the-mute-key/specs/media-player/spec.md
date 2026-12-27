@@ -36,7 +36,8 @@ except when it presses the Mute key (see the Mute key requirement).
 While the Apple TV has reported volume capabilities that do not include mute, for example with
 audio over HDMI-CEC, `mute_toggle` of the media player and `MUTE_TOGGLE` of the remote entity
 SHALL press the Mute key one time and SHALL NOT set mute. `mute` and `unmute` SHALL still set
-mute. While the capabilities are not known, or include mute, `mute_toggle` SHALL set mute.
+mute. On a new connection without known capabilities, `mute_toggle` SHALL first wait at most 1 s
+for them. Without capabilities after that, or with mute in them, it SHALL set mute.
 
 #### Scenario: Mute toggle with HDMI-CEC
 - **GIVEN** the Apple TV reported volume capabilities without mute
@@ -54,8 +55,18 @@ mute. While the capabilities are not known, or include mute, `mute_toggle` SHALL
 - **THEN** the driver sets mute, and the Mute key is not pressed
 
 #### Scenario: The capabilities are not known
-- **WHEN** the Apple TV has not reported its volume capabilities and the Remote sends `mute_toggle`
-- **THEN** the driver sets mute, and the Mute key is not pressed
+- **WHEN** the Apple TV has not reported its volume capabilities, the connection is older than 1 s, and the Remote sends `mute_toggle`
+- **THEN** the driver sets mute at once, and the Mute key is not pressed
+
+#### Scenario: The capabilities come during the wait
+- **GIVEN** a new connection on which the Apple TV has not reported its volume capabilities
+- **WHEN** the Remote sends `mute_toggle`, and the Apple TV reports capabilities without mute 300 ms later
+- **THEN** the Apple TV gets one press of the Mute key after that report, and no set mute
+
+#### Scenario: No capabilities during the wait
+- **GIVEN** a new connection on which the Apple TV has not reported its volume capabilities
+- **WHEN** the Remote sends `mute_toggle`, and the Apple TV reports no capabilities for 1 s
+- **THEN** the driver sets mute after 1 s, and the Mute key is not pressed
 
 #### Scenario: The Apple TV can set mute
 - **GIVEN** the Apple TV reported volume capabilities with mute
