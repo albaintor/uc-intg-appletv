@@ -551,7 +551,25 @@ Results of the device runs, tvOS 27.2.1, tools/remote-sim, all checks passed:
   passed: the Apple TV sent the signal without the registration, the note says
   `Siri ended the session after 1536 ms of 2240 ms of audio`, and the connect time did not
   change (Companion 34 and 48 ms, 52 and 36 ms at `a99f1fc`).
-- The step on the real Remote (task 7.6) is open.
+- The step on the real Remote (task 7.6) is open. The sim step `siri_remote_wake` covers what
+  the driver does in it, see below. What the Remote shows, and what it sends for a button that
+  is let go early, still need the real Remote.
+
+Results of the sim step `siri_remote_wake`, 2026-12-27, tvOS 27.3, ratv `22809b4`. The Apple TV
+sleeps, the Remote is in standby and the driver has no connection to the Apple TV. Then the sim
+sends `exit_standby` and `voice_start`:
+
+- The power state is `Asleep` right after the new connect, not `Unknown`. The driver logs
+  `Apple TV is asleep, waking it` each time.
+- Voice start 20 s after the sleep: the Apple TV was awake 5435 ms after the wake, `ready` came
+  after 5613 ms and Siri answered.
+- End message 1.5 s after `voice_start`, with no audio: the Apple TV woke (awake after
+  5444 ms), `ready` came, the session ended with `No audio from the Remote`, and Siri was not
+  open on the TV after it.
+- Voice start 5 s after the sleep, in a run before: the Apple TV did not wake, and the session
+  ended after 15 s with `Apple TV did not wake up in time for Siri`. ratv does not know the
+  sleep start on a new connection, sends one Wake at once and tvOS ignores it. A wake retry is
+  asked from ratv.
 
 ## Open Questions
 
