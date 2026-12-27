@@ -209,4 +209,9 @@ None. The maintainer answered four questions on 2026-12-27; the answers are in D
 
 ## Device runs
 
-None yet.
+- 2026-12-27, remote-sim `--only icon_fallback`, driver at `974c08f`, first run with the Apple
+  TV in standby: SKIP (no item shows).
+- 2026-12-27, the same step while a live TV app played an item without artwork: PASS. The
+  media player showed an image of the driver, the driver log named the app icon as the newest
+  image, and the GET of the URL returned an image of 18,985 bytes. The driver log had no
+  warning and no error. Not checked: how the icon looks on the screen of a Remote.

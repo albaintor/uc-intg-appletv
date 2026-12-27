@@ -32,7 +32,7 @@ Phase 4 depends on phase 3 (the log texts).
 - [x] 4.3 `CHANGELOG.md` under `## [Unreleased]`, `### Added`: one line in user words
 - [x] 4.4 Run `openspec validate --changes --strict --no-interactive` and `openspec validate --specs --strict --no-interactive` with the pinned CLI and `OPENSPEC_TELEMETRY=0`
 - [x] 4.5 Run the full check set of README.md, Development, once, also for `tools/remote-sim`
-- [ ] 4.6 remote-sim on the Apple TV, each run after the maintainer's yes: the step of 4.1 with an app without images; the results go to design.md, Device runs
+- [x] 4.6 remote-sim on the Apple TV, each run after the maintainer's yes: the step of 4.1 with an app without images; the results go to design.md, Device runs
 
 ## Workflow follow-up
 
