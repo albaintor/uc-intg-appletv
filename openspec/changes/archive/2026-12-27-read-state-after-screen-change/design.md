@@ -80,6 +80,13 @@ Companion open, no clear active, state not `Playing`):
 The item of an app that plays audio behind the Home Screen has the state `Playing`, so it is not
 asked.
 
+No read starts while the Companion connection reported the Apple TV asleep (owner, 2026-12-27):
+screen events also come while the Apple TV wakes, and the wake starts its own read. The Home
+Screen clear of the same timer is not changed by this.
+
+A read that is asked for while one runs logs `<reason>: a read of the state runs` at debug, so
+the log shows each ask.
+
 Alternative, not taken: a read at each screen event. Screen events come in bursts; the settle
 timer already gives one action per burst.
 
@@ -121,7 +128,7 @@ a read up to 1.77 s after Home keeps the item, and that no later message removes
 ### Bounds
 
 - One read at a time (`refreshing`), as today. A read that is asked for while one runs is
-  dropped.
+  dropped and logged at debug.
 - At most one read per settle: 1.5 s without a screen event (`SCREEN_SETTLE`, not changed).
 - No new queue, cache or retry. A failed read is not tried again; the next settle asks again.
 
@@ -151,8 +158,9 @@ Failure Mode Analysis (the read uses the connection to the Apple TV):
 - [Companion closes between the screen event and the timer] → the timer returns early, as today.
 - [One protocol does not answer] → the error is logged at debug and counts as one command
   timeout; the other protocol is still asked (ratv).
-- [The Apple TV sleeps before the timer fires] → the read is sent; an Apple TV that does not
-  answer counts as above. A wake while this read runs starts no second read.
+- [The Apple TV sleeps before the timer fires] → no read starts when the Companion connection
+  reported the sleep (Decision 1); the wake starts its own read. Before that report the read is
+  sent; an Apple TV that does not answer counts as above.
 
 ## Migration Plan
 
@@ -193,3 +201,28 @@ remote-sim on 2026-12-27 (local time), tvOS 27.3, `--only home_playing`:
   driver started no read, as the item played.
 - A paused item that the Apple TV keeps after Home (TV app): not run with remote-sim; the owner
   skipped it. The ratv runs show that such an item stays after a read.
+
+Full remote-sim run on 2026-12-27 with `ebf7682`: 40 passed, 3 failed, 4 skipped.
+
+- `home_playing` and `quick_wake` passed.
+- `suspended_wake` failed: the read of the settle timer ran when the Remote asked for the
+  connect, so the read of the connect was skipped and logged nothing. The skipped read now logs
+  a line, and the step takes either line.
+- `power` failed, also in a run of its own: the Apple TV did not wake in 15 s after the second
+  wake command of the step. Three reads of the settle timer ran during one wake of 14.7 s, the
+  same time as a wake in a run before this change (14.8 s), so they do not slow the wake; they
+  led to the rule for a sleeping Apple TV (Decision 1). The step waits 30 s for each wake.
+- `driver_restart` failed after `power`: the Apple TV woke during the step, and the wake clear
+  hid a paused item that a new second connection shows. `wake_home` skipped: no Home Screen
+  clear with media control flags `0x733`. Both come from tvOS 27.3 keeping paused items, not
+  from this change, and need their own change.
+
+remote-sim on 2026-12-27 with the changes of phase 3 (tasks.md):
+
+- `--only suspended_wake`: passed. The log has `connect asked: a read of the state runs`.
+- `--only power`: failed with the limit of 30 s. The first wake (off, then HOME) took 14.1 s.
+  After `toggle` (off) and `toggle` (on) 6 ms later, the Apple TV did not wake in 30 s. No read
+  of the settle timer ran while the Apple TV slept.
+- `--only power` with the driver of `a725de5`, before this change: failed too, the Apple TV did
+  not wake in 15 s after off and HOME. So the failure does not come from this change. Its cause
+  is not known: a wake command right after a sleep command on tvOS 27.3.

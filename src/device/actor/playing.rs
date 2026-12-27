@@ -236,10 +236,14 @@ impl AppleTvActor {
     }
 
     /// Ask the Apple TV for now playing and the media control flags again. The answers come as
-    /// watch changes and events. One request runs at a time. For the result, see
-    /// [`Self::refresh_done`].
+    /// watch changes and events. One request runs at a time: a call while one runs only logs.
+    /// For the result, see [`Self::refresh_done`].
     pub(super) fn refresh(&mut self, ctx: &mut Ctx<Self>, why: &str) {
-        if self.refreshing.is_some() || self.status != DeviceStatus::Connected {
+        if self.status != DeviceStatus::Connected {
+            return;
+        }
+        if self.refreshing.is_some() {
+            debug!("[{}] {why}: a read of the state runs", self.cfg.name);
             return;
         }
         let Some(tv) = self.tv.clone() else { return };
@@ -434,8 +438,11 @@ impl AppleTvActor {
                     let dirty = act.clear_for_home(ctx, None);
                     act.emit(dirty);
                 }
-                Settle::Read => act.refresh(ctx, "the screen changed"),
-                Settle::Nothing => {}
+                // An Apple TV that sleeps is not asked: the wake reads the state.
+                Settle::Read if act.asleep_gen != Some(act.companion_gen) => {
+                    act.refresh(ctx, "the screen changed");
+                }
+                Settle::Read | Settle::Nothing => {}
             }
         }));
     }

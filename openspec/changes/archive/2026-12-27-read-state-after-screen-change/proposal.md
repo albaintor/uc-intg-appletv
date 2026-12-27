@@ -18,9 +18,12 @@ TV app, an app in front).
   not play, and the Home Screen check did not clear it, the driver asks the Apple TV again for
   now playing and the media control flags, and shows the answer.
 - A Home press that the driver sent counts as a screen change: it starts the same 1.5 s wait.
-- The driver does not ask at a fixed interval, and not while the item plays.
+- The driver does not ask at a fixed interval, not while the item plays, and not while the Apple
+  TV has reported that it sleeps.
 - `tools/remote-sim`: the step `home_playing` accepts an item that stays after HOME when the
-  driver read the state again and shows what a new second connection shows.
+  driver read the state again and shows what a new second connection shows. The step
+  `suspended_wake` also takes the log line of a read that was skipped because one runs, and the
+  step `power` waits 30 s for the Apple TV to turn on.
 
 ## Capabilities
 

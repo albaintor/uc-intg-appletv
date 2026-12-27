@@ -20,6 +20,14 @@ Phase 2 depends on phase 1 (the log text of the read).
 - [x] 2.5 Run the full check set of README.md, Development, once, also for `tools/remote-sim`
 - [x] 2.6 remote-sim on the Apple TV, each run after the owner's yes: `--only home_playing` with a third-party app and with Music; the results are in design.md, Device runs. The owner skipped the run with a paused item that the Apple TV keeps (TV app)
 
+## 3. After the full sim run
+
+Phase 3 depends on phase 2 (the results in design.md, Device runs).
+
+- [x] 3.1 `src/device/actor/playing.rs`: no read of the settle timer while the Apple TV is asleep; `refresh` logs a line when a read runs already
+- [x] 3.2 `tools/remote-sim/src/checks.rs`: `suspended_wake` takes the line of the skipped read; `power` waits 30 s for the Apple TV to turn on
+- [x] 3.3 Run the full check set again, then `--only suspended_wake` and `--only power` on the Apple TV, each after the owner's yes; the results are in design.md, Device runs. `power` still fails, also with the driver before this change
+
 ## Workflow follow-up
 
 - Archive in its own commit, after the open changes that were made before this one.

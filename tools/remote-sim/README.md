@@ -133,8 +133,9 @@ Some checks in detail:
   be OK and the run must not stop or fail. The driver must log that it found the standby with its
   end (`standby ended before it was seen, ending the runs that send`), or that it disconnects when
   it read the standby before the wake. Then it must keep the connection for the wake
-  (`connect asked: reading the state again`), with no closed connection, no new connect and no
-  line at level WARN or ERROR. The pass text says which of the two lines came. The driver stays
+  (`connect asked: reading the state again`, or `connect asked: a read of the state runs`), with
+  no closed connection, no new connect and no line at level WARN or ERROR. The pass text says
+  which of the two lines came. The driver stays
   stopped for 8 s: the library closes a WebSocket connection after 40 s without data. The short
   stop keeps the connection to the Apple TV open; a long standby needs a real Remote. Unix only.
 - `siri_suspended` is `suspended_wake` with a `voice_start` in place of the command, in the

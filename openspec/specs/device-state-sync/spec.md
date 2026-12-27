@@ -138,8 +138,8 @@ plays.
 When the screen settles (see `The Home Screen clears now playing`) and the media player shows an
 item that does not play and that the Home Screen check did not clear, the driver SHALL ask the
 Apple TV again for now playing and its media control flags, and SHALL show what it answers. The
-driver SHALL NOT ask at a fixed interval or while the item plays. One such read SHALL run at a
-time.
+driver SHALL NOT ask at a fixed interval, while the item plays, or after the Apple TV reported
+that it sleeps and before it wakes. One such read SHALL run at a time.
 
 #### Scenario: The Apple TV no longer has the paused item
 - **GIVEN** a video of an app is paused and the app keeps its media controls

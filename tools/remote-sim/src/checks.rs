@@ -1515,6 +1515,8 @@ const NOT_SENT: &str = " not sent: ";
 
 /// Debug line of the driver when a connect finds the connection open and keeps it.
 const CONNECT_KEPT: &str = "connect asked: reading the state again";
+/// Driver log text when a connect is asked while connected and a read of the state runs.
+const CONNECT_KEPT_READ_RUNS: &str = "connect asked: a read of the state runs";
 
 /// Pause the driver, send `enter_standby`, wait [`SUSPEND_SECS`], send `exit_standby` and run
 /// `woken`, then resume the driver, also after an error. Like a Remote that stops the driver
@@ -1554,8 +1556,8 @@ fn after_suspended(log: &DriverLog) -> Result<&'static str, Fail> {
         )));
     };
     ensure!(
-        log.contains(CONNECT_KEPT),
-        "no {CONNECT_KEPT:?} line after the wake"
+        log.contains(CONNECT_KEPT) || log.contains(CONNECT_KEPT_READ_RUNS),
+        "no {CONNECT_KEPT:?} and no {CONNECT_KEPT_READ_RUNS:?} line after the wake"
     );
     let bad = log.lines_with(&[&CLOSED[..], &CONNECT_LINES[..]].concat());
     ensure!(
@@ -1693,14 +1695,14 @@ pub async fn power(ctx: &mut Ctx) -> Check {
     // that. A command other than power turns the Apple TV on first.
     let start = Instant::now();
     press(ctx, "HOME").await?;
-    ctx.client.wait_attr(&mp, "state", 15, is_on_state).await?;
+    ctx.client.wait_attr(&mp, "state", 30, is_on_state).await?;
     let on = start.elapsed().as_millis();
     wait_power(ctx, true, 10).await?;
     mp_command(ctx, "toggle", json!({})).await?;
     ctx.client.wait_text(&mp, "state", 15, "OFF").await?;
     wait_power(ctx, false, 10).await?;
     mp_command(ctx, "toggle", json!({})).await?;
-    ctx.client.wait_attr(&mp, "state", 15, is_on_state).await?;
+    ctx.client.wait_attr(&mp, "state", 30, is_on_state).await?;
     wait_power(ctx, true, 10).await?;
     Ok(format!(
         "off after {off} ms, on by HOME after {on} ms, toggle works"
@@ -9725,6 +9727,14 @@ mod tests {
                 actor,
             ),
             ("CONNECT_KEPT", format!("{{why}}: {kept_line}\""), actor),
+            (
+                "CONNECT_KEPT_READ_RUNS",
+                format!(
+                    "{{why}}: {}\"",
+                    CONNECT_KEPT_READ_RUNS.split_once(": ").unwrap().1
+                ),
+                actor,
+            ),
             ("NOT_SENT", format!("] {{}}{NOT_SENT}{{"), actor),
             (
                 "RUN_FAILED",

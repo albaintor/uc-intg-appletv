@@ -826,9 +826,9 @@ sequenceDiagram
   wakes from a sleep seen on the same Companion connection.
 - The Apple TV can keep the media controls of a paused app whose item it no longer has, and it
   sends no change for that. So the actor also reads the state again when the screen settles
-  (1.5 s after the last screen event, `SCREEN_SETTLE`), an item shows that does not play, and the
-  Home Screen check did not clear it (`settled` in `actor/playing.rs`). A Home press that the
-  driver sent starts the same wait.
+  (1.5 s after the last screen event, `SCREEN_SETTLE`), an item shows that does not play, the
+  Apple TV did not report that it sleeps, and the Home Screen check did not clear it (`settled` in
+  `actor/playing.rs`). A Home press that the driver sent starts the same wait.
 - The link sends the changes of each entity to the library (`EntityHandle::update`). The changes
   of the media player first go through the position pre-filter (`PositionFilter::apply` in
   `driver/position.rs`).
