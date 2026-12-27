@@ -422,7 +422,8 @@ app list, it sends the launch over the second connection, asks if an app opened,
 Its result names the ids that opened. It runs only with `--only launch_unlisted`.
 
 `now_playing_fields` shows the now playing fields that the Apple TV gives and that the driver does
-not use, for example the album artist, the radio station and the like state. Play an item in the
+not show, for example the radio station and the like state. It also shows the album artist and the
+composer, which the driver shows only for some items without an artist. Play an item in the
 app to check first, then run it. Run it again for each app. It reads now playing over the second
 connection one time. It logs one line for each field that is set, with the bundle id of the app
 and the title of the item, and one line with the fields that are not set. It passes when now

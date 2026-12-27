@@ -1502,6 +1502,42 @@ mod tests {
         assert_eq!(Some(expected), change.update);
     }
 
+    /// The album artist or the composer is `media_artist` only for an item that is not a video
+    /// and has no artist and no series name.
+    #[test]
+    fn artist_is_the_series_name_before_the_album_artist_or_the_composer() {
+        let artist = |media_type, series_name: Option<&str>, album_artist, composer| {
+            let mut np = ratv::mrp::NowPlaying::default();
+            np.title = Some("Title".into());
+            np.media_type = Some(media_type);
+            np.series_name = series_name.map(Into::into);
+            np.album_artist = album_artist;
+            np.composer = composer;
+            let mut s = Snapshot {
+                connected: true,
+                ..Snapshot::default()
+            };
+            s.update_now_playing(&np);
+            wire(&s, Dirty::METADATA, 0.0)["media_artist"].clone()
+        };
+        let text = |t: &str| Some(t.to_owned());
+        // A TV episode and a movie with a composer.
+        assert_eq!(
+            "Show",
+            artist(MediaType::Video, Some("Show"), None, text("Writer"))
+        );
+        assert_eq!("", artist(MediaType::Video, None, None, text("Writer")));
+        // Audio with an album artist, with and without a series name.
+        assert_eq!(
+            "Show",
+            artist(MediaType::Audio, Some("Show"), text("Orchestra"), None)
+        );
+        assert_eq!(
+            "Orchestra",
+            artist(MediaType::Audio, None, text("Orchestra"), None)
+        );
+    }
+
     /// An image of the artwork store is sent as artwork of the library, a URL of the Apple TV as
     /// it is.
     #[tokio::test]

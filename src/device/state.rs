@@ -231,6 +231,7 @@ pub struct Snapshot {
     pub title: Option<String>,
     /// Episode title for TV shows.
     pub subtitle: Option<String>,
+    /// The artist as [`item_artist`] gives it.
     pub artist: Option<String>,
     pub album: Option<String>,
     pub series_name: Option<String>,
@@ -313,6 +314,20 @@ pub struct Snapshot {
     pub output_combos: Vec<OutputCombo>,
 }
 
+/// The artist of the item. An empty artist has a stand-in: the album artist, then the composer.
+/// A video and an item with a series name have no stand-in. Empty counts as not set.
+#[allow(clippy::ref_option)]
+fn item_artist(np: &NowPlaying) -> &Option<String> {
+    let set = |v: &Option<String>| v.as_deref().is_some_and(|t| !t.is_empty());
+    if set(&np.artist) || np.media_type == Some(MediaType::Video) || set(&np.series_name) {
+        return &np.artist;
+    }
+    [&np.album_artist, &np.composer]
+        .into_iter()
+        .find(|v| set(v))
+        .unwrap_or(&np.artist)
+}
+
 /// Copy a field if it changed and mark the group dirty.
 macro_rules! update {
     ($dirty:ident, $group:expr, $dst:expr, $src:expr) => {
@@ -336,8 +351,9 @@ impl Snapshot {
     fn copy_now_playing(&mut self, np: &NowPlaying, shown: bool) -> Dirty {
         let mut d = Dirty::NONE;
         let no_artwork = self.item_has_no_artwork();
+        let artist = item_artist(np);
         let item_changed =
-            self.title != np.title || self.artist != np.artist || self.album != np.album;
+            self.title != np.title || self.artist != *artist || self.album != np.album;
         if item_changed {
             // The Remote shows, or keeps counting from, the position of the item before: send the
             // position.
@@ -360,7 +376,7 @@ impl Snapshot {
         update!(d, Dirty::APP, self.app_name, np.app_name);
         update!(d, Dirty::METADATA, self.title, np.title);
         update!(d, Dirty::METADATA, self.subtitle, np.subtitle);
-        update!(d, Dirty::METADATA, self.artist, np.artist);
+        update!(d, Dirty::METADATA, self.artist, *artist);
         update!(d, Dirty::METADATA, self.album, np.album);
         update!(d, Dirty::METADATA, self.series_name, np.series_name);
         update!(d, Dirty::METADATA, self.season, np.season);
@@ -1739,6 +1755,100 @@ mod tests {
         assert!(s.update_now_playing(&np).any(Dirty::ARTWORK));
         assert!(s.item_has_no_artwork());
         assert!(s.artwork_fetch);
+    }
+
+    /// A now playing value with a title, an album artist and a composer, and no artist.
+    fn np_without_artist(media_type: Option<MediaType>, series_name: Option<&str>) -> NowPlaying {
+        let mut np = NowPlaying::default();
+        np.title = Some("Title".into());
+        np.album_artist = Some("Album artist".into());
+        np.composer = Some("Composer".into());
+        np.media_type = media_type;
+        np.series_name = series_name.map(Into::into);
+        np
+    }
+
+    #[test]
+    fn audio_without_artist_shows_the_album_artist_then_the_composer() {
+        let mut s = Snapshot::default();
+        let mut np = np_without_artist(Some(MediaType::Audio), None);
+        for artist in [None, Some(String::new())] {
+            np.artist = artist;
+            s.update_now_playing(&np);
+            assert_eq!(Some("Album artist"), s.artist.as_deref());
+        }
+        // The same value again is the same item.
+        let item = s.item_seq;
+        assert_eq!(Dirty::NONE, s.update_now_playing(&np));
+        assert_eq!(item, s.item_seq);
+
+        for album_artist in [None, Some(String::new())] {
+            np.album_artist = album_artist;
+            assert!(s.update_now_playing(&np).any(Dirty::METADATA));
+            assert_eq!(Some("Composer"), s.artist.as_deref());
+            np.album_artist = Some("Album artist".into());
+            s.update_now_playing(&np);
+        }
+
+        np.artist = None;
+        np.album_artist = None;
+        np.composer = None;
+        assert!(s.update_now_playing(&np).any(Dirty::METADATA));
+        assert_eq!(None, s.artist);
+    }
+
+    #[test]
+    fn video_without_artist_shows_no_album_artist_and_no_composer() {
+        // A TV show by its series name, a TV show by its episode, a movie.
+        for (series_name, episode) in [(Some("Show"), None), (None, Some(1)), (None, None)] {
+            let mut s = Snapshot::default();
+            let mut np = np_without_artist(Some(MediaType::Video), series_name);
+            np.episode = episode;
+            s.update_now_playing(&np);
+            assert_eq!(None, s.artist);
+            assert_eq!(series_name, s.series_name.as_deref());
+        }
+    }
+
+    #[test]
+    fn not_video_shows_the_album_artist_only_without_a_series_name() {
+        for media_type in [
+            Some(MediaType::Audio),
+            Some(MediaType::UnknownMediaType),
+            None,
+        ] {
+            let mut s = Snapshot::default();
+            s.update_now_playing(&np_without_artist(media_type, Some("Show")));
+            assert_eq!(None, s.artist);
+            assert_eq!(Some("Show"), s.series_name.as_deref());
+
+            for series_name in [None, Some("")] {
+                let mut np = np_without_artist(media_type, series_name);
+                s.update_now_playing(&np);
+                assert_eq!(Some("Album artist"), s.artist.as_deref());
+                np.album_artist = None;
+                s.update_now_playing(&np);
+                assert_eq!(Some("Composer"), s.artist.as_deref());
+            }
+        }
+    }
+
+    #[test]
+    fn a_set_artist_is_the_artist_for_every_media_type() {
+        for media_type in [
+            Some(MediaType::Audio),
+            Some(MediaType::Video),
+            Some(MediaType::UnknownMediaType),
+            None,
+        ] {
+            for series_name in [None, Some("Show")] {
+                let mut s = Snapshot::default();
+                let mut np = np_without_artist(media_type, series_name);
+                np.artist = Some("Artist".into());
+                s.update_now_playing(&np);
+                assert_eq!(Some("Artist"), s.artist.as_deref());
+            }
+        }
     }
 
     #[test]

@@ -3044,7 +3044,8 @@ enum ProbeAct {
     DriverSkip,
 }
 
-/// The now playing fields of ratv that the driver does not read. It reads now playing over the
+/// The now playing fields of ratv that the driver does not show, and the album artist and the
+/// composer, which it shows only for some items without an artist. It reads now playing over the
 /// second connection and logs one line per field that is set, with the app and the title of the
 /// item, and one line with the fields that are not set. It passes when now playing has an item
 /// and skips when nothing plays. Only with `--only now_playing_fields`. It sends nothing to the
