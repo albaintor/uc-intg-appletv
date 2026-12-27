@@ -1188,9 +1188,13 @@ fn merge_endpoints(old: Endpoints, found: Endpoints) -> Endpoints {
 const fn lost_features(protocol: Protocol) -> &'static str {
     match protocol {
         Protocol::Companion => {
-            "Companion: power state, apps, accounts and swipes are not available"
+            "Companion: power, apps, accounts, swipes, captions toggle, Control Center, Guide, \
+             channel keys and Screensaver are not available"
         }
-        Protocol::Mrp => "MRP: volume, outputs, languages, chapters and Up Next are not available",
+        Protocol::Mrp => {
+            "MRP: volume state, mute, outputs, languages, chapters, Up Next, seek, stop, shuffle, \
+             repeat, playback speed, like and dislike are not available"
+        }
         _ => "",
     }
 }
