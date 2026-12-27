@@ -1001,7 +1001,10 @@ pub async fn states(ctx: &mut Ctx) -> Check {
         }
         Err(e) => format!("NO second connection ({e}): values are not compared"),
     };
-    Ok(format!("{count} entities, state {state}, {oracle}"))
+    Ok(format!(
+        "{count} entities, state {}, {oracle}",
+        mp_state(ctx)
+    ))
 }
 
 // ---------------------------------------------------------------- values
