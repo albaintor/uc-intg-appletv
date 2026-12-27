@@ -9,7 +9,7 @@ names it takes in `send_cmd` and `send_cmd_sequence`, and the limits of a button
 
 ### Requirement: Features and simple commands of the remote entity
 The remote entity SHALL have the features `send_cmd`, `on_off` and `toggle`. Its simple commands
-SHALL be 21 media player command names in upper case, followed by the 21 simple commands of the
+SHALL be 21 media player command names in upper case, followed by the 22 simple commands of the
 media player (see `media-player`). With press-and-hold on, the entity SHALL also have the feature
 `press_and_hold`.
 
@@ -29,7 +29,7 @@ The 21 media player command names of the remote entity SHALL be, in this order, 
   `VOLUME_DOWN`, `MUTE`, `UNMUTE`, `MUTE_TOGGLE`, `CURSOR_UP`, `CURSOR_DOWN`, `CURSOR_LEFT`,
   `CURSOR_RIGHT`, `CURSOR_ENTER`, `CHANNEL_UP`, `CHANNEL_DOWN`, `PREVIOUS`, `PLAY_PAUSE`, `NEXT`,
   `MENU`, `STOP`, `GUIDE`, `CONTEXT_MENU`
-- **AND** then the 21 simple commands of the media player, in its order (see `media-player`)
+- **AND** then the 22 simple commands of the media player, in its order (see `media-player`)
 
 ### Requirement: Physical buttons of the Remote
 The remote entity SHALL map 18 physical buttons to a short press command. The power button SHALL
