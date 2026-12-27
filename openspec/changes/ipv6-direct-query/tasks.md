@@ -22,7 +22,7 @@ Phase 2 depends on phase 1.
 
 Phase 3 depends on phase 2 and needs the approval of the maintainer for the run.
 
-- [ ] 3.1 Search with a global IPv6 address of an Apple TV: the log has no `no answer from <address>, scanning the network`, and the Apple TV is listed. Note how long the direct query took and the source address of the answer. Write the result into design.md
+- [x] 3.1 Search with a global IPv6 address of an Apple TV: the log has no `no answer from <address>, scanning the network`, and the Apple TV is listed. Note how long the direct query took and the source address of the answer. Write the result into design.md
 
 ## Workflow follow-up
 

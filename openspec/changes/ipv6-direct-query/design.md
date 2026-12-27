@@ -87,3 +87,17 @@ of an Apple TV (tasks.md, phase 3). No stored data changes.
 ## Open Questions
 
 None.
+
+## Device runs
+
+remote-sim step `setup_search` on 2026-12-27, tvOS 27.3, with a global IPv6 address of the
+Apple TV typed into the setup, two runs:
+
+- The Apple TV was found and the PIN page came 110 ms and 102 ms after the address.
+- The driver log has no `no answer from <address>, scanning the network`.
+- The direct query took 12 ms in the first run. In the second run, with the ratv discovery
+  log on, the answer came 5 ms after the start of the search.
+- The source address of the answer was the address that was asked, port 5353. The case "the
+  Apple TV answers from another of its IPv6 addresses" was not seen.
+- The pairing then used the IPv4 address of the Apple TV from the answer.
+
