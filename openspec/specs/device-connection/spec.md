@@ -85,9 +85,8 @@ join.
 While MRP joins after a connect with Companion only, a command, and a Siri start in the Siri mode
 Auto, SHALL wait for MRP at most 0.5 s from the start of the join, and then run with the protocols
 that are open. A failed join SHALL log a line that starts with
-`[<name>] MRP did not connect: <error>.` and ends with
-`MRP: volume, outputs, languages, chapters and Up Next are not available`, and clear the MRP state,
-as a connect without MRP does.
+`[<name>] MRP did not connect: <error>.` and ends with the MRP line of
+`A connection can have only one protocol`, and clear the MRP state, as a connect without MRP does.
 
 #### Scenario: MRP is slow
 - **GIVEN** Companion connected and MRP joins
@@ -246,14 +245,15 @@ came from the closed protocol, and connect the missing protocol again while the 
 - **GIVEN** both protocols are open
 - **WHEN** MRP closes and Companion stays open
 - **THEN** the status stays connected, the volume and the outputs are cleared, the log line ends
-  with `MRP: volume, outputs, languages, chapters and Up Next are not available`, and the driver
-  connects MRP again
+  with the MRP line,
+  `MRP: volume state, mute, outputs, languages, chapters, Up Next, seek, stop, shuffle, repeat, playback speed, like and dislike are not available`,
+  and the driver connects MRP again
 
 #### Scenario: Companion closes
 - **WHEN** Companion closes and MRP stays open
-- **THEN** the power state becomes unknown, the log line ends with
-  `Companion: power state, apps, accounts and swipes are not available`, and the driver connects
-  Companion again
+- **THEN** the power state becomes unknown, the log line ends with the Companion line,
+  `Companion: power, apps, accounts, swipes, captions toggle, Control Center, Guide, channel keys and Screensaver are not available`,
+  and the driver connects Companion again
 
 ### Requirement: Missing protocols are tried again with growing waits
 The driver SHALL try a missing protocol at once, then after 1, 2, 5, 10 and 30 s, and then every
