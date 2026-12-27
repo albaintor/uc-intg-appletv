@@ -11,7 +11,8 @@ use bytes::Bytes;
 use ratv::companion::AttentionState;
 use ratv::mrp::{
     AudioFormat, Chapter, Command, LanguageOption, MediaSubType, MediaType, NowPlaying,
-    OutputDevice, PlaybackState, QueueItem, RepeatMode, ShuffleMode, Volume, chapter_index,
+    OutputDevice, PlaybackState, QueueItem, RepeatMode, ShuffleMode, Volume, VolumeCapabilities,
+    chapter_index,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -285,6 +286,10 @@ pub struct Snapshot {
 
     pub volume_level: Option<f32>,
     pub muted: Option<bool>,
+    /// The Mute key rule: the volume capabilities in the last volume update are known and lack
+    /// the mute flag, for example with HDMI-CEC audio. A mute toggle presses the Mute key. The
+    /// Apple TV does not report the mute, so [`Self::muted`] is not shown.
+    pub mute_key: bool,
     pub volume_available: Option<bool>,
     pub outputs: Vec<OutputDevice>,
     /// Output uid of the Apple TV itself. Change it with [`Snapshot::set_own_output_uid`]: the
@@ -808,12 +813,17 @@ impl Snapshot {
         self.artwork_change(shown)
     }
 
-    /// Copy the changed fields of a volume update.
+    /// Copy the changed fields of a volume update, and set the Mute key rule
+    /// ([`Self::mute_key`]) from its capabilities.
     pub fn update_volume(&mut self, v: &Volume) -> Dirty {
         let mut d = Dirty::NONE;
         update!(d, Dirty::VOLUME, self.volume_level, v.level);
         update!(d, Dirty::VOLUME, self.muted, v.muted);
         update!(d, Dirty::VOLUME, self.volume_available, v.available);
+        let mute_key = v
+            .capabilities
+            .is_some_and(|c| !c.contains(VolumeCapabilities::MUTE));
+        update!(d, Dirty::VOLUME, self.mute_key, mute_key);
         if self.outputs != v.outputs {
             // The volume of an output changes often. The combinations only depend on the group.
             let group_changed = self.outputs.len() != v.outputs.len()
@@ -2463,6 +2473,36 @@ mod tests {
         v.outputs.truncate(1);
         s.update_volume(&v);
         assert_eq!(None, s.volume_percent());
+    }
+
+    /// The Mute key rule is on only while the capabilities are known and lack the mute flag.
+    /// A change of the rule marks the volume group.
+    #[test]
+    fn mute_key_follows_the_volume_capabilities() {
+        let mut s = Snapshot::default();
+        let mut v = Volume::default();
+        v.muted = Some(false);
+        assert_eq!(Dirty::VOLUME, s.update_volume(&v));
+        assert!(!s.mute_key, "unknown capabilities");
+
+        for (capabilities, mute_key) in [
+            (Some(VolumeCapabilities::RELATIVE), true),
+            (Some(VolumeCapabilities(0)), true),
+            (
+                Some(VolumeCapabilities::RELATIVE | VolumeCapabilities::MUTE),
+                false,
+            ),
+            (Some(VolumeCapabilities::RELATIVE), true),
+            (None, false),
+        ] {
+            let changed = s.mute_key != mute_key;
+            v.capabilities = capabilities;
+            let dirty = s.update_volume(&v);
+            assert_eq!(changed, dirty.any(Dirty::VOLUME), "{capabilities:?}");
+            assert_eq!(mute_key, s.mute_key, "{capabilities:?}");
+            assert_eq!(Dirty::NONE, s.update_volume(&v), "{capabilities:?}");
+            assert_eq!(Some(false), s.muted, "{capabilities:?}");
+        }
     }
 
     #[test]

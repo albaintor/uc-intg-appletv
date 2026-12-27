@@ -446,7 +446,8 @@ Each kind module has `entity`, which builds the entity for the library.
   position pre-filter.
 - `media_player.rs`: entity with features, simple commands and stable media ids, `state`,
   `change`, and `parse`, which maps a command to an `Action`. `change` leaves out an unknown
-  volume or mute: the Remote keeps the last value. While the Apple TV is off, `change` clears
+  volume or mute: the Remote keeps the last value. It also leaves out the mute while
+  `Snapshot::mute_key` is true, see `Planner` below. While the Apple TV is off, `change` clears
   the media attributes (`PlayerChange::clear_media`): the Remote gets `null` for them. While it
   is on, a missing text is sent empty.
 - `remote.rs`: entity with buttons and UI page, `state`, and `parse`, which gives a `RemoteRun`
@@ -465,7 +466,11 @@ Each kind module has `entity`, which builds the entity for the library.
   when connected without Siri, else `UNAVAILABLE`.
 - `command/mod.rs`: `EntityCommand::parse`, which the command handlers call. It calls the `parse`
   functions above and needs no device state. `Planner` in `device/commands.rs` turns each
-  `Action` into calls with the device state.
+  `Action` into calls with the device state. A mute toggle is a press of the Mute key while the
+  volume capabilities of the Apple TV are known and lack the mute flag (`Snapshot::mute_key`),
+  for example with HDMI-CEC audio. The Apple TV does not report the mute then, so the media
+  player sends no `muted` (ADR 0032). `Snapshot::update_volume` sets the flag from each volume
+  update. It stays when the connection closes, like the volume values, and ends when MRP closes.
 
 ## Entity command
 

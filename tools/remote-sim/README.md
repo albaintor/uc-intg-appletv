@@ -428,10 +428,14 @@ with `--only now_playing_fields` and changes nothing on the Apple TV.
 
 `mute_key` shows what the Mute key does, for example while HDMI-CEC controls the volume. Play an
 item with sound first. As a control, it sends `mute` and `unmute` of the media player through the
-driver. Then it presses the Mute key two times over the second connection. After each command it
-logs the volume state that the Apple TV reports and asks whether the sound stopped or came back.
-It logs each command with its time. It has no pass rule and runs only with `--only mute_key`. It
-can leave the sound off: turn it on with your own remote then.
+driver. Then it sends `mute_toggle` two times through the driver, and presses the Mute key two
+times over the second connection. After each command it logs the volume state that the Apple TV
+reports, and asks whether the sound stopped or came back. Last, it checks the first `mute_toggle`
+on a new connection: it sends `enter_standby`, so the driver closes its connection, then
+`exit_standby` and `mute_toggle` at once, and one more `mute_toggle`. For both it logs the calls
+that the driver planned, from the driver log, and asks about the sound. It logs each command with
+its time. It has no pass rule and runs only with `--only mute_key`. It can leave the sound off:
+turn it on with your own remote then.
 
 The driver log is in the folder that the run prints. Checks read only the log lines after the last
 driver start or after a point in their step. They look for texts only in lines of the driver itself,

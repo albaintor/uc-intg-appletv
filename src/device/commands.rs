@@ -147,6 +147,8 @@ impl Planner<'_> {
             }
             Action::VolumeUp => Call::Press(Key::VolumeUp),
             Action::VolumeDown => Call::Press(Key::VolumeDown),
+            // The Apple TV cannot set mute: the Mute key toggles it.
+            Action::MuteToggle if s.mute_key => Call::Press(Key::Mute),
             Action::MuteToggle => Call::Mute(self.muted != Some(true)),
             Action::Mute(m) => Call::Mute(*m),
             Action::Repeat(m) => Call::Repeat(*m),
@@ -919,6 +921,54 @@ mod tests {
             vec![Call::Mute(true), Call::Mute(false)],
             plan(&s, &mut None, &[Action::MuteToggle, Action::MuteToggle])
         );
+    }
+
+    /// With the Mute key rule, each mute toggle is one press of the Mute key, whatever the mute
+    /// state is. Mute and unmute set mute.
+    #[test]
+    fn mute_toggle_presses_the_mute_key() {
+        let mut s = Snapshot {
+            mute_key: true,
+            ..Snapshot::default()
+        };
+        let toggles = [Action::MuteToggle, Action::MuteToggle];
+        for muted in [None, Some(false), Some(true)] {
+            s.muted = muted;
+            assert_eq!(
+                vec![Call::Press(Key::Mute), Call::Press(Key::Mute)],
+                plan(&s, &mut None, &toggles),
+                "{muted:?}"
+            );
+        }
+        assert_eq!(
+            vec![Call::Mute(true), Call::Mute(false)],
+            plan(&s, &mut None, &[Action::Mute(true), Action::Mute(false)])
+        );
+    }
+
+    /// The Mute key rule follows the volume capabilities: on only when they are known and lack
+    /// the mute flag.
+    #[test]
+    fn mute_toggle_follows_the_volume_capabilities() {
+        use ratv::mrp::{Volume, VolumeCapabilities};
+        let relative = VolumeCapabilities::RELATIVE;
+        for (capabilities, call) in [
+            (None, Call::Mute(true)),
+            (Some(relative), Call::Press(Key::Mute)),
+            (Some(VolumeCapabilities(0)), Call::Press(Key::Mute)),
+            (Some(relative | VolumeCapabilities::MUTE), Call::Mute(true)),
+        ] {
+            let mut s = Snapshot::default();
+            let mut volume = Volume::default();
+            volume.muted = Some(false);
+            volume.capabilities = capabilities;
+            s.update_volume(&volume);
+            assert_eq!(
+                vec![call],
+                plan(&s, &mut None, &[Action::MuteToggle]),
+                "{capabilities:?}"
+            );
+        }
     }
 
     #[test]

@@ -213,12 +213,15 @@ pub fn change(s: &Snapshot, dirty: Dirty, now: f64) -> Option<PlayerChange> {
     let off = s.power == Power::Off;
     change.clear_media = off && dirty.any(MEDIA_GROUPS);
 
-    // Unknown volume and mute are left out, so the Remote keeps the last value.
+    // Unknown volume and mute are left out, so the Remote keeps the last value. With the Mute
+    // key rule, the Apple TV does not report the mute: it is left out too.
     if dirty.any(Dirty::VOLUME | Dirty::CONNECTION) {
         if let Some(volume) = s.volume_percent() {
             change.set(|u| u.volume(volume));
         }
-        if let Some(muted) = s.muted {
+        if !s.mute_key
+            && let Some(muted) = s.muted
+        {
             change.set(|u| u.muted(muted));
         }
     }
@@ -1371,7 +1374,7 @@ mod tests {
         assert_eq!(S::Off, state(&s));
     }
 
-    /// Unknown volume and mute are left out.
+    /// Unknown volume and mute are left out. With the Mute key rule, mute is left out.
     #[test]
     fn unknown_volume_is_left_out() {
         let mut s = Snapshot {
@@ -1385,6 +1388,17 @@ mod tests {
             ..PlayerChange::default()
         };
         assert_eq!(Some(expected), change(&s, Dirty::VOLUME, 0.0));
+
+        // With the Mute key rule, the value of the Apple TV is left out.
+        s.mute_key = true;
+        let expected = PlayerChange {
+            update: Some(lib::MediaPlayerUpdate::new().volume(50)),
+            ..PlayerChange::default()
+        };
+        assert_eq!(Some(expected), change(&s, Dirty::VOLUME, 0.0));
+        let attrs = wire(&s, Dirty::CONNECTION, 0.0);
+        assert!(attrs.contains_key("volume") && !attrs.contains_key("muted"));
+        s.mute_key = false;
 
         s.muted = None;
         let expected = PlayerChange {

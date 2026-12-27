@@ -1575,6 +1575,29 @@ mod tests {
         .await;
     }
 
+    /// The Mute key rule stays when the connection closes, like the volume values, and ends
+    /// when MRP closes.
+    #[tokio::test]
+    async fn mute_key_rule_stays_at_a_close_and_ends_with_mrp() {
+        local(async {
+            let actor = idle_actor("mute-key");
+            actor
+                .send(RunCtx(|act: &mut AppleTvActor, ctx: &mut Ctx<_>| {
+                    act.s.muted = Some(false);
+                    act.s.mute_key = true;
+                    act.close(ctx);
+                    assert_eq!((true, Some(false)), (act.s.mute_key, act.s.muted));
+
+                    let dirty = act.clear_protocol_state(Protocol::Mrp);
+                    assert!(dirty.any(Dirty::VOLUME));
+                    assert_eq!((false, None), (act.s.mute_key, act.s.muted));
+                }))
+                .await
+                .expect("send");
+        })
+        .await;
+    }
+
     /// Without a connection, `want_again` starts no retry and keeps the retry timer.
     #[tokio::test]
     async fn want_again_keeps_the_retry_timer() {

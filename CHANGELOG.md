@@ -50,6 +50,7 @@ their notes only on GitHub.
 
 ### Fixed
 
+- Mute toggle works when the Apple TV controls the volume of the TV or receiver over HDMI CEC.
 - An IPv6 address that you enter in the setup is asked directly. Before, it only worked when
   the search of the network found the Apple TV too.
 - A button press at the moment the connection to the Apple TV closes is no longer lost: it is

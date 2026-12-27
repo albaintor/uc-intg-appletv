@@ -44,7 +44,7 @@ in force. See [docs/workflow.md](../workflow.md) and
 | [0011](0011-a-command-is-answered-when-the-device-accepts-it.md) | A command is answered when the device accepts it, not when it ends | Accepted, 503 for a full queue superseded by 0024, 501 for a command without an Apple TV command superseded by 0028 |
 | [0012](0012-press-and-hold-is-off-by-default.md) | Press-and-hold is off by default and turned on with `UC_PRESS_AND_HOLD` | Accepted, which entity has the feature superseded by 0030 |
 | [0013](0013-siri-uses-companion-mrp-is-a-fallback.md) | Siri uses Companion; MRP is a fallback and a setting for finding errors | Accepted |
-| [0014](0014-the-media-player-keeps-its-volume-features.md) | The media player keeps its volume features when the Apple TV cannot change the volume | Accepted |
+| [0014](0014-the-media-player-keeps-its-volume-features.md) | The media player keeps its volume features when the Apple TV cannot change the volume | Superseded by 0032 |
 | [0015](0015-artwork-bytes-go-to-the-library-store-urls-pass-through.md) | Image bytes go to the library artwork store; Apple CDN URLs go to the Remote as they are | Accepted |
 | [0016](0016-the-driver-shows-what-the-apple-tv-reports.md) | The driver shows what the Apple TV reports and does not hide or invent media data | Accepted |
 | [0017](0017-a-skip-while-paused-is-a-seek.md) | A skip while paused is sent as a seek | Accepted |
@@ -62,3 +62,4 @@ in force. See [docs/workflow.md](../workflow.md) and
 | [0029](0029-a-tag-without-release-notes-gets-no-docker-image.md) | A tag without release notes gets no Docker image | Accepted, supersedes part of 0020 (Docker image without release notes) |
 | [0030](0030-press-and-hold-of-the-media-player-uses-the-same-switch.md) | Press-and-hold of the media player uses the switch of the remote entity | Accepted, supersedes part of 0012 (which entity has the feature) |
 | [0031](0031-an-item-without-an-image-shows-the-icon-of-its-app.md) | An item without an image shows the icon of its app | Accepted |
+| [0032](0032-mute-toggle-presses-the-mute-key-when-the-apple-tv-cannot-set-mute.md) | The media player keeps its volume features, and mute toggle presses the Mute key when the Apple TV cannot set mute | Accepted, supersedes 0014 |
