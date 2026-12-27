@@ -412,6 +412,39 @@ pub async fn setup_input(ctx: &mut Ctx) -> Check {
     Ok("bad address refused, setup aborted".into())
 }
 
+/// A setup search with the address of `--search-address`, for example an IPv6 address of the
+/// Apple TV. The driver must find the Apple TV with a query to that address, without a scan of
+/// the network. It notes the time from the address to the next setup page, then aborts the
+/// setup. Only with `--only setup_search`: the next page can be the PIN page, which shows a PIN
+/// on the Apple TV.
+pub async fn setup_search(ctx: &mut Ctx) -> Check {
+    let Some(address) = ctx.opt.search_address else {
+        return Err(Fail::skip("no --search-address"));
+    };
+    let mark = ctx.driver.log_len();
+    start_address_page(ctx).await?;
+    let start = Instant::now();
+    ctx.client
+        .answer(json!({ "uc.address": address.to_string() }))
+        .await?;
+    let page = ctx.client.next_page(30).await?;
+    let took = start.elapsed().as_millis();
+    let fields = field_ids(&page);
+    abort_open_setup(ctx).await?;
+    let scanned = driver_log(&ctx.driver, mark).contains("scanning the network");
+    ensure!(
+        !scanned,
+        "the driver scanned the network: no answer from the address, page after {took} ms"
+    );
+    ensure!(
+        fields.iter().any(|f| f == "pin" || f == "uc.choice"),
+        "no Apple TV found, page after {took} ms: {page}"
+    );
+    Ok(format!(
+        "page with {fields:?} {took} ms after the address, no scan of the network"
+    ))
+}
+
 /// Pair the driver with the Apple TV at `--address` through the setup flow, or with a found
 /// Apple TV without it. The PIN is read from the terminal.
 pub async fn pair_driver(ctx: &mut Ctx) -> Check {

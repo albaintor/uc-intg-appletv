@@ -444,6 +444,13 @@ both it logs the calls that the driver planned, and how long the driver waited f
 capabilities, from the driver log, and asks about the sound. It logs each command with its time. It has no pass rule and runs only with `--only mute_key`. It can leave the sound off:
 turn it on with your own remote then.
 
+`setup_search` checks the setup search with a typed address. It types the address of
+`--search-address <address>` into the setup, for example an IPv6 address of the Apple TV. The
+driver must find the Apple TV with a query to that address, without a scan of the network. It
+notes the time from the address to the next setup page, then aborts the setup. The next page can
+be the PIN page, so the Apple TV can show a PIN for a moment. It runs only with
+`--only setup_search` and skips without `--search-address`.
+
 The driver log is in the folder that the run prints. Checks read only the log lines after the last
 driver start or after a point in their step. They look for texts only in lines of the driver itself,
 not in lines of ratv. `debug_log` also counts the debug lines of ratv. The `log` step reads the

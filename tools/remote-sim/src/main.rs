@@ -7,7 +7,7 @@
 //! `atv_restart`, `conn_lost`, `wrong_creds`, `hold`, `hold_lost`, `hold_media_player`,
 //! `standby_run`, `unreachable`, `key_up_standby`, `key_up_awake`, `hold_pace`, `skip_ways`,
 //! `open_url`, `captions_toggle`, `app_icons`, `icon_fallback`, `launch_unlisted`,
-//! `now_playing_fields` and `mute_key` run only when `--only` names them.
+//! `now_playing_fields`, `mute_key` and `setup_search` run only when `--only` names them.
 //!
 //! The driver pairing comes from a `config.json` of the driver: the setup restores it as a
 //! backup. Values are compared with a second connection that has its own pairing, see
@@ -53,7 +53,7 @@ use std::time::{Duration, Instant};
 use ws::Client;
 
 /// All steps in the order of [`run`].
-const STEPS: [&str; 67] = [
+const STEPS: [&str; 68] = [
     "metadata",
     "setup_input",
     "setup",
@@ -119,6 +119,7 @@ const STEPS: [&str; 67] = [
     "launch_unlisted",
     "now_playing_fields",
     "mute_key",
+    "setup_search",
     "restore_power",
     "log",
 ];
@@ -129,7 +130,7 @@ const BASE_STEPS: [&str; 3] = ["setup", "entities", "states"];
 const END_STEPS: [&str; 2] = ["restore_power", "log"];
 
 /// Steps that run only when `--only` names them.
-const OPT_IN_STEPS: [&str; 20] = [
+const OPT_IN_STEPS: [&str; 21] = [
     "third_party",
     "atv_restart",
     "conn_lost",
@@ -150,6 +151,7 @@ const OPT_IN_STEPS: [&str; 20] = [
     "launch_unlisted",
     "now_playing_fields",
     "mute_key",
+    "setup_search",
 ];
 
 /// A step runs if `--only` is empty or names it, or if it is in [`BASE_STEPS`] or
@@ -177,7 +179,8 @@ const USAGE: &str = "Usage:
              [--release] [--port <port>] [--wrong-pin]
   remote-sim <address> [--config <path>] [--driver <path>] [--credentials <path>]
              [--only a,b] [--skip a,b] [--no-power] [--no-build] [--release] [--port <port>]
-             [--siri-hold] [--music-url <url>] [--interface <address>]";
+             [--siri-hold] [--music-url <url>] [--interface <address>]
+             [--search-address <address>]";
 
 /// The repository folder of the driver.
 fn repo_root() -> &'static Path {
@@ -361,6 +364,8 @@ pub struct Options {
     pub siri_hold: bool,
     /// The `music.apple.com` link that the `open_url` step opens.
     pub music_url: Option<String>,
+    /// Address that the `setup_search` step types into the setup.
+    pub search_address: Option<IpAddr>,
     /// More bundle ids for the `launch_unlisted` step.
     pub launch_ids: Vec<String>,
     /// `pair-driver` sends the wrong PIN 0000 two times first and expects the PIN page again each
@@ -999,6 +1004,7 @@ fn parse_from(args: impl Iterator<Item = String>) -> Result<Options, String> {
         no_power: false,
         siri_hold: false,
         music_url: None,
+        search_address: None,
         launch_ids: Vec::new(),
         wrong_pin: false,
         port: 19190,
@@ -1033,6 +1039,13 @@ fn parse_from(args: impl Iterator<Item = String>) -> Result<Options, String> {
             "--release" => opt.release = true,
             "--siri-hold" => opt.siri_hold = true,
             "--music-url" => opt.music_url = Some(args.next().ok_or("--music-url needs a link")?),
+            "--search-address" => {
+                opt.search_address = Some(
+                    args.next()
+                        .and_then(|a| a.parse().ok())
+                        .ok_or("--search-address needs an IP address")?,
+                );
+            }
             "--launch-ids" => {
                 let ids = args.next().ok_or("--launch-ids needs bundle ids")?;
                 opt.launch_ids = ids.split(',').map(str::to_owned).collect();
@@ -1526,6 +1539,8 @@ async fn middle_steps(ctx: &mut Ctx) {
         .await;
     // Can leave the sound off, so only with `--only mute_key`.
     ctx.step("mute_key", checks::mute_key).await;
+    // Starts a pairing on the Apple TV, so only with `--only setup_search`.
+    ctx.step("setup_search", checks::setup_search).await;
 }
 
 #[cfg(test)]
