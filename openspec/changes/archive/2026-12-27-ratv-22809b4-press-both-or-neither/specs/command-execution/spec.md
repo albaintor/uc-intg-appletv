@@ -13,7 +13,7 @@ once more`). This SHALL hold for a press over Companion and for a press over MRP
 - **THEN** the log has the info line `[<name>] <command> not sent, sending again`
 - **AND** the key press is sent one time after the reconnect
 
-#### Scenario: MRP closes just before a key press over MRP
-- **WHEN** only MRP is connected, it has closed and the driver has not handled the close yet,
-  a Remote sends a key press, and the device is still in use
+#### Scenario: MRP closes while a key press is sent
+- **WHEN** only MRP is connected, it closes before the key press is queued and the driver has
+  not handled the close yet, and the device is still in use
 - **THEN** the key press is sent one time after the reconnect
