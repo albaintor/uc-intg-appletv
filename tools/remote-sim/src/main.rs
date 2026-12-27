@@ -13,20 +13,21 @@
 //! backup. Values are compared with a second connection that has its own pairing, see
 //! [`oracle`].
 //!
-//! Before the driver starts, it is built with [`BUILD_ARGS`], unless `--no-build` or `--driver` is
-//! given.
+//! Before the driver starts, it is built with [`build_args`], unless `--no-build` or `--driver`
+//! is given. The build uses the dev profile, or the release profile with `--release`.
 //!
 //! Usage:
 //! - `remote-sim pair <address> [--credentials <path>]`: pair the second connection one time.
-//! - `remote-sim pair-driver <address> [--config <path>] [--driver <path>] [--no-build] [--port
-//!   <port>] [--wrong-pin]`: pair the driver through its setup flow and save its `config.json` as
-//!   `--config`. An old file is kept as `<config>.old-<unix time>`. With `--wrong-pin` it first
-//!   sends the wrong PIN 0000 two times and expects the PIN page again each time.
+//! - `remote-sim pair-driver <address> [--config <path>] [--driver <path>] [--no-build] [--release]
+//!   [--port <port>] [--wrong-pin]`: pair the driver through its setup flow and save its
+//!   `config.json` as `--config`. An old file is kept as `<config>.old-<unix time>`. With
+//!   `--wrong-pin` it first sends the wrong PIN 0000 two times and expects the PIN page again each
+//!   time.
 //! - `remote-sim pin-retry <address> [--credentials <path>]`: probe what tvOS does after a wrong
 //!   PIN, see the README.
 //! - `remote-sim <address> [--config <path>] [--driver <path>] [--credentials <path>] [--only a,b]
-//!   [--skip a,b] [--no-power] [--no-build] [--port <port>] [--siri-hold] [--music-url <url>]
-//!   [--interface <address>]`
+//!   [--skip a,b] [--no-power] [--no-build] [--release] [--port <port>] [--siri-hold] [--music-url
+//!   <url>] [--interface <address>]`
 //!
 //! `--siri-hold` sends 1500 ms of silence after the speech instead of 300 ms, like a user who
 //! holds the button past the end of listening. On tvOS 27.2.1 this leaves the dimmed Siri
@@ -173,10 +174,10 @@ const USAGE: &str = "Usage:
   remote-sim pair <address> [--credentials <path>]
   remote-sim pin-retry <address> [--credentials <path>]
   remote-sim pair-driver <address> [--config <path>] [--driver <path>] [--no-build]
-             [--port <port>] [--wrong-pin]
+             [--release] [--port <port>] [--wrong-pin]
   remote-sim <address> [--config <path>] [--driver <path>] [--credentials <path>]
-             [--only a,b] [--skip a,b] [--no-power] [--no-build] [--port <port>] [--siri-hold]
-             [--music-url <url>] [--interface <address>]";
+             [--only a,b] [--skip a,b] [--no-power] [--no-build] [--release] [--port <port>]
+             [--siri-hold] [--music-url <url>] [--interface <address>]";
 
 /// The repository folder of the driver.
 fn repo_root() -> &'static Path {
@@ -186,8 +187,15 @@ fn repo_root() -> &'static Path {
         .expect("tools/remote-sim is in the repository")
 }
 
-/// Arguments of `cargo` that build the driver.
-const BUILD_ARGS: [&str; 3] = ["build", "--release", "--locked"];
+/// Arguments of `cargo` that build the driver: the dev profile, or the release profile with
+/// `release`.
+const fn build_args(release: bool) -> &'static [&'static str] {
+    if release {
+        &["build", "--release", "--locked"]
+    } else {
+        &["build", "--locked"]
+    }
+}
 
 /// Argument of `cargo` that writes the build messages as JSON lines to stdout. The diagnostics and
 /// the progress go to stderr as text.
@@ -196,20 +204,21 @@ const MESSAGE_ARG: &str = "--message-format=json-render-diagnostics";
 /// Name of the driver binary.
 const BIN_NAME: &str = "uc-intg-appletv";
 
-/// Build the driver with [`BUILD_ARGS`] and return the path of the binary that cargo gives. It is
-/// in the target folder of cargo, for example from `CARGO_TARGET_DIR`. The diagnostics and the
+/// Build the driver with [`build_args`] and return the path of the binary that cargo gives. It
+/// is in the target folder of cargo, for example from `CARGO_TARGET_DIR`. The diagnostics and the
 /// progress of cargo go to the terminal.
-async fn build_driver() -> Result<PathBuf, String> {
+async fn build_driver(release: bool) -> Result<PathBuf, String> {
     let manifest = repo_root().join("Cargo.toml");
+    let build_args = build_args(release);
     out(format_args!(
         "Building the driver: cargo {} --manifest-path {}",
-        BUILD_ARGS.join(" "),
+        build_args.join(" "),
         manifest.display()
     ));
     let build = tokio::task::spawn_blocking(move || -> std::io::Result<_> {
         use std::io::BufRead;
         let mut child = std::process::Command::new("cargo")
-            .args(BUILD_ARGS)
+            .args(build_args)
             .arg(MESSAGE_ARG)
             .arg("--manifest-path")
             .arg(&manifest)
@@ -315,7 +324,7 @@ pub type Check = Result<String, Fail>;
 /// Where the driver binary comes from.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Build {
-    /// Built with [`BUILD_ARGS`] before the start.
+    /// Built with [`build_args`] before the start.
     Cargo,
     /// `--no-build`: [`repo_bin`] as it is.
     Repo,
@@ -323,9 +332,11 @@ pub enum Build {
     Custom(PathBuf),
 }
 
-/// The release binary of the driver in the target folder of the repository.
-fn repo_bin() -> PathBuf {
-    repo_root().join("target/release").join(BIN_NAME)
+/// The binary of the driver in the target folder of the repository: of the dev profile, or of
+/// the release profile with `release`.
+fn repo_bin(release: bool) -> PathBuf {
+    let profile = if release { "release" } else { "debug" };
+    repo_root().join("target").join(profile).join(BIN_NAME)
 }
 
 pub struct Options {
@@ -337,6 +348,8 @@ pub struct Options {
     pub config: PathBuf,
     /// Where the driver binary comes from.
     pub build: Build,
+    /// `--release`: the build and `--no-build` use the release profile, not the dev profile.
+    pub release: bool,
     /// Pairing of the second connection.
     pub credentials: PathBuf,
     pub only: Vec<String>,
@@ -979,6 +992,7 @@ fn parse_from(args: impl Iterator<Item = String>) -> Result<Options, String> {
         address: None,
         config: PathBuf::from("config.json"),
         build: Build::Cargo,
+        release: false,
         credentials: PathBuf::from("remote-sim-credentials"),
         only: Vec::new(),
         skip: Vec::new(),
@@ -1016,6 +1030,7 @@ fn parse_from(args: impl Iterator<Item = String>) -> Result<Options, String> {
                     opt.build = Build::Repo;
                 }
             }
+            "--release" => opt.release = true,
             "--siri-hold" => opt.siri_hold = true,
             "--music-url" => opt.music_url = Some(args.next().ok_or("--music-url needs a link")?),
             "--launch-ids" => {
@@ -1136,7 +1151,9 @@ async fn main() {
         exit(&e.msg);
     }
     // Before the Apple TV is contacted: a failed build stops the run.
-    let bin = driver_bin(&opt.build).await.unwrap_or_else(|e| exit(&e));
+    let bin = driver_bin(&opt.build, opt.release)
+        .await
+        .unwrap_or_else(|e| exit(&e));
     if opt.build != Build::Cargo
         && let Some(text) = old_driver(&bin, &opt.build)
     {
@@ -1237,11 +1254,12 @@ async fn main() {
     std::process::exit(exit_code(ctx.failed, stop));
 }
 
-/// The driver binary for `build`. [`Build::Cargo`] builds it first.
-async fn driver_bin(build: &Build) -> Result<PathBuf, String> {
+/// The driver binary for `build`. [`Build::Cargo`] builds it first. `release` chooses the
+/// profile of [`Build::Cargo`] and of [`Build::Repo`].
+async fn driver_bin(build: &Build, release: bool) -> Result<PathBuf, String> {
     match build {
-        Build::Cargo => build_driver().await,
-        Build::Repo => existing_repo_bin(repo_bin()),
+        Build::Cargo => build_driver(release).await,
+        Build::Repo => existing_repo_bin(repo_bin(release)),
         Build::Custom(bin) => Ok(bin.clone()),
     }
 }
@@ -1261,7 +1279,8 @@ fn existing_repo_bin(bin: PathBuf) -> Result<PathBuf, String> {
 /// A warning if the driver binary is older than a file in `src` or `resources`, or than
 /// `Cargo.toml`, `Cargo.lock` or `build.rs` of its repo. The repo is the folder above
 /// `target/<profile>/` with a `Cargo.toml`. `None` if it is not older or not in a repo. For
-/// [`Build::Repo`] the hint names [`BUILD_ARGS`] and says to leave out `--no-build`.
+/// [`Build::Repo`] the hint names the [`build_args`] of the profile and says to leave out
+/// `--no-build`.
 fn old_driver(bin: &std::path::Path, build: &Build) -> Option<String> {
     let built = std::fs::metadata(bin).ok()?.modified().ok()?;
     let profile = bin.parent()?.file_name()?.to_str()?;
@@ -1276,7 +1295,8 @@ fn old_driver(bin: &std::path::Path, build: &Build) -> Option<String> {
     }
     let hint = match profile {
         _ if *build == Build::Repo => {
-            format!("cargo {} or leave out --no-build", BUILD_ARGS.join(" "))
+            let build_args = build_args(profile == "release").join(" ");
+            format!("cargo {build_args} or leave out --no-build")
         }
         "debug" => "cargo build".to_owned(),
         "release" => "cargo build --release".to_owned(),
@@ -1542,13 +1562,30 @@ mod tests {
         assert_eq!(custom, build("10.0.0.1 --no-build --driver /bin/driver"));
         assert!(parse_from(args("10.0.0.1 --driver")).is_err(), "no path");
         assert_eq!(
+            repo_root().join("target/debug/uc-intg-appletv"),
+            repo_bin(false)
+        );
+        assert_eq!(
             repo_root().join("target/release/uc-intg-appletv"),
-            repo_bin()
+            repo_bin(true)
         );
         assert!(
             repo_root().join("Cargo.toml").is_file(),
             "driver repository"
         );
+    }
+
+    #[test]
+    fn release_option() {
+        let opt = |line: &str| parse_from(args(line)).unwrap();
+        assert!(!opt("10.0.0.1").release);
+        assert!(!opt("10.0.0.1 --no-build").release);
+        assert!(opt("10.0.0.1 --release").release);
+        assert!(opt("pair-driver 10.0.0.1 --release").release);
+        let repo = opt("10.0.0.1 --no-build --release");
+        assert_eq!((&Build::Repo, true), (&repo.build, repo.release));
+        assert_eq!(["build", "--locked"], build_args(false));
+        assert_eq!(["build", "--release", "--locked"], build_args(true));
     }
 
     #[test]
@@ -2301,6 +2338,19 @@ mod tests {
             warning.contains("run cargo build --release --locked or leave out --no-build (ignore"),
             "{warning}"
         );
+        let dev = root.join("target/debug/driver");
+        std::fs::create_dir_all(dev.parent().expect("parent")).expect("target");
+        std::fs::write(&dev, "").expect("dev binary");
+        std::fs::File::options()
+            .write(true)
+            .open(&dev)
+            .and_then(|f| f.set_modified(now - Duration::from_secs(100)))
+            .expect("set time");
+        let warning = old_driver(&dev, &Build::Repo).expect("older than the source");
+        assert!(
+            warning.contains("run cargo build --locked or leave out --no-build (ignore"),
+            "{warning}"
+        );
         std::fs::remove_file(root.join("Cargo.toml")).expect("remove Cargo.toml");
         assert!(old_driver(&bin, &custom).is_none(), "not in a repo");
         std::fs::write(root.join("Cargo.toml"), "").expect("Cargo.toml");
@@ -2332,7 +2382,7 @@ mod tests {
         let custom = PathBuf::from("/no/such/driver");
         assert_eq!(
             Ok(custom.clone()),
-            driver_bin(&Build::Custom(custom.clone())).await,
+            driver_bin(&Build::Custom(custom.clone()), false).await,
             "taken as it is"
         );
         assert_eq!(

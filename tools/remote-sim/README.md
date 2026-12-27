@@ -33,15 +33,18 @@ It asks for the new PIN and sends it. The new pairing replaces the file of `--cr
 results go to `test-results/pin-retry-<time>.txt`.
 
 Before each run and before `pair-driver`, remote-sim builds the driver with
-`cargo build --release --locked` and starts the binary that cargo names. This also works when
-`CARGO_TARGET_DIR` is set. A failed build stops the run.
+`cargo build --locked` (the dev profile) and starts the binary that cargo names. This also works
+when `CARGO_TARGET_DIR` is set. A failed build stops the run.
 
-- `--no-build` starts `target/release/uc-intg-appletv` of the repository as it is, also when
-  `CARGO_TARGET_DIR` is set. If it is missing, remote-sim stops. With another target folder, use
-  `--driver <path>`.
+- `--release` builds with `cargo build --release --locked`. The release build takes much longer.
+  Use it for a run before a release.
+- `--no-build` starts `target/debug/uc-intg-appletv` of the repository as it is, or
+  `target/release/uc-intg-appletv` with `--release`, also when `CARGO_TARGET_DIR` is set. If it is
+  missing, remote-sim stops. With another target folder, use `--driver <path>`.
 - With `--no-build`, or `--driver` with a binary in a target folder of a repository, remote-sim
   warns if the binary may be older than the source.
-- `--driver <path>` starts that binary and does not build. It also wins over `--no-build`.
+- `--driver <path>` starts that binary and does not build. It also wins over `--no-build` and
+  `--release`.
 - If another process uses the port (19190, or `--port`), remote-sim stops before the build.
 - `--interface <address>` makes the driver listen on that address instead of 127.0.0.1, and the
   tool connects to it there. For example, to test IPv6:
