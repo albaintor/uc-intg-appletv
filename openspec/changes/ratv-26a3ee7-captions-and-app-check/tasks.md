@@ -35,7 +35,7 @@ Phase 3 shares `src/device/commands.rs` with phase 2.
 - [x] 4.3 Run `openspec validate --changes --strict --no-interactive` and `openspec validate --specs --strict --no-interactive` with the pinned CLI and `OPENSPEC_TELEMETRY=0`
 - [x] 4.4 Run the full check set of README.md, Development, once, also for `tools/remote-sim`
 - [x] 4.8 Find the cause of the failed steps `quick_wake` and `home_playing` of the full run (design.md, Device runs): behavior of tvOS 27.3, not of the pin
-- [ ] 4.5 remote-sim on the Apple TV, each run after the owner's yes: the full run (pin), `--only conn_lost`, `--only hold`, `--only captions_toggle`, `--only launch_unlisted`, `--only app_icons` (its log names the bundle ids that only the walk or only the app list of the driver has); write the results into design.md
+- [x] 4.5 remote-sim on the Apple TV, each run after the owner's yes: the full run (pin), `--only conn_lost`, `--only hold`, `--only captions_toggle`, `--only launch_unlisted`, `--only app_icons` (its log names the bundle ids that only the walk or only the app list of the driver has); write the results into design.md
 - [x] 4.6 The owner looks at the icons in `test-results/app-icons/` and decides on their use (design.md, Open Questions)
 - [x] 4.7 The owner decides on the app check of phase 3 after the `launch_unlisted` run: keep it, only warn, or remove it; the commit of this change waits for that
 

@@ -197,3 +197,27 @@ remote-sim on 2026-12-26, driver and sim on ratv `26a3ee7`:
   confirms that tvOS 27.3 keeps the paused item of most apps after Home. `quick_wake` now compares with a new
   second connection. The Home Screen rule of the driver and the step `home_playing` expect the
   older behavior; a change of that rule is its own change.
+
+remote-sim on 2026-12-27, driver and sim on ratv `22809b4`, tvOS 27.3, dev build of the driver:
+
+- `captions_toggle`: passed. Captions were on 711 ms after the answer and off again 609 ms
+  after the second command.
+- `app_icons`: passed. 27 apps, 27 images, the walk took 733 ms.
+- `launch_unlisted`: nothing sent. Each of the 10 bundle ids that the step tries is in the app
+  list.
+- `conn_lost`: passed. The connection closed 18 s after the cut, the media player was
+  unavailable only after a failed connect, and the full connect came when the network was back.
+- `hold`: passed with a movie in the Apple TV app. The held Home key opened Control Center, the
+  held Select key opened the context menu, the held skip forward moved the position 87 s and
+  stopped at the release. Two runs before it failed in the skip part: the step sent the skip on
+  the Home Screen, and the item was live TV. The step now asks for an item that can skip and
+  opens its app again before the skip.
+- `home_playing`: passed with the Apple TV app and with a third-party live TV app.
+- Full run: 41 passed, 5 skipped, 1 failed. Skipped: `volume` (no volume level with HDMI-CEC),
+  `speed` (the app lists no speeds), `wake_home`, `sleep_clear` and `home_source` (the Apple TV
+  kept or removed the paused item in a way that the step cannot use). Failed: `power`. The
+  Apple TV reported awake, the step sent `toggle` 17 ms later (sleep) and `toggle` again
+  (wake), and the Apple TV did not wake in 30 s. The same sequence passed in a run of the step
+  alone on the same day (awake after 14.45 s). ratv sends one Wake press and does not check the
+  power state. Not from the pin. A wake retry is asked from ratv.
+
