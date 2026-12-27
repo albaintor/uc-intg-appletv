@@ -1980,6 +1980,21 @@ async fn hold_key_once(ctx: &mut Ctx, command: &str, key: &str, ms: u64) -> Resu
 pub async fn hold(ctx: &mut Ctx) -> Check {
     need_press_and_hold(ctx).await?;
     turn_on(ctx).await?;
+    let keys = Ask::Action {
+        done: "it plays",
+        skip: SKIP_CHECK,
+    };
+    let text = "This check holds skip forward and fast forward. Start an item that can skip, \
+                for example a movie in the Apple TV app or a song in the Music app, not live \
+                TV, and wait until it plays.";
+    match ask(ctx, keys, text).await? {
+        Answer::Done => {}
+        other => return Err(Fail::skip(other.not_done("not answered"))),
+    }
+    ctx.client.listen(2).await?;
+    // The app to open again for the skip and the fast forward.
+    let mp = ctx.mp();
+    let app = ctx.client.text(&mp, "source");
     press(ctx, "HOME").await?;
     ctx.client.listen_ms(1000).await?;
     for (command, key) in [
@@ -2031,6 +2046,11 @@ pub async fn hold(ctx: &mut Ctx) -> Check {
     );
     press(ctx, "BACK").await?;
     ctx.client.listen_ms(500).await?;
+    // A skip on the Home Screen does not reach the app.
+    if !app.is_empty() {
+        mp_command(ctx, "select_source", json!({ "source": app })).await?;
+        ctx.client.listen(3).await?;
+    }
     notes.push(hold_skip(ctx).await?);
     notes.push(hold_seek_standby(ctx).await?);
     Ok(notes.join(", "))

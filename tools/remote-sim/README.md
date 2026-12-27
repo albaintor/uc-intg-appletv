@@ -190,7 +190,9 @@ Some checks in detail:
   runs only with `--only key_up_awake`.
 - `hold` tests press-and-hold on the Apple TV. It holds Back, the Play/Pause key, the arrows,
   Home and Select, and asks you whether Control Center and the context menu are open. Then it
-  holds skip forward, and holds fast forward into a standby of the Remote. It needs
+  opens the app that played at the start again, holds skip forward, and holds fast forward into
+  a standby of the Remote. At the start it asks you for an item that can skip, for example a
+  movie in the Apple TV app or a song in the Music app, not live TV. It needs
   `UC_PRESS_AND_HOLD=1` and runs only with `--only hold`.
 - `hold_lost` holds Down and asks you to cut the network of this computer, and later to connect
   it again. With another remote you move the focus to the top and say whether it stays there. It
@@ -241,7 +243,8 @@ Some checks ask on the terminal:
 - To cut the network of the Apple TV and to connect it again (`conn_lost`).
 - Whether the TV is left in Siri (`siri_cases`).
 - Whether the screen stayed the same after a lone key up (`key_up_awake`).
-- Whether Control Center and the context menu are open after a held Home and Select (`hold`).
+- To start an item that can skip, and whether Control Center and the context menu are open
+  after a held Home and Select (`hold`).
 - To cut the network of this computer and connect it again, and whether the focus stays at the
   top (`hold_lost`).
 - Whether the focus stands still after a held Down and a standby of the Remote (`standby_run`).
