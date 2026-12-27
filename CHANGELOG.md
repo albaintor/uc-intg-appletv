@@ -50,6 +50,8 @@ their notes only on GitHub.
 
 ### Fixed
 
+- An IPv6 address that you enter in the setup is asked directly. Before, it only worked when
+  the search of the network found the Apple TV too.
 - A button press at the moment the connection to the Apple TV closes is no longer lost: it is
   sent after the reconnect.
 - The setup no longer fails after the PIN for an Apple TV with unusual characters in its name

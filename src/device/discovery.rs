@@ -8,7 +8,7 @@ use crate::errors::network_down;
 use crate::logging::RemoteText;
 use log::{debug, info};
 use ratv::discovery::{Address, Device, MDNS_PORT, ScanOptions, ServiceKind, scan, scan_until};
-use std::net::{IpAddr, SocketAddr};
+use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 use std::time::Duration;
 
 /// Time for a multicast scan.
@@ -29,9 +29,7 @@ pub async fn scan_apple_tvs(address: Option<IpAddr>) -> Result<Vec<Device>, ratv
         return Ok(devices);
     };
 
-    let mut unicast = options.clone();
-    unicast.targets = vec![SocketAddr::new(ip, MDNS_PORT)];
-    let mut devices = scan_address(&unicast, ip).await?;
+    let mut devices = scan_address(&ask_host(options.clone(), ip), ip).await?;
     if devices.is_empty() {
         info!("no answer from {ip}, scanning the network");
         let has_ip = |d: &Device| d.addresses.iter().any(|a| a.ip == ip);
@@ -42,11 +40,34 @@ pub async fn scan_apple_tvs(address: Option<IpAddr>) -> Result<Vec<Device>, ratv
     Ok(devices)
 }
 
+/// Returns `true` for an IPv6 address that is not an IPv4-mapped address.
+const fn is_ipv6_host(ip: IpAddr) -> bool {
+    matches!(ip, IpAddr::V6(v6) if v6.to_ipv4_mapped().is_none())
+}
+
+/// `options` for a query to the host `ip` alone. An IPv6 host needs an IPv6 socket: an IPv4
+/// socket cannot send to it.
+fn ask_host(mut options: ScanOptions, ip: IpAddr) -> ScanOptions {
+    options.targets = vec![SocketAddr::new(ip, MDNS_PORT)];
+    if is_ipv6_host(ip) {
+        options.bind = SocketAddr::new(IpAddr::V6(Ipv6Addr::UNSPECIFIED), 0);
+    }
+    options
+}
+
+/// Returns `true` if the error `e` of a query to the host `ip` gives an empty list, see
+/// [`scan_address`].
+fn gives_empty_list(ip: IpAddr, e: &ratv::Error) -> bool {
+    is_ipv6_host(ip) || !network_down(e)
+}
+
 /// Ask one address. An error that is not [`network_down`] gives an empty list, so the caller
-/// scans the network. The scan socket cannot send to some addresses, for example IPv6.
+/// scans the network. The scan socket cannot send to some addresses, for example a link-local
+/// IPv6 address. Each error of an IPv6 host gives an empty list: a computer without an IPv6
+/// route reports that the network cannot be reached, and its IPv4 network can still work.
 async fn scan_address(options: &ScanOptions, ip: IpAddr) -> Result<Vec<Device>, ratv::Error> {
     match scan(options).await {
-        Err(e) if !network_down(&e) => {
+        Err(e) if gives_empty_list(ip, &e) => {
             debug!("scan of {ip} failed: {e}");
             Ok(Vec::new())
         }
@@ -62,8 +83,7 @@ pub async fn find(cfg: &DeviceConfig) -> Result<Option<Device>, ratv::Error> {
     if let Some(ip) = cfg.address {
         let mut options = ScanOptions::default();
         options.timeout = UNICAST_TIMEOUT;
-        options.targets = vec![SocketAddr::new(ip, MDNS_PORT)];
-        if let Some(device) = scan_address(&options, ip)
+        if let Some(device) = scan_address(&ask_host(options, ip), ip)
             .await?
             .into_iter()
             .find(|d| cfg.matches_any(d.identifiers()))
@@ -200,6 +220,37 @@ pub async fn scan_airplay_outputs(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_ipv6_host_is_asked_from_an_ipv6_socket() {
+        let ask = |ip: &str| {
+            let ip: IpAddr = ip.parse().expect("ip");
+            let options = ask_host(ScanOptions::default(), ip);
+            assert_eq!(vec![SocketAddr::new(ip, MDNS_PORT)], options.targets);
+            options.bind
+        };
+        let ipv4 = ScanOptions::default().bind;
+        assert!(ipv4.is_ipv4());
+        assert_eq!(ipv4, ask("192.0.2.6"));
+        assert_eq!(ipv4, ask("::ffff:192.0.2.6"));
+        let ipv6: SocketAddr = "[::]:0".parse().expect("addr");
+        assert_eq!(ipv6, ask("2001:db8::1"));
+        assert_eq!(ipv6, ask("fe80::1"));
+    }
+
+    #[test]
+    fn only_a_network_error_of_an_ipv4_host_ends_the_search() {
+        use std::io::{Error as IoError, ErrorKind};
+        let empty = |ip: &str, kind: ErrorKind| {
+            let ip: IpAddr = ip.parse().expect("ip");
+            gives_empty_list(ip, &ratv::Error::Io(IoError::from(kind)))
+        };
+        assert!(!empty("192.0.2.6", ErrorKind::NetworkUnreachable));
+        assert!(!empty("::ffff:192.0.2.6", ErrorKind::NetworkUnreachable));
+        assert!(empty("2001:db8::1", ErrorKind::NetworkUnreachable));
+        assert!(empty("fe80::1", ErrorKind::NetworkDown));
+        assert!(empty("192.0.2.6", ErrorKind::InvalidInput));
+    }
 
     #[test]
     fn merge_keeps_known_ids() {

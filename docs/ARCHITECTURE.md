@@ -251,9 +251,9 @@ stateDiagram-v2
   (no limit by default, `0` turns it off). An abort drops a running scan or pairing. Nothing is
   stored before the last page.
 - Discovery (`discovery::scan_apple_tvs`) is a multicast mDNS scan of 3 s. With an IP address,
-  that host is asked first. If it does not answer, the multicast scan keeps only the devices
-  with that address. Adding a device lists only the Apple TVs that are not configured. A first
-  setup and `reset` list all.
+  that host is asked first (`ask_host`; an IPv6 host is asked from an IPv6 socket). If it does
+  not answer, the multicast scan keeps only the devices with that address. Adding a device lists
+  only the Apple TVs that are not configured. A first setup and `reset` list all.
 - A failed search ends the setup with the kind of its error (`discovery_failed`): `TIMEOUT`,
   `CONNECTION_REFUSED` or `OTHER`. `configure_device` shows its page without the list instead.
 - The name and the model of a found Apple TV lose the characters that break a log line, and

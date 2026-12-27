@@ -243,9 +243,9 @@ pub struct Choice {
 }
 
 /// The address to store for a found device: `typed` if it is IPv4 and the device has it, else
-/// the address from [`discovery::pick_address`]. A stored IPv6 address makes each connect
-/// slower, because the scan cannot send to IPv6. So a typed IPv6 address is stored only when it
-/// is the picked address. `None` for a device with only link-local IPv6 addresses.
+/// the address from [`discovery::pick_address`], which takes an IPv4 address first. So a typed
+/// IPv6 address is stored only when it is the picked address. `None` for a device with only
+/// link-local IPv6 addresses.
 fn stored_address(addresses: &[Address], typed: Option<IpAddr>) -> Option<IpAddr> {
     typed
         .filter(|t| t.is_ipv4() && addresses.iter().any(|a| a.ip == *t))
