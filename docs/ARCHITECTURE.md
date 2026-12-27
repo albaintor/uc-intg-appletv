@@ -777,11 +777,15 @@ sequenceDiagram
   connect and the MRP join as described in Device connection.
 - A Siri start over Companion fails with `Error::SiriAsleep` when the Apple TV sleeps. The session
   (`start_awake`) then wakes the Apple TV with `turn_on`, waits for a power state that is on and
-  starts Siri one more time. The wake and the wait take at most 15 s together (`SIRI_WAKE_WAIT`).
-  `Ready` comes only after that start. An Apple TV that is not awake in time, or that is asleep
-  again at that start, gives the error `SIRI_NOT_AWAKE`. The actor tells the session each power
-  state and a lost Companion (`siri_power_changed`). An unknown power state does not count as
-  awake. An abort, a new session and a close of the connection end the wait, and the session does
+  starts Siri one more time. The wake and the wait take at most 25 s together (`SIRI_WAKE_WAIT`).
+  tvOS can ignore a Wake key, so ratv presses it again every 10 s while the Apple TV still reads
+  asleep, at most 3 times, after `turn_on` has returned. A `turn_on` that is dropped before it
+  returns starts no such presses. It returns after at most 6 s and one key press, long before
+  the 25 s end, so the driver puts no shorter time limit around it. The 25 s cover one more Wake
+  key. `Ready` comes only after that start. An Apple TV that is not awake in time, or that is
+  asleep again at that start, gives the error `SIRI_NOT_AWAKE`. The actor tells the session each
+  power state and a lost Companion (`siri_power_changed`). An unknown power state does not count
+  as awake. An abort, a new session and a close of the connection end the wait, and the session does
   not start Siri. A close, also of Companion alone, gives the error `SIRI_CLOSED`.
 - ratv allows one Siri session. A session waits up to 15 s (`SIRI_WAIT`) for the one before to
   end (`siri_lock`). Up to 256 chunks (`SIRI_QUEUE`) wait to be sent to Siri. No chunk is

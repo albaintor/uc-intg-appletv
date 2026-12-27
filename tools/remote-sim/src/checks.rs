@@ -1705,6 +1705,10 @@ fn is_on_state(state: &Value) -> bool {
         .is_some_and(|s| !matches!(s, "OFF" | "UNAVAILABLE" | "UNKNOWN"))
 }
 
+/// Longest wait in seconds for an on state after a command that wakes the Apple TV. The wake
+/// can be sent up to 3 more times, the last one 30 s after the first.
+const ON_STATE_SECS: u64 = 50;
+
 /// Send `on` if the driver shows OFF and wait until it shows an on state, see [`is_on_state`].
 /// Returns true if it sent `on`.
 async fn driver_on(ctx: &mut Ctx) -> Result<bool, Fail> {
@@ -1713,7 +1717,9 @@ async fn driver_on(ctx: &mut Ctx) -> Result<bool, Fail> {
     }
     mp_command(ctx, "on", json!({})).await?;
     let mp = ctx.mp();
-    ctx.client.wait_attr(&mp, "state", 30, is_on_state).await?;
+    ctx.client
+        .wait_attr(&mp, "state", ON_STATE_SECS, is_on_state)
+        .await?;
     Ok(true)
 }
 
@@ -1732,14 +1738,18 @@ pub async fn power(ctx: &mut Ctx) -> Check {
     // that. A command other than power turns the Apple TV on first.
     let start = Instant::now();
     press(ctx, "HOME").await?;
-    ctx.client.wait_attr(&mp, "state", 30, is_on_state).await?;
+    ctx.client
+        .wait_attr(&mp, "state", ON_STATE_SECS, is_on_state)
+        .await?;
     let on = start.elapsed().as_millis();
     wait_power(ctx, true, 10).await?;
     mp_command(ctx, "toggle", json!({})).await?;
     ctx.client.wait_text(&mp, "state", 15, "OFF").await?;
     wait_power(ctx, false, 10).await?;
     mp_command(ctx, "toggle", json!({})).await?;
-    ctx.client.wait_attr(&mp, "state", 30, is_on_state).await?;
+    ctx.client
+        .wait_attr(&mp, "state", ON_STATE_SECS, is_on_state)
+        .await?;
     wait_power(ctx, true, 10).await?;
     Ok(format!(
         "off after {off} ms, on by HOME after {on} ms, toggle works"
@@ -3588,7 +3598,9 @@ async fn remote_toggle(ctx: &mut Ctx) -> Result<(), Fail> {
     ctx.client
         .command_ok("remote", &remote, "toggle", json!({}))
         .await?;
-    ctx.client.wait_attr(&mp, "state", 15, is_on_state).await?;
+    ctx.client
+        .wait_attr(&mp, "state", ON_STATE_SECS, is_on_state)
+        .await?;
     wait_power(ctx, true, 10).await
 }
 
@@ -6394,7 +6406,9 @@ async fn sleep_clear_steps(ctx: &mut Ctx) -> Check {
     let asleep = wait_asleep(ctx).await?;
     let mark = ctx.driver.log_len();
     mp_command(ctx, "on", json!({})).await?;
-    ctx.client.wait_attr(&mp, "state", 15, is_on_state).await?;
+    ctx.client
+        .wait_attr(&mp, "state", ON_STATE_SECS, is_on_state)
+        .await?;
     let start = Instant::now();
     if let Err(e) = wait_log(ctx, mark, WAKE_CLEAR, 10).await {
         let closed = driver_log(&ctx.driver, sleep_mark)
@@ -7178,8 +7192,9 @@ async fn sleep_in_standby(ctx: &mut Ctx, begin: Instant) -> Result<(), Fail> {
     step_line(begin, "the Apple TV is asleep, enter_standby is sent");
     ctx.client.send_event("enter_standby").await?;
     wait_log(ctx, mark, STANDBY_DISCONNECT, 10).await?;
-    // tvOS ignores a wake in the first seconds of a sleep.
-    ctx.client.listen(20).await?;
+    // tvOS can ignore a wake this soon after a sleep, so the voice start that follows also
+    // checks that the wake is sent again.
+    ctx.client.listen(5).await?;
     Ok(())
 }
 

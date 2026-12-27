@@ -32,8 +32,9 @@ const SIRI_WAIT: Duration = Duration::from_secs(15);
 /// while the Apple TV woke up or before the first audio chunk was sent to Siri.
 const SIRI_CLOSED: &str = "The connection to the Apple TV closed before Siri started";
 /// Longest wait for a sleeping Apple TV to be awake, from the failed start of Siri. The wake
-/// key is sent in this time.
-const SIRI_WAKE_WAIT: Duration = Duration::from_secs(15);
+/// key is sent in this time. ratv sends it again 10 s later while the Apple TV still reads
+/// asleep, so the wait covers one more wake key.
+const SIRI_WAKE_WAIT: Duration = Duration::from_secs(25);
 /// Text of the error for a Siri session whose Apple TV was asleep and was not awake in
 /// [`SIRI_WAKE_WAIT`], or was asleep again at the second start of Siri.
 const SIRI_NOT_AWAKE: &str = "Apple TV did not wake up in time for Siri";
