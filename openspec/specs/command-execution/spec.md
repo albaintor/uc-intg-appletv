@@ -119,7 +119,8 @@ SHALL NOT end a run. A run that a new command ends SHALL log `[<name>] <command>
 A command that waits when a Remote asks to disconnect the device, or when a new configuration
 needs a reconnect, SHALL NOT be sent. A command that runs at a requested disconnect has its own
 rule (see `device-connection`). A long remote run at a requested disconnect has its own rule too
-(see "A requested disconnect ends long remote runs").
+(see "A requested disconnect ends long remote runs"). A standby that the driver finds together
+with its end has its own rule (see "A standby found with its end keeps the commands that wait").
 
 #### Scenario: A queued command at standby
 - **WHEN** a single command waits for the command before it and the Remote asks to disconnect
@@ -259,7 +260,8 @@ A disconnect that a Remote asks for, for example at standby, SHALL end each long
 device that runs, waits, or waits to be sent once more. The run SHALL stay ended when a connect
 keeps the connection. A run that is ended while it runs SHALL log `[<name>] <command> stopped`; a
 run that waits SHALL log the reason `stopped`. A single command SHALL NOT be ended (see
-`device-connection`). A lost connection SHALL NOT end a long run.
+`device-connection`). A lost connection SHALL NOT end a long run. A standby found with its end has
+its own rule.
 
 #### Scenario: A sequence at standby
 - **WHEN** a `send_cmd_sequence` with 10 presses runs and the Remote goes to standby
@@ -349,3 +351,45 @@ text code `DEVICE_UNREACHABLE`. The status code and the text of the answer stay 
 - **WHEN** a Remote sends a command for its media player
 - **THEN** it receives code 503 with the text code `DEVICE_UNREACHABLE` and a text that ends with
   `The Apple TV is not available`
+
+### Requirement: A standby found with its end keeps the commands that wait
+When the driver finds a standby of the last Remote together with its end, for example after a
+suspend, it SHALL end each long remote run that sends and each kept hold whose run started, as at
+a standby. It SHALL send each command, long run and hold begin that waits for the connect, for the
+command before it, or to be sent once more, as if no standby came. The limit of 10 s for a waiting
+command still applies. A repeat or key hold that it ends SHALL NOT be sent once more (reason
+`hold ended`).
+
+#### Scenario: A press with repeat wakes the Remote
+- **GIVEN** the driver connected the Apple TV for a Remote and was suspended with it
+- **WHEN** the driver finds `enter_standby`, `exit_standby` and a `send_cmd` with `repeat: 5` at
+  once
+- **THEN** all 5 presses are sent, and the log has no line `[<name>] send_cmd stopped` and no line
+  `[<name>] send_cmd not sent: stopped`
+
+#### Scenario: A held button wakes the Remote
+- **GIVEN** press-and-hold is on, and the driver was suspended with the Remote
+- **WHEN** the driver finds `enter_standby`, `exit_standby` and the hold of a volume button at once
+- **THEN** the volume repeats until the release of the button
+
+#### Scenario: A sequence that sends from before the standby
+- **WHEN** a `send_cmd_sequence` with 10 presses sends, and the driver then finds a standby
+  together with its end
+- **THEN** the sequence ends with the info line `[<name>] send_cmd_sequence stopped`, and no
+  further press is sent
+
+#### Scenario: A held key from before the standby
+- **WHEN** a key is held, and the driver then finds a standby together with its end
+- **THEN** the driver sends the key up, and the next release of the button ends nothing
+
+#### Scenario: A hold whose first try fails after the standby
+- **WHEN** the run of a held volume button has started, the driver then finds a standby together
+  with its end, and the first try of the run then fails without sending anything
+- **THEN** the run is not sent once more, and the volume does not repeat
+- **AND** the log has the line `[<name>] <command> failed: <error> (hold ended)`, at the level of
+  "A command that is not sent once more is logged"
+
+#### Scenario: A single command waits behind another
+- **WHEN** a single command waits for the command before it, and the driver then finds a standby
+  together with its end
+- **THEN** the waiting command is sent after the command before it

@@ -28,7 +28,9 @@ Remote is in standby again, the driver SHALL NOT connect the device.
 ### Requirement: A device that no Remote uses is disconnected
 When no Remote uses the device anymore after the driver connected it for a Remote, the driver SHALL
 log `[<key>] not used by an awake Remote, disconnecting` at debug level and close the connection, as
-for a requested disconnect (see `device-connection`).
+for a requested disconnect (see `device-connection`). A standby that the driver finds together
+with its end has its own rule (see "A standby that has ended by the time the driver looks counts
+as a standby").
 
 #### Scenario: The Remote goes to standby
 - **WHEN** the only Remote that uses the device sends `enter_standby`
@@ -118,17 +120,23 @@ entities show the state of the new connection, not the state from before it.
 - **THEN** the device shows as connected after 500 ms
 
 ### Requirement: A standby that has ended by the time the driver looks counts as a standby
-When the driver finds a standby of the last Remote together with its end, for example after it
-was suspended with the Remote, it SHALL end a long remote run and a held button and SHALL NOT send
-a command that waits behind another, as at any standby. While the Apple TV is connected, it SHALL
-keep the connection, read the state again, and let a waiting voice session go on. A
-standby before the driver connected the device for a Remote SHALL NOT disconnect that connection.
+When the driver finds a standby of the last Remote together with its end, it SHALL end each long
+remote run that sends and each kept hold whose run started, and SHALL keep the commands that wait
+(see `command-execution`). It SHALL NOT close the connection or stop a running connect, SHALL
+read the state again while connected, and SHALL let a waiting voice session go on. A standby
+before the driver connected the device for a Remote SHALL NOT disconnect that connection.
 
 #### Scenario: The driver was suspended with the Remote
 - **GIVEN** the driver connected the Apple TV for a Remote
 - **WHEN** the driver finds `enter_standby` and `exit_standby` of the Remote at once
-- **THEN** a long remote run and a held button end as at a standby
+- **THEN** each long remote run that sends and each kept hold whose run started end as at a
+  standby
 - **AND** the connection stays open, and the driver reads the state of the Apple TV again
+
+#### Scenario: A connect runs at the wake
+- **GIVEN** a connect runs for a Remote, for example after the connection was lost
+- **WHEN** the driver finds `enter_standby` and `exit_standby` of the Remote at once
+- **THEN** the connect goes on, and a command that waits for it is sent when it has ended
 
 #### Scenario: The voice button wakes the Remote
 - **GIVEN** the driver connected the Apple TV for a Remote and was suspended with it

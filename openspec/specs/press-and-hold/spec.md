@@ -79,8 +79,9 @@ long runs (see `command-execution`) of the device that run or wait, and SHALL be
 A kept hold is a held key, fast forward, rewind or repeat that waits for its release. It SHALL end
 at its release, at the next hold, at a disconnect that a Remote asks for, when the connection
 closes, and when the device is stopped or removed. A new hold SHALL end the kept hold before the
-check of the queue limit, also when the new hold is then dropped. At a disconnect that a Remote
-asks for while connected, the hold SHALL end before the connection closes.
+check of the queue limit, also when the new hold is dropped. At such a disconnect while
+connected, the hold SHALL end before the connection closes. For a standby found with its end, see
+`command-execution`.
 
 #### Scenario: Standby during a held fast forward
 - **WHEN** the Remote goes to standby while the user holds the NEXT button
