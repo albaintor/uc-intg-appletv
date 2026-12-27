@@ -417,6 +417,14 @@ each of some bundle ids that may be system apps, and each id of `--launch-ids`, 
 app list, it sends the launch over the second connection, asks if an app opened, and presses Home.
 Its result names the ids that opened. It runs only with `--only launch_unlisted`.
 
+`now_playing_fields` shows the now playing fields that the Apple TV gives and that the driver does
+not use, for example the album artist, the radio station and the like state. Play an item in the
+app to check first, then run it. Run it again for each app. It reads now playing over the second
+connection one time. It logs one line for each field that is set, with the bundle id of the app
+and the title of the item, and one line with the fields that are not set. It passes when now
+playing has an item. It skips when nothing plays or the second connection has no MRP. It runs only
+with `--only now_playing_fields` and changes nothing on the Apple TV.
+
 The driver log is in the folder that the run prints. Checks read only the log lines after the last
 driver start or after a point in their step. They look for texts only in lines of the driver itself,
 not in lines of ratv. `debug_log` also counts the debug lines of ratv. The `log` step reads the

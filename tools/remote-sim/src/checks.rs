@@ -3040,7 +3040,70 @@ enum ProbeAct {
     DriverSkip,
 }
 
-/// Log of [`skip_ways`], [`open_url`], [`captions_toggle`] and [`app_icons`].
+/// The now playing fields of ratv that the driver does not read. It reads now playing over the
+/// second connection and logs one line per field that is set, with the app and the title of the
+/// item, and one line with the fields that are not set. It passes when now playing has an item
+/// and skips when nothing plays. Only with `--only now_playing_fields`. It sends nothing to the
+/// Apple TV.
+pub async fn now_playing_fields(ctx: &mut Ctx) -> Check {
+    fn show<T: std::fmt::Debug>(value: &Option<T>) -> Option<String> {
+        value.as_ref().map(|v| format!("{v:?}"))
+    }
+    let mut p = Probe {
+        name: "now_playing_fields",
+        start: Instant::now(),
+        lines: Vec::new(),
+    };
+    let mrp = oracle_mrp(ctx)?;
+    if !mrp.has_item() {
+        return Err(Fail::skip("nothing plays: now playing has no item"));
+    }
+    let np = mrp.now_playing();
+    let item = format!(
+        "{} '{}'",
+        np.app.as_deref().unwrap_or("no app"),
+        np.title.as_deref().unwrap_or_default()
+    );
+    p.note(format!("read now playing: {item}, state {:?}", np.state));
+    let fields = [
+        ("album_artist", show(&np.album_artist)),
+        ("composer", show(&np.composer)),
+        ("director", show(&np.director)),
+        ("album_year", show(&np.album_year)),
+        ("release_date", show(&np.release_date)),
+        ("track_number", show(&np.track_number)),
+        ("track_count", show(&np.track_count)),
+        ("disc_number", show(&np.disc_number)),
+        ("disc_count", show(&np.disc_count)),
+        ("radio_station", show(&np.radio_station)),
+        ("is_advertisement", show(&np.is_advertisement)),
+        ("is_explicit", show(&np.is_explicit)),
+        ("in_wish_list", show(&np.in_wish_list)),
+        ("lyrics_available", show(&np.lyrics_available)),
+        ("chapter_count", show(&np.chapter_count)),
+        (
+            "language_options_available",
+            show(&np.language_options_available),
+        ),
+        ("description", show(&np.description)),
+        ("content_identifier", show(&np.content_identifier)),
+        ("liked", show(&np.liked)),
+        ("disliked", show(&np.disliked)),
+        ("rating_range", show(&np.rating_range)),
+    ];
+    let mut not_set = Vec::new();
+    for (name, value) in fields {
+        match value {
+            Some(value) => p.note(format!("{item}: {name} = {value}")),
+            None => not_set.push(name),
+        }
+    }
+    p.note(format!("{item}: not set: {}", not_set.join(", ")));
+    Ok(p.lines.join("; "))
+}
+
+/// Log of [`skip_ways`], [`open_url`], [`captions_toggle`], [`app_icons`] and
+/// [`now_playing_fields`].
 struct Probe {
     /// Step name at the start of each printed line.
     name: &'static str,
