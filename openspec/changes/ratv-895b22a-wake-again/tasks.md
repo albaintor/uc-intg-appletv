@@ -32,8 +32,8 @@ Phase 3 depends on phases 1 and 2.
 
 Phase 4 depends on phase 3.
 
-- [ ] 4.1 remote-sim on the Apple TV, dev profile: `--only power` 5 times; each run must pass; record each result in design.md (needs the maintainer's approval)
-- [ ] 4.2 remote-sim on the Apple TV, dev profile: `--only siri_remote_wake`, with the maintainer at the terminal for the question of try 2; record the time to the awake state, whether the first Wake was ignored (awake after 15 s or more), the time to `ready`, whether Siri answered and the result of try 2 in design.md; run again when the first Wake woke the Apple TV or when the second extra Wake was needed (design.md, Migration Plan); try 2 watches the wake for 30 s, so "not awake" there can mean a late extra Wake (needs the maintainer's approval)
+- [x] 4.1 remote-sim on the Apple TV, dev profile: `--only power` 5 times; each run must pass; record each result in design.md (needs the maintainer's approval)
+- [x] 4.2 remote-sim on the Apple TV, dev profile: `--only siri_remote_wake`, with the maintainer at the terminal for the question of try 2; record the time to the awake state, whether the first Wake was ignored (awake after 15 s or more), the time to `ready`, whether Siri answered and the result of try 2 in design.md; run again when the first Wake woke the Apple TV or when the second extra Wake was needed (design.md, Migration Plan); try 2 watches the wake for 30 s, so "not awake" there can mean a late extra Wake (needs the maintainer's approval)
 
 ## Workflow follow-up
 

@@ -204,6 +204,34 @@ Verification target:
 
 No stored data changes.
 
+## Device runs
+
+Sim, Apple TV 4K (AppleTV18,1), tvOS 27.3, dev profile, commit `1eb9aa6`, 2026-12-27.
+
+`--only power`, 5 runs (task 4.1): all 5 passed, each with 0 checks failed and 0 skipped. The
+time from the second `toggle` (on), sent right after the asleep event, to the awake event in
+the driver log:
+
+- Runs 1, 2, 4 and 5: 14.3 s, 14.6 s, 14.9 s and 15.2 s. This is the wait of 6 s and a first
+  Wake that worked.
+- Run 3: 33.4 s. The first Wake was ignored. The time fits the second extra Wake (26 s after
+  the command) and a wake of 7.4 s. The driver log has no line for an extra Wake at its log
+  level, so which press woke the Apple TV is not shown. With one Wake and the sim wait of 30 s
+  this run failed before.
+
+`--only siri_remote_wake`, 2 runs (task 4.2), voice start 5 s after the driver closed its
+connection. The first Wake was ignored in all 4 tries, and one extra Wake woke the Apple TV:
+
+- Run 1, with no terminal: try 1 has `Apple TV is awake after 15531 ms`, `ready` after
+  15674 ms and all 1040 ms of audio sent. Try 2 has `Apple TV is awake after 15511 ms`, and the
+  session ended with `No audio from the Remote`.
+- Run 2, with the maintainer at the terminal: passed, 0 checks failed, 0 skipped. Try 1:
+  `ready` after 15621 ms, all audio sent, and Siri answered and showed the time. Try 2:
+  `Apple TV is awake after 15693 ms`, the session ended with `No audio from the Remote`, and
+  Siri was not open on the TV.
+
+All awake times are about 0.5 s over 15 s, the wait before this change.
+
 ## Open Questions
 
 None.
