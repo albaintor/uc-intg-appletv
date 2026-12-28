@@ -7112,14 +7112,19 @@ async fn in_auto_mode(ctx: &mut Ctx, check: impl AsyncFnOnce(&mut Ctx) -> Check)
 /// Driver log line when a Siri start finds the Apple TV asleep and the driver wakes it.
 const SIRI_WAKING: &str = "Apple TV is asleep, waking it";
 
-/// Longest wait in s for `ready` in [`siri_asleep`]: the driver wakes the Apple TV first.
+/// Driver log line when the Apple TV is awake after the wake of a Siri session.
+const SIRI_AWAKE: &str = "Apple TV is awake after";
+
+/// Longest wait in s for `ready` in [`siri_asleep`]. The driver sends it before it wakes the
+/// Apple TV.
 const ASLEEP_READY_SECS: u64 = 30;
 
 /// Siri while the Apple TV sleeps, in the Auto mode. Sends `off` through the driver and waits
 /// until the second connection shows the Apple TV asleep. Then it starts a voice session on the
 /// same connection of the driver, with the speech and silence of [`siri_speech`]: the driver
 /// must wake the Apple TV and log [`SIRI_WAKING`], and `ready` must come in
-/// [`ASLEEP_READY_SECS`]. Each action is written to stdout with its time. Skips with
+/// [`ASLEEP_READY_SECS`] and before the driver logs [`SIRI_AWAKE`], so the speech is sent while
+/// the Apple TV wakes. Each action is written to stdout with its time. Skips with
 /// `--no-power` and without the Companion connection of the second connection, which shows the
 /// sleep.
 pub async fn siri_asleep(ctx: &mut Ctx) -> Check {
@@ -7202,7 +7207,8 @@ async fn sleep_in_standby(ctx: &mut Ctx, begin: Instant) -> Result<(), Fail> {
 /// and the driver has no connection to the Apple TV. Only with `--only siri_remote_wake`.
 ///
 /// - Try 1: `exit_standby`, then `voice_start` at once. The driver must connect, wake the Apple TV
-///   and log [`SIRI_WAKING`], and Siri must take the audio, as in [`siri_asleep`].
+///   and log [`SIRI_WAKING`], send `ready` before it logs [`SIRI_AWAKE`], and Siri must take the
+///   audio, as in [`siri_asleep`].
 /// - Try 2: the same start, and the end message [`RELEASE_MS`] after `voice_start`, with no audio,
 ///   like a button that is let go during the wake. No pass rule: the result has whether the Apple
 ///   TV woke, the events and the driver lines of the session, and the answer of the owner whether
@@ -7371,10 +7377,11 @@ pub async fn siri_suspended(ctx: &mut Ctx) -> Check {
 
 /// A voice session with the id `session` that sends `pcm` to Siri through the driver. `mark` is
 /// the driver log before the session and `start` the time that `ready` is counted from. With
-/// `asleep`, the Apple TV sleeps at the start: `ready` may take [`ASLEEP_READY_SECS`], the
-/// driver log must have [`SIRI_WAKING`], and each action is written to stdout with its ms since
-/// `asleep`. `sent` is the request id of a `voice_start` of [`voice_start_params`] that was sent
-/// before; without it the session sends one.
+/// `asleep`, the Apple TV sleeps at the start: `ready` may take [`ASLEEP_READY_SECS`] and must
+/// come before the driver logs [`SIRI_AWAKE`], the driver log must have [`SIRI_WAKING`], and each
+/// action is written to stdout with its ms since `asleep`. `sent` is the request id of a
+/// `voice_start` of [`voice_start_params`] that was sent before; without it the session sends
+/// one.
 async fn voice_session(
     ctx: &mut Ctx,
     pcm: &[u8],
@@ -7441,6 +7448,16 @@ async fn voice_session(
             }));
         }
     };
+    // The driver must tell the Remote to record before the wake, not after it.
+    if asleep.is_some() && driver_log(&ctx.driver, mark).contains(SIRI_AWAKE) {
+        ctx.client
+            .send_binary(voice_message(&Voice::End, session))
+            .await?;
+        ctx.voice_session = None;
+        return Err(Fail::new(format!(
+            "ready came {ready} ms after voice_start, after the driver line {SIRI_AWAKE:?}"
+        )));
+    }
     log_step("ready received, the audio begins");
     // At the speed of speech.
     ctx.client
@@ -9987,6 +10004,11 @@ mod tests {
             (
                 "SIRI_WAKING",
                 format!("{{session_id}}: {SIRI_WAKING}\""),
+                actor,
+            ),
+            (
+                "SIRI_AWAKE",
+                format!("{{session_id}}: {SIRI_AWAKE} {{}} ms"),
                 actor,
             ),
             (

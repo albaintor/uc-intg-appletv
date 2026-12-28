@@ -2240,6 +2240,7 @@ mod tests {
                 token: VoiceToken::next(),
                 session_id: 1,
                 events: tokio::sync::mpsc::unbounded_channel().0,
+                ends: None,
             };
             actor.send(voice).await.unwrap().expect("accepted");
             // Time for a stop of the run that must not come.

@@ -24,7 +24,9 @@ use bytes::Bytes;
 use std::convert::Infallible;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
+use tokio::time::Instant;
 use ucr_integration::artwork::ArtworkStore;
 use ucr_integration::media::{BrowseResult, Paging};
 use ucr_integration::voice::VoiceError;
@@ -191,9 +193,10 @@ impl VoiceToken {
 /// Event of a Siri session, from the device actor to the voice handler.
 #[derive(Debug)]
 pub enum SiriEvent {
-    /// Siri listens. The handler sends the PCM audio of the Remote on this queue and waits while
-    /// it is full. Dropping the sender ends the audio. The queue closes when the session ends on
-    /// the actor: the end event follows.
+    /// Siri listens, or the Apple TV is asleep and the actor wakes it for Siri. The handler sends
+    /// the PCM audio of the Remote on this queue and waits while it is full. Audio that comes
+    /// during the wake stays in the queue until Siri has started. Dropping the sender ends the
+    /// audio. The queue closes when the session ends on the actor: the end event follows.
     Ready(mpsc::Sender<Bytes>),
     /// The session has ended on the actor, with this result for the Remote.
     End(Result<(), VoiceError>),
@@ -201,26 +204,31 @@ pub enum SiriEvent {
 
 /// Start a Siri session. Answered when the session started; Siri starts later. The session
 /// sends its events on the receiver that [`Self::new`] returns: [`SiriEvent::Ready`] when Siri
-/// listens, if it starts, then one [`SiriEvent::End`]. After an error answer, no event is sent.
-/// Otherwise the actor closes the channel without an end event only when it stops.
+/// listens or the wake of a sleeping Apple TV starts, if the session comes that far, then one
+/// [`SiriEvent::End`]. After an error answer, no event is sent. Otherwise the actor closes the
+/// channel without an end event only when it stops.
 #[derive(Debug)]
 pub struct VoiceStart {
     token: VoiceToken,
     /// Session id of the Remote, for the log.
     session_id: u32,
     events: mpsc::UnboundedSender<SiriEvent>,
+    /// The start of the voice handler plus the time limit of the voice session. The library ends
+    /// the session at this time or earlier. `None` for a time that the clock cannot hold.
+    ends: Option<Instant>,
 }
 
 impl VoiceStart {
     /// A start for the session `session_id` of the Remote, with a new [`VoiceToken`], and the
-    /// receiver of its events.
-    pub fn new(session_id: u32) -> (Self, mpsc::UnboundedReceiver<SiriEvent>) {
+    /// receiver of its events. `limit` is the time limit of the voice session, from now.
+    pub fn new(session_id: u32, limit: Duration) -> (Self, mpsc::UnboundedReceiver<SiriEvent>) {
         let (events, rx) = mpsc::unbounded_channel();
         let token = VoiceToken::next();
         let start = Self {
             token,
             session_id,
             events,
+            ends: Instant::now().checked_add(limit),
         };
         (start, rx)
     }
@@ -234,6 +242,12 @@ impl VoiceStart {
     #[cfg(test)]
     pub(crate) const fn events(&self) -> &mpsc::UnboundedSender<SiriEvent> {
         &self.events
+    }
+
+    /// The end of the voice session, as the handler gave it.
+    #[cfg(test)]
+    pub(crate) const fn ends(&self) -> Option<Instant> {
+        self.ends
     }
 }
 

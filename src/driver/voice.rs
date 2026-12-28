@@ -4,10 +4,11 @@
 //! The voice handler: relays the audio of a Remote to Siri in the device actor.
 //!
 //! Siri runs in the device actor. The handler starts the Siri session there, tells the Remote
-//! to send audio when Siri listens, sends each audio chunk on the audio queue of the session,
-//! and returns when the actor ends the session. While the queue is full, the handler waits, so
-//! no audio is dropped. When the session is aborted, or the library drops the handler, the
-//! actor gets a [`DeviceMsg::VoiceAbort`] and ends Siri itself.
+//! to send audio when Siri listens or when the actor starts to wake a sleeping Apple TV, sends
+//! each audio chunk on the audio queue of the session, and returns when the actor ends the
+//! session. While the queue is full, the handler waits, so no audio is dropped. When the session
+//! is aborted, or the library drops the handler, the actor gets a [`DeviceMsg::VoiceAbort`] and
+//! ends Siri itself.
 
 use crate::device::{DEVICE_STOPPED, DeviceAddr, DeviceMsg, SiriEvent, VoiceStart, VoiceToken};
 use crate::entities::voice::{VOICE_SAMPLE_RATE, siri_audio};
@@ -39,7 +40,7 @@ impl VoiceHandler for SiriVoice {
 async fn relay(addr: &DeviceAddr, mut session: VoiceSession) -> Result<(), VoiceError> {
     check_audio(session.audio())?;
     let session_id = session.session_id();
-    let (start, mut events) = VoiceStart::new(session_id);
+    let (start, mut events) = VoiceStart::new(session_id, session.timeout());
     let token = start.token();
     // Queued at once, so the start reaches the actor before the abort of the guard.
     let answer = addr.send(start);
@@ -60,8 +61,9 @@ async fn relay(addr: &DeviceAddr, mut session: VoiceSession) -> Result<(), Voice
         Err(_) => return guard.ended(Err(VoiceError::service_unavailable(DEVICE_STOPPED))),
     }
 
-    // The Remote sends audio after `Ready`. Before Siri listens, it would only fill the audio
-    // queue of the library.
+    // The Remote sends audio after `Ready`: when Siri has started, or before the wake of a
+    // sleeping Apple TV. Before the actor has an audio queue for it, it would only fill the
+    // audio queue of the library.
     let audio = match next_event(&session, &mut events).await? {
         SiriEvent::Ready(audio) => audio,
         SiriEvent::End(result) => return guard.ended(result),
@@ -655,6 +657,26 @@ mod tests {
         let start = actor.start(Ok(())).await;
         assert_eq!(start.token(), actor.abort().await);
         assert_eq!("TIMEOUT", error_event(&mut remote).await.0);
+        stop(driver, remote).await;
+    }
+
+    /// The actor gets the end of the voice session: the start of the handler plus the time
+    /// limit of `voice_start`.
+    #[tokio::test]
+    async fn start_has_the_end_of_the_session() {
+        let (driver, mut actor) = driver().await;
+        let mut remote = driver.remote().await;
+        // Own limit: the time limit that the Remote sends, a time given to the code under test.
+        let limit = Duration::from_secs(15);
+        let before = tokio::time::Instant::now();
+        let id = send_voice_start(&mut remote, json!({ "session_id": 9, "timeout": 15 })).await;
+        let start = actor.start(Ok(())).await;
+        let after = tokio::time::Instant::now();
+        let ends = start.ends().expect("an end time");
+        assert!(before + limit <= ends && ends <= after + limit, "{ends:?}");
+        ok_answer(&mut remote, id).await;
+        finished(&start);
+        assert_eq!(("finished".into(), 9), event_type(&mut remote).await);
         stop(driver, remote).await;
     }
 

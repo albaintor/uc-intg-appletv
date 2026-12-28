@@ -720,7 +720,7 @@ sequenceDiagram
     R->>L: entity_command voice_start (session_id)
     L-->>R: result
     L->>V: session (VoiceSession)
-    V->>D: VoiceStart (token, event channel)
+    V->>D: VoiceStart (token, event channel, end of the session)
     D-->>V: answer
     D->>T: start Siri
     D->>V: Ready with the audio queue (event channel)
@@ -746,9 +746,10 @@ sequenceDiagram
   voice handler ends a session with another format with an audio error (`invalid_audio`).
 - Each session has a token (`VoiceToken`), unique in the driver. The actor knows a session only
   by its token, and sends its events on the channel of the session (`SiriEvent`).
-- The handler calls `ready()` only after the actor has sent the Siri start to the Apple TV
-  (`SiriEvent::Ready`). The Remote sends audio after `Ready`, and the audio queue of the library
-  holds only 64 chunks. An empty chunk from the Remote is skipped.
+- The handler calls `ready()` only after the actor has sent the Siri start to the Apple TV, or
+  has found the Apple TV asleep at that start (`SiriEvent::Ready`). The Remote sends audio after
+  `Ready`, and the audio queue of the library holds only 64 chunks. An empty chunk from the
+  Remote is skipped.
 - Over Companion, ratv returns from the Siri start without the answer of the Apple TV, so `Ready`
   can come before that answer. A start that failed shows as an error of the next `push_pcm` or
   `finish`. An error while no audio chunk was sent is an error of the start (`audio_error`,
@@ -782,11 +783,22 @@ sequenceDiagram
   asleep, at most 3 times, after `turn_on` has returned. A `turn_on` that is dropped before it
   returns starts no such presses. It returns after at most 6 s and one key press, long before
   the 25 s end, so the driver puts no shorter time limit around it. The 25 s cover one more Wake
-  key. `Ready` comes only after that start. An Apple TV that is not awake in time, or that is
-  asleep again at that start, gives the error `SIRI_NOT_AWAKE`. The actor tells the session each
-  power state and a lost Companion (`siri_power_changed`). An unknown power state does not count
-  as awake. An abort, a new session and a close of the connection end the wait, and the session does
-  not start Siri. A close, also of Companion alone, gives the error `SIRI_CLOSED`.
+  key. The wait also ends 2 s (`SIRI_WAKE_MARGIN`) before the end of the voice session
+  (`wake_limit`): the handler gives the time limit of the session to `VoiceStart`, and the Remote
+  sends 15 s. So the Remote gets the error of the driver and not the timeout of the library. An
+  Apple TV that is not awake in time, or that is asleep again at that start, gives the error
+  `SIRI_NOT_AWAKE`.
+- `Ready` comes before the wake (`run_siri`), so the Remote records while the Apple TV wakes.
+  The audio queue of the session (256 chunks, `SIRI_QUEUE`) keeps that audio, and `relay_audio`
+  sends it after the second start, in its order. ratv sends Siri audio over Companion at the
+  pace of speech, so Siri hears the question late by the time of the wake. An end of the audio
+  during the wake does not end the wake. When the Apple TV is awake and the audio has ended
+  with no chunk, Siri is not started (`SiriRun::NoAudio`). A session that ends before the
+  second start drops the audio that it kept.
+- The actor tells the session each power state and a lost Companion (`siri_power_changed`). An
+  unknown power state does not count as awake. An abort, a new session and a close of the
+  connection end the wait, and the session does not start Siri. A close, also of Companion
+  alone, gives the error `SIRI_CLOSED`.
 - ratv allows one Siri session. A session waits up to 15 s (`SIRI_WAIT`) for the one before to
   end (`siri_lock`). Up to 256 chunks (`SIRI_QUEUE`) wait to be sent to Siri. No chunk is
   dropped when the queue is full: the handler waits, and the audio queue of the library fills.
