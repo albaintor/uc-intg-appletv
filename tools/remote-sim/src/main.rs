@@ -7,8 +7,8 @@
 //! `atv_restart`, `conn_lost`, `wrong_creds`, `hold`, `hold_lost`, `hold_media_player`,
 //! `standby_run`, `unreachable`, `key_up_standby`, `key_up_awake`, `hold_pace`, `skip_ways`,
 //! `open_url`, `captions_toggle`, `app_icons`, `icon_fallback`, `launch_unlisted`,
-//! `now_playing_fields`, `mute_key`, `setup_search` and `siri_remote_wake` run only when `--only`
-//! names them.
+//! `now_playing_fields`, `channel_fields`, `mute_key`, `setup_search` and `siri_remote_wake` run
+//! only when `--only` names them.
 //!
 //! The driver pairing comes from a `config.json` of the driver: the setup restores it as a
 //! backup. Values are compared with a second connection that has its own pairing, see
@@ -54,7 +54,7 @@ use std::time::{Duration, Instant};
 use ws::Client;
 
 /// All steps in the order of [`run`].
-const STEPS: [&str; 69] = [
+const STEPS: [&str; 70] = [
     "metadata",
     "setup_input",
     "setup",
@@ -119,6 +119,7 @@ const STEPS: [&str; 69] = [
     "icon_fallback",
     "launch_unlisted",
     "now_playing_fields",
+    "channel_fields",
     "mute_key",
     "setup_search",
     "siri_remote_wake",
@@ -132,7 +133,7 @@ const BASE_STEPS: [&str; 3] = ["setup", "entities", "states"];
 const END_STEPS: [&str; 2] = ["restore_power", "log"];
 
 /// Steps that run only when `--only` names them.
-const OPT_IN_STEPS: [&str; 22] = [
+const OPT_IN_STEPS: [&str; 23] = [
     "third_party",
     "atv_restart",
     "conn_lost",
@@ -152,6 +153,7 @@ const OPT_IN_STEPS: [&str; 22] = [
     "icon_fallback",
     "launch_unlisted",
     "now_playing_fields",
+    "channel_fields",
     "mute_key",
     "setup_search",
     "siri_remote_wake",
@@ -1540,6 +1542,8 @@ async fn middle_steps(ctx: &mut Ctx) {
     // Dumps fields for a person to read, so only with `--only now_playing_fields`.
     ctx.step("now_playing_fields", checks::now_playing_fields)
         .await;
+    // Changes the channel, so only with `--only channel_fields`.
+    ctx.step("channel_fields", checks::channel_fields).await;
     // Can leave the sound off, so only with `--only mute_key`.
     ctx.step("mute_key", checks::mute_key).await;
     // Starts a pairing on the Apple TV, so only with `--only setup_search`.

@@ -3170,6 +3170,50 @@ pub async fn now_playing_fields(ctx: &mut Ctx) -> Check {
     Ok(p.lines.join("; "))
 }
 
+/// All now playing fields of the channels of a live TV app, to see what tells two programs with
+/// the same title apart. It takes commands from the terminal: `u` sends `channel_up` and `d`
+/// sends `channel_down` of the media player through the driver, an empty line reads again, `q`
+/// ends. After each command it waits 3 s, reads now playing over the second connection and logs
+/// it, with the size of the image data in place of the data. It has no pass rule. Only with
+/// `--only channel_fields`: it changes the channel.
+pub async fn channel_fields(ctx: &mut Ctx) -> Check {
+    const KEYS: &str = "u + Enter = channel up, d + Enter = channel down, Enter = read again, \
+                        q + Enter = end the check";
+    if !terminal() {
+        return Err(Fail::skip(NO_TERMINAL));
+    }
+    let mut p = Probe {
+        name: "channel_fields",
+        start: Instant::now(),
+        lines: Vec::new(),
+    };
+    loop {
+        let mut np = oracle_mrp(ctx)?.now_playing();
+        let image = np.artwork_data.take().map(|data| data.len());
+        p.note(format!("now playing, image data {image:?} bytes: {np:?}"));
+        drop_typed_lines(ctx);
+        crate::out(format_args!("\n  >>> {KEYS}"));
+        let command = loop {
+            let Some(line) = read_line(ctx).await? else {
+                return Ok(p.lines.join("; "));
+            };
+            match line.trim().to_ascii_lowercase().as_str() {
+                "u" => break Some("channel_up"),
+                "d" => break Some("channel_down"),
+                "" => break None,
+                "q" => return Ok(p.lines.join("; ")),
+                _ => crate::out(format_args!("  Unknown command. {KEYS}")),
+            }
+        };
+        if let Some(command) = command {
+            let mp = ctx.mp();
+            let code = command_code(ctx, "media_player", &mp, command, json!({})).await?;
+            p.note(format!("{command}: code {code}"));
+            ctx.client.listen(3).await?;
+        }
+    }
+}
+
 /// What the Mute key does, for example while HDMI-CEC controls the volume. Control first: `mute`
 /// and `unmute` of the media player through the driver. Then `mute_toggle` two times through the
 /// driver, and `Key::Mute` two times over the second connection. After each command it logs the
@@ -3302,7 +3346,7 @@ fn volume_text(ctx: &Ctx) -> String {
 }
 
 /// Log of [`skip_ways`], [`open_url`], [`captions_toggle`], [`app_icons`],
-/// [`now_playing_fields`] and [`mute_key`].
+/// [`now_playing_fields`], [`channel_fields`] and [`mute_key`].
 struct Probe {
     /// Step name at the start of each printed line.
     name: &'static str,

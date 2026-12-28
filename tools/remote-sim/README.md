@@ -435,6 +435,14 @@ and the title of the item, and one line with the fields that are not set. It pas
 playing has an item. It skips when nothing plays or the second connection has no MRP. It runs only
 with `--only now_playing_fields` and changes nothing on the Apple TV.
 
+`channel_fields` shows all now playing fields of the channels of a live TV app, to see what tells
+two programs with the same title apart. Open a channel in the app first, then run it. It takes
+commands from the terminal: `u` + Enter sends `channel_up` and `d` + Enter sends `channel_down` of
+the media player through the driver, Enter reads again, `q` + Enter ends the check. After each
+command it waits 3 s, reads now playing over the second connection and logs it, with the size of
+the image data in place of the data. It logs each command with its time. It has no pass rule and
+runs only with `--only channel_fields`.
+
 `mute_key` shows what the Mute key does, for example while HDMI-CEC controls the volume. Play an
 item with sound first. As a control, it sends `mute` and `unmute` of the media player through the
 driver. Then it sends `mute_toggle` two times through the driver, and presses the Mute key two
