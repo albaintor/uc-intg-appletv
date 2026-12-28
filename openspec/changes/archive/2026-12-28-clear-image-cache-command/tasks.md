@@ -21,7 +21,7 @@ the edits are done. Make no new target folder.
 - [x] 3.1 `CHANGELOG.md` under `## [Unreleased]`, `### Added`
 - [x] 3.2 `docs/ARCHITECTURE.md`: one sentence at `Planner`
 - [x] 3.3 Run `openspec validate --changes --strict --no-interactive` with the pinned CLI and `OPENSPEC_TELEMETRY=0`
-- [ ] 3.4 The owner checks on the Remote, after the entities are added again: `CLEAR_IMAGE_CACHE` is in the command lists of both entities; with a wrong image seen before on the screen, the command removes it, and it does not come back when the item plays again
+- [x] 3.4 The owner checks on the Remote, after the entities are added again: `CLEAR_IMAGE_CACHE` is in the command lists of both entities; with a wrong image seen before on the screen, the command removes it, and it does not come back when the item plays again
 - [x] 3.5 `README.md`: name the command where the features are listed
 - [x] 3.6 Run the full check set of README.md, Development, once, also for `tools/remote-sim`
 

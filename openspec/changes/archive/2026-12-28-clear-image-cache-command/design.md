@@ -147,6 +147,10 @@ lifecycle, voice audio or files of the driver. The command starts no task and no
 - Nothing to migrate: the images seen before are kept in memory only. A Remote that already has
   the entities shows `CLEAR_IMAGE_CACHE` after the entities are added again.
 
+The physical Remote with a build of this change, 2026-12-28: the owner sent
+`CLEAR_IMAGE_CACHE` from the Remote and reports that the check of tasks.md 3.4 passed. The
+exported log of the Remote has the line `CLEAR_IMAGE_CACHE: images seen before forgotten`.
+
 ## Open Questions
 
 - ADR 0016 says that the driver clears a value only on a signal of the Apple TV. This command
