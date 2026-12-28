@@ -485,6 +485,11 @@ mod tests {
         names.dedup();
         assert_eq!(count, names.len(), "repeated simple command");
         assert_eq!(Action::Mute(false), map_command("UNMUTE").expect("ok"));
+        assert!(names.contains(&"CLEAR_IMAGE_CACHE"));
+        assert_eq!(
+            Action::ClearImageCache,
+            map_command("CLEAR_IMAGE_CACHE").expect("ok")
+        );
         let mapping = options["button_mapping"].as_array().expect("mapping");
         for entry in mapping {
             let run = ui_command_run(&entry["short_press"]);
@@ -641,6 +646,8 @@ mod tests {
         }
         // The device does not answer the key down of the screensaver key, so it runs as a tap.
         assert_eq!(HoldKind::Once, kind("SCREENSAVER"));
+        // A command without a key runs once.
+        assert_eq!(HoldKind::Once, kind("CLEAR_IMAGE_CACHE"));
         for (name, seek) in [
             ("FAST_FORWARD", Seek::FastForward),
             ("FAST_FORWARD_BEGIN", Seek::FastForward),

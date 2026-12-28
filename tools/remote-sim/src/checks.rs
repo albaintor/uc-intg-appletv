@@ -63,7 +63,7 @@ const SENSORS: [&str; 13] = [
 ];
 
 /// Simple commands of the media player.
-const SIMPLE_COMMANDS: [&str; 22] = [
+const SIMPLE_COMMANDS: [&str; 23] = [
     "APP_SWITCHER",
     "SCREENSAVER",
     "CONTROL_CENTER",
@@ -86,6 +86,7 @@ const SIMPLE_COMMANDS: [&str; 22] = [
     "NEXT_CHAPTER",
     "PREVIOUS_CHAPTER",
     "CAPTIONS_TOGGLE",
+    "CLEAR_IMAGE_CACHE",
 ];
 
 /// Bundle id of Settings. It is on every Apple TV and plays nothing.

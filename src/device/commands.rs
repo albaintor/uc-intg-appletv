@@ -223,6 +223,8 @@ impl Planner<'_> {
                 }
             }
             Action::ToggleCaptions => Call::ToggleCaptions,
+            // No call: the device actor runs it when the command comes.
+            Action::ClearImageCache => return Ok(()),
             Action::NextChapter => Call::NextChapter,
             Action::PreviousChapter => Call::PreviousChapter,
             Action::Like => Call::Like,
@@ -1247,6 +1249,20 @@ mod tests {
             vec![Call::ToggleCaptions],
             plan(&s, &mut None, &[Action::ToggleCaptions])
         );
+    }
+
+    /// The clear of the remembered images has no call: it does not turn the Apple TV on and
+    /// does not end a fast forward.
+    #[test]
+    fn clear_image_cache_plans_no_call() {
+        let s = Snapshot {
+            power: Power::Off,
+            ..Default::default()
+        };
+        let mut seek = Some(Seek::FastForward);
+        let calls = plan(&s, &mut seek, &[Action::ClearImageCache]);
+        assert_eq!(Vec::<Call>::new(), calls);
+        assert_eq!(Some(Seek::FastForward), seek);
     }
 
     #[test]

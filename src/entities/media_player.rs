@@ -57,6 +57,8 @@ pub enum SimpleCommand {
     PreviousChapter,
     /// Turn the captions of the playing item on or off.
     CaptionsToggle,
+    /// Forget the images that the driver remembers for items.
+    ClearImageCache,
 }
 
 /// The features of the media player, the volume features last.
@@ -495,12 +497,18 @@ pub enum Action {
     Like,
     Dislike,
     Select(SelectKind, SelectOp),
+    /// Forget the images seen before for items. The device actor runs it when the command
+    /// comes; no command is sent to the Apple TV.
+    ClearImageCache,
 }
 
 impl Action {
     /// Returns `true` for actions that need the Apple TV to be on.
     pub const fn needs_power(&self) -> bool {
-        !matches!(self, Self::On | Self::Off | Self::Toggle)
+        !matches!(
+            self,
+            Self::On | Self::Off | Self::Toggle | Self::ClearImageCache
+        )
     }
 
     /// Returns `true` for playback actions that end an active fast forward or rewind.
@@ -718,6 +726,7 @@ const fn simple_command(cmd: SimpleCommand) -> Action {
         SimpleCommand::NextChapter => Action::NextChapter,
         SimpleCommand::PreviousChapter => Action::PreviousChapter,
         SimpleCommand::CaptionsToggle => Action::ToggleCaptions,
+        SimpleCommand::ClearImageCache => Action::ClearImageCache,
     }
 }
 
@@ -1295,6 +1304,7 @@ mod tests {
         );
         assert_eq!(Ok(Action::FastForwardBegin), named("fast_forward"));
         assert_eq!(Ok(Action::ToggleCaptions), named("CAPTIONS_TOGGLE"));
+        assert_eq!(Ok(Action::ClearImageCache), named("CLEAR_IMAGE_CACHE"));
         assert_eq!(Ok(Action::Press(Key::PageUp)), named("CHANNEL_UP"));
         assert_eq!(Ok(Action::Press(Key::PageDown)), named("CHANNEL_DOWN"));
         assert_eq!(Ok(Action::Skip(false)), named("SKIP_BACKWARD"));

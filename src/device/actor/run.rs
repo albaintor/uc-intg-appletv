@@ -88,16 +88,34 @@ const fn plan_capacity(actions: usize, repeat: usize, delay: bool) -> usize {
 
 impl AppleTvActor {
     /// Starts an entity command with checked parameters. Most commands run in the background.
+    /// [`Action::ClearImageCache`] runs here, at once and one time, and leaves the run: a
+    /// command with other actions runs as without it.
     // Answered when this returns. A future answer can be lost when a `Stop` comes in the same
     // mailbox run.
     pub(super) fn command(
         &mut self,
-        msg: Command,
+        mut msg: Command,
         ctx: &mut Ctx<Self>,
     ) -> Result<(), ServiceError> {
+        if take_clear_image_cache(&mut msg.run) {
+            self.clear_image_cache(msg.name, ctx);
+            // With no other action, no command is sent: no connect and no run start.
+            if msg.run.actions.is_empty() {
+                return Ok(());
+            }
+        }
         self.queue_command(msg, Queued::Command, ctx).map(drop)
     }
+}
 
+/// Remove each [`Action::ClearImageCache`] from the run. Returns `true` if there was one.
+fn take_clear_image_cache(run: &mut remote::RemoteRun) -> bool {
+    let before = run.actions.len();
+    run.actions.retain(|a| *a != Action::ClearImageCache);
+    run.actions.len() != before
+}
+
+impl AppleTvActor {
     /// [`Self::command`], also for the begin of a hold that is kept ([`Queued::HoldBegin`]).
     /// Gives the start values of the run.
     fn queue_command(
@@ -2877,6 +2895,67 @@ mod tests {
                 actor.send(key()).await.unwrap()
             );
             assert_eq!((0, true), queue(&actor).await);
+        })
+        .await;
+    }
+
+    /// `CLEAR_IMAGE_CACHE` without a connection is answered OK and forgets the images. It
+    /// starts no connect and no run, and ends no long run. In a sequence, the other names run
+    /// as without it.
+    #[tokio::test]
+    async fn clear_image_cache_needs_no_connection() {
+        local(async {
+            let actor = idle_actor("clear-images");
+            let image = crate::test_support::artwork("art").await;
+            let remember = || {
+                let image = image.clone();
+                actor.send(Run(move |act: &mut AppleTvActor| {
+                    act.s.title = Some("Movie".into());
+                    act.item_art.remember(act.s.item_key(), image);
+                }))
+            };
+            let state = || {
+                actor.send(Run(|act: &mut AppleTvActor| {
+                    (
+                        act.item_art.get(act.s.item_key()).is_some(),
+                        act.timers.connect.is_some(),
+                        act.status,
+                        act.stop.borrow().all,
+                    )
+                }))
+            };
+            let stops = state().await.expect("send").3;
+            let idle = (false, false, DeviceStatus::Disconnected, stops);
+            let clear = serde_json::json!({ "command": "CLEAR_IMAGE_CACHE" });
+            for cmd in [
+                command(EntityKind::Remote, "send_cmd", clear),
+                command(EntityKind::MediaPlayer, "CLEAR_IMAGE_CACHE", Value::Null),
+            ] {
+                remember().await.expect("send");
+                assert_eq!(Ok(()), actor.send(cmd).await.expect("send"));
+                assert_eq!(idle, state().await.expect("send"));
+                assert_eq!((0, true), queue(&actor).await);
+            }
+
+            let params = serde_json::json!({ "sequence": ["CLEAR_IMAGE_CACHE", "CURSOR_UP"] });
+            let sequence = || command(EntityKind::Remote, "send_cmd_sequence", params.clone());
+            let mut run = sequence().run;
+            assert!(take_clear_image_cache(&mut run));
+            assert_eq!(vec![Action::Press(Key::Up)], run.actions);
+            let planned = Run(move |act: &mut AppleTvActor| {
+                act.want = true;
+                act.set_status(DeviceStatus::Connected);
+                act.s.power = Power::Off;
+                act.plan(&run).expect("plan")
+            });
+            let calls = actor.send(planned).await.expect("send");
+            assert_eq!(vec![Call::TurnOn, Call::Press(Key::Up)], calls);
+            remember().await.expect("send");
+            assert_eq!(
+                Err(ServiceError::NotConnected),
+                actor.send(sequence()).await.expect("send")
+            );
+            assert!(!state().await.expect("send").0);
         })
         .await;
     }

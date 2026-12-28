@@ -38,7 +38,8 @@ Contents:
   repeat and shuffle, audio track and subtitles, captions on and off, navigation, swipes, channel
   up and down, Guide, Context Menu, Play/Pause hold, App Switcher, Control Center, Screensaver,
   like and dislike, app list, audio outputs, browse (apps and Up Next) and play media.
-  It shows title, artist, album, artwork, position, duration and media type.
+  It shows title, artist, album, artwork, position, duration and media type. The simple command
+  `CLEAR_IMAGE_CACHE` makes the driver forget the images that it remembers for items.
 - **Remote**: on, off and toggle, buttons, hold, repeat and button sequences. It has a UI page
   with App Switcher, Screensaver, Control Center and Guide.
 - **Selects**: app, audio output, audio language, subtitles, account, chapter, Up Next, playback

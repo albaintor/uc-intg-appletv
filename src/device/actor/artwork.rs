@@ -4,7 +4,7 @@
 //! Artwork of the current item: fetch, load into the artwork store, and the shown image.
 
 use super::{AppleTvActor, Ctx, IntoSpan};
-use crate::device::state::{ARTWORK_SIZE, Dirty, ShownArtwork};
+use crate::device::state::{ARTWORK_SIZE, Dirty, ItemArtwork, ShownArtwork};
 use bytes::Bytes;
 use log::{debug, warn};
 use ratv::Protocol;
@@ -49,6 +49,8 @@ struct ArtworkLoad {
 ///   cannot start over it, and when the whole connection closes.
 /// - `Fetching` becomes `Fetching` over the current MRP connection when a newer MRP connection is
 ///   open and the fetch can start over it.
+/// - `AppleTvActor::clear_image_cache` without a connection gives `WaitsForMrp` when it dropped the
+///   image of the current item and the item needs a fetch.
 ///
 /// While the device is connected, `AppleTvActor::artwork_waits` alone sets `WaitsForMrp`,
 /// and it applies the rule for a waiting item (`AppleTvActor::wait_for_mrp_artwork`). So a
@@ -466,6 +468,29 @@ impl AppleTvActor {
         false
     }
 
+    /// The command `CLEAR_IMAGE_CACHE`, `name` is its log name: forget the images seen before
+    /// for all items, and the item keys that channels share. The current item does not count
+    /// as an item with a shared key after it.
+    ///
+    /// When the image of the current item is an image of the artwork store, it is dropped and
+    /// asked for again as [`Self::update_artwork`] does it. Without a connection, the item
+    /// waits for its fetch until the next connect. A URL of the Apple TV stays, and so does
+    /// the image of the item before under a hold. The app icons and the artwork store are not
+    /// changed.
+    pub(super) fn clear_image_cache(&mut self, name: &str, ctx: &mut Ctx<Self>) {
+        debug!("[{}] {name}: images seen before forgotten", self.cfg.name);
+        self.item_art = ItemArtwork::default();
+        self.s.shared_title = false;
+        if !matches!(self.s.item_artwork(), Some(ShownArtwork::Image(_))) {
+            return;
+        }
+        let dirty = self.s.clear_artwork() | self.update_artwork(ctx);
+        if self.tv.is_none() && self.needs_artwork_fetch() {
+            self.artwork_state = ArtworkFetchState::WaitsForMrp { closed: None };
+        }
+        self.emit(dirty);
+    }
+
     /// Load the image into the artwork store of the device, which scales and keeps it. Then
     /// [`Self::artwork_loaded`] shows it. The artwork id names the image, so the same id gives
     /// the kept image and the same URL. Without an id, the library names the image by its data.
@@ -546,7 +571,7 @@ mod tests {
     use crate::device::DeviceEvent;
     use crate::device::actor::connect::Link;
     use crate::device::actor::tests::{Run, RunCtx, idle_actor, idle_actor_with, local};
-    use crate::device::state::{ArtworkHold, Cover, ItemArtwork, Power};
+    use crate::device::state::{ArtworkHold, Cover, Power};
     use crate::test_support::{PNG, artwork, until_async};
     use ratv::mrp::PlaybackState;
     use std::time::Duration;
@@ -1586,6 +1611,82 @@ mod tests {
                 .await
                 .expect("send");
             assert_eq!((Some(image), None, None), states);
+        })
+        .await;
+    }
+
+    /// `CLEAR_IMAGE_CACHE` forgets the images seen before and the shared keys. An image of the
+    /// artwork store that is the image of the item is dropped and asked for again: without a
+    /// connection the item waits for its fetch, and a fetch that finds no image shows none. A
+    /// URL stays, and so does the image of the item before under a hold. The dropped image is
+    /// sent as a change.
+    #[tokio::test]
+    async fn clear_image_cache_forgets_the_images_seen_before() {
+        local(async {
+            let (tx, mut events) = mpsc::unbounded_channel();
+            let actor = idle_actor_with("art-clear", tx);
+            let image = artwork("art").await;
+            let (seen, sent) = (image.clone(), image.clone());
+            let states = actor
+                .send(RunCtx(move |act: &mut AppleTvActor, ctx: &mut Ctx<_>| {
+                    let mut run = |cover: Cover| {
+                        play(act, 2);
+                        act.s.artwork_fetch = true;
+                        act.s.cover = cover;
+                        let key = act.s.item_key();
+                        act.item_art.remember(key, seen.clone());
+                        act.item_art.mark_shared(key ^ 1);
+                        act.s.shared_title = true;
+                        act.artwork_state = ArtworkFetchState::Idle;
+                        let seq = act.artwork_seq;
+                        act.clear_image_cache("send_cmd", ctx);
+                        // A key that is still marked as shared gives `false`.
+                        let forgotten = act.item_art.get(key).is_none()
+                            && act.item_art.mark_shared(key ^ 1)
+                            && !act.s.shared_title;
+                        let state = act.artwork_state;
+                        let cleared = (act.s.shown_artwork().cloned(), act.s.artwork_hold());
+                        let fetch = fetch_now(act, None);
+                        act.artwork_fetched(ctx, fetch, Ok(None));
+                        let fetched = act.s.shown_artwork().cloned();
+                        (forgotten, act.artwork_seq != seq, state, cleared, fetched)
+                    };
+                    [
+                        run(Cover::of(seen.clone(), 2)),
+                        run(Cover::of("http://cdn", 2)),
+                        run(Cover::of(seen.clone(), 1).with_hold(2, ArtworkHold::Loading)),
+                    ]
+                }))
+                .await
+                .expect("send");
+            let waits = ArtworkFetchState::WaitsForMrp { closed: None };
+            let idle = ArtworkFetchState::Idle;
+            let url = Some(ShownArtwork::from("http://cdn"));
+            let older = Some(ShownArtwork::Image(image));
+            let loading = Some(ArtworkHold::Loading);
+            let [own, cdn, held] = states;
+            assert_eq!((true, true, waits, (None, None), None), own);
+            assert_eq!((true, false, idle, (url.clone(), None), url), cdn);
+            // The fetch that finds no image ends the hold of the load.
+            assert_eq!((true, false, idle, (older, loading), None), held);
+
+            let mut changes = || {
+                std::iter::from_fn(|| events.try_recv().ok())
+                    .filter(|e| matches!(e, DeviceEvent::Change(_)))
+                    .count()
+            };
+            // The changes from before do not count.
+            changes();
+            actor
+                .send(RunCtx(move |act: &mut AppleTvActor, ctx: &mut Ctx<_>| {
+                    play(act, 2);
+                    act.s.power = Power::On;
+                    act.s.cover = Cover::of(sent, 2);
+                    act.clear_image_cache("send_cmd", ctx);
+                }))
+                .await
+                .expect("send");
+            assert_ne!(0, changes());
         })
         .await;
     }

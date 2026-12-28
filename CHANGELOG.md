@@ -23,6 +23,8 @@ their notes only on GitHub.
   composer.
 - New simple command `CAPTIONS_TOGGLE`: it turns captions on or off, like the captions button of
   the iPhone remote. Add the entities again to see it.
+- New simple command `CLEAR_IMAGE_CACHE`: it makes the driver forget the images that it
+  remembers for titles, for when a wrong image shows. Add the entities again to see it.
 
 ### Changed
 

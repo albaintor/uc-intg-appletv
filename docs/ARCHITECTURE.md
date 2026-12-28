@@ -474,7 +474,9 @@ Each kind module has `entity`, which builds the entity for the library.
   A mute toggle without the flag, in the first second after the handle got its volume channel
   (`AppleTvActor::volume_due`), is a `Call::MuteToggle`: `Sender::exec` waits at most 1 s for
   the volume capabilities in the channel (`mute_key_after_wait`), logs the time, and then
-  presses the Mute key or sets mute.
+  presses the Mute key or sets mute. `Action::ClearImageCache` has no call:
+  `AppleTvActor::command` runs it when the command comes, also without a connection
+  (`clear_image_cache` in `device/actor/artwork.rs`).
 
 ## Entity command
 
