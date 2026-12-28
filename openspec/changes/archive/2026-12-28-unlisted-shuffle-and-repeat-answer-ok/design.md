@@ -68,6 +68,22 @@ Bounds: none new.
   maintainer's approval).
 - Nothing to migrate: no stored data changes.
 
+## Device results
+
+2026-12-28, tvOS 27.3, remote-sim with the driver of this change.
+
+- `unlisted` (tasks.md 3.2): the playing app listed neither shuffle nor repeat. The driver
+  answered `shuffle` with OK in 0 ms and `repeat` with OK in 3 ms. The log had
+  `shuffle not run: Not supported: The app does not support shuffle` and the same line for
+  `repeat`, both at info level. The modes on the Apple TV did not change. The run had 0 warnings
+  and no errors in the driver log.
+- Real Remote (tasks.md 3.3), Remote 3 with the driver `0.0.4-pre05gcffc822` installed, as the
+  maintainer reports it: a press of shuffle and a press of repeat did nothing and showed no
+  error. No log of the presses was read. The error that the maintainer saw before this change
+  was the refusal of the driver: the command was not valid for what played, and the driver
+  answered it as a failure. This change removes that answer. The maintainer is not sure whether
+  the Remote showed code 503 or code 501.
+
 ## Open Questions
 
 None.

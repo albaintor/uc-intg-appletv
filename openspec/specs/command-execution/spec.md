@@ -128,18 +128,6 @@ with its end has its own rule (see "A standby found with its end keeps the comma
 - **WHEN** a single command waits for the command before it and the Remote asks to disconnect
 - **THEN** the waiting command is not sent, with the log reason `disconnect or new configuration`
 
-### Requirement: Shuffle and repeat that the app does not list are refused
-Shuffle and repeat, from the media player or from their selects, SHALL be refused with code 501
-and the text `The app does not support shuffle` or `The app does not support repeat` when the
-app does not list the command. The check SHALL run only while MRP is open, now playing is known
-and no other command waits or runs; otherwise the command is accepted and an error is only
-logged.
-
-#### Scenario: An app without repeat
-- **WHEN** a Remote sends `repeat` with `ALL` while an app that does not list repeat plays and no
-  other command runs
-- **THEN** it receives code 501 with `The app does not support repeat`
-
 ### Requirement: A command wakes the Apple TV first
 Each command other than `on`, `off`, `toggle` and `CLEAR_IMAGE_CACHE` SHALL first wake the Apple
 TV when it is asleep. A playback command SHALL first end a fast forward or rewind that runs.
@@ -411,3 +399,21 @@ power state, at `off`, at the next wake, when one of them fails and when the con
 #### Scenario: Off after on
 - **WHEN** a Remote sends `on` and then `off` while the Apple TV still reports asleep
 - **THEN** no other wake is sent
+
+### Requirement: Shuffle and repeat that the app does not list are accepted
+Shuffle and repeat, from the media player or from their selects, SHALL be answered with code 200
+when the app does not list the command. The driver SHALL NOT send such a command to the Apple TV,
+and the log SHALL have the info line
+`[<name>] <command> not run: Not supported: The app does not support shuffle`, or with `repeat`
+at its end. `<command>` is the command of the Remote, for example `select_option` for a select.
+
+#### Scenario: A station without repeat
+- **WHEN** a Remote sends `repeat` with `ALL` while an item plays whose app does not list repeat
+- **THEN** it receives code 200, and the repeat mode of the Apple TV does not change
+- **AND** the log has the info line
+  `[<name>] repeat not run: Not supported: The app does not support repeat`
+
+#### Scenario: The shuffle select
+- **WHEN** a Remote sends `select_option` with `Songs` to the shuffle select while an item plays
+  whose app does not list shuffle
+- **THEN** it receives code 200, and the shuffle mode of the Apple TV does not change

@@ -109,7 +109,8 @@ channel keys. `menu` SHALL open Control Center and `context_menu` the context me
 `seek` at the position in seconds; `play_pause` can press its key instead (see the Play/Pause
 key requirement). `fast_forward` and `rewind` SHALL run until the matching end command, or until
 a playback command ends them (see `command-execution`). `repeat` SHALL set `OFF`, `ALL` or `ONE`,
-and `shuffle` SHALL set shuffle by songs or off. Both can be refused (see `command-execution`).
+and `shuffle` SHALL set shuffle by songs or off. An app may not list them (see
+`command-execution`).
 
 #### Scenario: Shuffle on
 - **WHEN** the Remote sends `shuffle` with `shuffle: true`

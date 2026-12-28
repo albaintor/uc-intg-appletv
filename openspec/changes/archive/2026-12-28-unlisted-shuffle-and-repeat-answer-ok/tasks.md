@@ -16,5 +16,5 @@ Rules for all phases: run no cargo command while code is still edited. Make no n
 ## 3. Checks
 
 - [x] 3.1 Run the full check set of README.md, Development, once, with the checks of tools/remote-sim
-- [ ] 3.2 remote-sim `--only unlisted` with an app that does not list shuffle or repeat: the answer is OK, the log has the line, and the modes do not change (needs the maintainer's approval)
-- [ ] 3.3 Real Remote with the new driver: a press of shuffle and of repeat while a station plays shows no error. If one shows, read the driver log for the line `<command> for <entity_id> not done: <error>` of the press (needs the maintainer's approval)
+- [x] 3.2 remote-sim `--only unlisted` with an app that does not list shuffle or repeat: the answer is OK, the log has the line, and the modes do not change (needs the maintainer's approval)
+- [x] 3.3 Real Remote with the new driver: a press of shuffle and of repeat while a station plays shows no error. If one shows, read the driver log for the line `<command> for <entity_id> not done: <error>` of the press (needs the maintainer's approval)
