@@ -319,6 +319,10 @@ docker run -d --name uc-intg-appletv --network host \
   1, 2, 3 and 4 other devices. A group size is in the list only if all groups of that size fit in
   64 entries in total; the first size that does not fit ends the list. The current group is
   always in the list: if it is missing, it is added as the last entry.
+- When the Apple TV sleeps, ask Siri right after you press the voice button. The Apple TV gets
+  what you say after it woke up. Siri stops listening after about 5 seconds of silence, so a
+  question that you ask only when Siri shows on the TV can be lost. Press the voice button again
+  then.
 
 ## Troubleshooting
 
