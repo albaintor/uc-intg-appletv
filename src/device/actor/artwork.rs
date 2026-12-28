@@ -356,13 +356,8 @@ impl AppleTvActor {
                     "[{}] no artwork, keeping the image of the short item before {:?}",
                     self.cfg.name, self.s.prev_item_lasted
                 );
+                // The image is not remembered for this item: it is the image of another item.
                 let dirty = self.s.keep_short_item_artwork();
-                // An image seen before for this item stays remembered.
-                if let Some(ShownArtwork::Image(image)) = self.s.shown_artwork()
-                    && self.item_art.get(item_key).is_none()
-                {
-                    self.item_art.remember(item_key, image.clone());
-                }
                 self.emit(dirty);
             }
             Ok(None) => {
@@ -539,7 +534,7 @@ mod tests {
     use crate::device::DeviceEvent;
     use crate::device::actor::connect::Link;
     use crate::device::actor::tests::{Run, RunCtx, idle_actor, idle_actor_with, local};
-    use crate::device::state::{ArtworkHold, Cover, Power};
+    use crate::device::state::{ArtworkHold, Cover, ItemArtwork, Power};
     use crate::test_support::{PNG, artwork, until_async};
     use ratv::mrp::PlaybackState;
     use std::time::Duration;
@@ -816,8 +811,9 @@ mod tests {
                 .await
                 .expect("send");
             assert_eq!((3, Some(images[2].clone())), own);
-            // One title with two images: not used.
-            assert_eq!(None, remembered().await.expect("send"));
+            // One title with two images: the newest one is used.
+            let newest = remembered().await.expect("send").map(ShownArtwork::Image);
+            assert_eq!(Some(images[2].clone()), newest);
         })
         .await;
     }
@@ -1521,7 +1517,7 @@ mod tests {
     }
 
     /// A fetch without an image for an item after a short item keeps the image of that item
-    /// and remembers it for this item, which has no image seen before.
+    /// and does not remember it for this item.
     #[tokio::test]
     async fn no_image_after_a_short_item_keeps_its_image() {
         local(async {
@@ -1543,8 +1539,58 @@ mod tests {
                 }))
                 .await
                 .expect("send");
-            let shown = Some(ShownArtwork::Image(image.clone()));
-            assert_eq!((shown, Some(ArtworkHold::ShortItem), Some(image)), state);
+            let shown = Some(ShownArtwork::Image(image));
+            assert_eq!((shown, Some(ArtworkHold::ShortItem), None), state);
+        })
+        .await;
+    }
+
+    /// A channel key was sent in the short item before: an item without an image does not
+    /// keep the image of that item and does not remember it, while it waits and after a fetch
+    /// with no image. The image seen before for this item shows.
+    #[tokio::test]
+    async fn no_image_after_a_channel_key_drops_the_image_of_the_short_item() {
+        local(async {
+            let actor = idle_actor("art-channel");
+            let (image, logo) = (artwork("art").await, artwork("logo").await);
+            let (seen, short) = (image.clone(), logo);
+            let states = actor
+                .send(RunCtx(move |act: &mut AppleTvActor, ctx: &mut Ctx<_>| {
+                    let mut run = |fetch: bool, remember: bool| {
+                        play_with_older(act, 2, short.clone());
+                        act.s.prev_item_lasted = Some(Duration::from_millis(500));
+                        assert!(act.s.keep_artwork());
+                        act.s.channel_changed = true;
+                        let key = act.s.item_key();
+                        act.item_art = ItemArtwork::default();
+                        if remember {
+                            act.item_art.remember(key, seen.clone());
+                        }
+                        if fetch {
+                            let running = fetch_now(act, None);
+                            act.artwork_fetched(ctx, running, Ok(None));
+                        } else {
+                            let _ = act.wait_for_mrp_artwork(true, key);
+                        }
+                        act.s.channel_changed = false;
+                        (
+                            act.s.shown_artwork().cloned(),
+                            act.s.artwork_hold(),
+                            act.item_art.get(key).cloned(),
+                        )
+                    };
+                    [
+                        run(false, false),
+                        run(true, false),
+                        run(false, true),
+                        run(true, true),
+                    ]
+                }))
+                .await
+                .expect("send");
+            let none = (None, None, None);
+            let cached = (Some(ShownArtwork::Image(image.clone())), None, Some(image));
+            assert_eq!([none.clone(), none, cached.clone(), cached], states);
         })
         .await;
     }

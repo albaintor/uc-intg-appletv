@@ -281,6 +281,13 @@ pub struct Snapshot {
     pub item_started: Option<Instant>,
     /// How long the item before lasted, from its last image change.
     pub prev_item_lasted: Option<Duration>,
+    /// When the driver planned the last channel key, see [`Self::channel_keys_sent`].
+    pub channel_key_at: Option<Instant>,
+    /// Channel keys that the driver sent and that no item change used yet.
+    pub channel_keys: u8,
+    /// The start of the current item used a channel key: the item is on another channel than
+    /// the item before.
+    pub channel_changed: bool,
     /// The icon of an app in the artwork store, with the bundle id of the app. Set it with
     /// [`Self::set_app_icon`] and read it with [`Self::image`].
     pub app_icon: Option<(String, ShownArtwork)>,
@@ -360,6 +367,7 @@ impl Snapshot {
             d |= Dirty::POSITION;
             self.item_seq = self.item_seq.wrapping_add(1);
             let now = Instant::now();
+            self.channel_changed = self.use_channel_key(now);
             self.prev_item_lasted = self.item_started.map(|t| now - t);
             self.item_started = Some(now);
         }
@@ -511,6 +519,7 @@ impl Snapshot {
         if new_item {
             self.item_seq = self.item_seq.wrapping_add(1);
             let started = Instant::now();
+            self.channel_changed = self.use_channel_key(started);
             self.prev_item_lasted = self.item_started.map(|t| started - t);
             self.item_started = Some(started);
             self.title = title.flatten().cloned();
@@ -1025,12 +1034,45 @@ impl Snapshot {
 
     /// True if the item without an image may keep the image of the item before. Some apps
     /// (for example Telia) send the channel logo with a short first item, then the program
-    /// without an image.
+    /// without an image. Not when the item started after a channel key: the image belongs to
+    /// another channel.
     pub fn keep_artwork(&self) -> bool {
         const SHORT_ITEM: Duration = Duration::from_secs(2);
         self.cover.image.is_some()
             && self.cover.item == self.item_seq.wrapping_sub(1)
             && self.prev_item_lasted.is_some_and(|d| d < SHORT_ITEM)
+            && !self.channel_changed
+    }
+
+    /// How long a channel key waits for the item change that it causes.
+    const CHANNEL_KEY_KEEP: Duration = Duration::from_secs(10);
+
+    /// The driver planned a command with `keys` channel up or channel down keys, at least 1.
+    /// Each one counts for one item change, see [`Self::use_channel_key`].
+    pub fn channel_keys_sent(&mut self, keys: usize) {
+        let now = Instant::now();
+        self.drop_old_channel_keys(now);
+        let keys = u8::try_from(keys).unwrap_or(u8::MAX);
+        self.channel_keys = self.channel_keys.saturating_add(keys);
+        self.channel_key_at = Some(now);
+    }
+
+    /// An item starts at `now`: use one of the counted channel keys. Returns `true` if there
+    /// was one.
+    fn use_channel_key(&mut self, now: Instant) -> bool {
+        self.drop_old_channel_keys(now);
+        let left = self.channel_keys.checked_sub(1);
+        self.channel_keys = left.unwrap_or(0);
+        left.is_some()
+    }
+
+    /// Forget the counted channel keys when the last one is older than
+    /// [`Self::CHANNEL_KEY_KEEP`]: the app did not change the item for them.
+    fn drop_old_channel_keys(&mut self, now: Instant) {
+        let old = |at: Instant| now.saturating_duration_since(at) >= Self::CHANNEL_KEY_KEEP;
+        if self.channel_key_at.is_none_or(old) {
+            self.channel_keys = 0;
+        }
     }
 
     /// Build the output combinations: the Apple TV alone, then the Apple TV with 1 device, then
@@ -1142,24 +1184,19 @@ fn next_combination(indexes: &mut [usize], n: usize) -> bool {
     true
 }
 
-/// Image per item key, the oldest first. `None` if the item had more than one image.
+/// The newest image per item key, the key with the oldest image first.
 #[derive(Debug, Default)]
-pub struct ItemArtwork(VecDeque<(u64, Option<Artwork>)>);
+pub struct ItemArtwork(VecDeque<(u64, Artwork)>);
 
 impl ItemArtwork {
     const KEEP: usize = 32;
 
     pub fn remember(&mut self, item_key: u64, image: Artwork) {
         // A title used by many items (for example "No program information") has more than one
-        // image.
-        let image = match self.0.iter().position(|(k, _)| *k == item_key) {
-            Some(i) => self
-                .0
-                .remove(i)
-                .and_then(|(_, old)| old)
-                .filter(|old| *old == image),
-            None => Some(image),
-        };
+        // image: the newest one is kept.
+        if let Some(i) = self.0.iter().position(|(k, _)| *k == item_key) {
+            self.0.remove(i);
+        }
         if self.0.len() >= Self::KEEP {
             self.0.pop_front();
         }
@@ -1168,7 +1205,10 @@ impl ItemArtwork {
 
     /// Image seen before for the item.
     pub fn get(&self, item_key: u64) -> Option<&Artwork> {
-        self.0.iter().find(|(k, _)| *k == item_key)?.1.as_ref()
+        self.0
+            .iter()
+            .find(|(k, _)| *k == item_key)
+            .map(|(_, image)| image)
     }
 }
 
@@ -2140,16 +2180,19 @@ mod tests {
         art.remember(1, a.clone());
         art.remember(1, a.clone());
         assert_eq!(Some(&a), art.get(1));
-        // One title with two images: not used.
-        art.remember(2, a);
+        // One title with two images: the newest one is used.
+        art.remember(2, a.clone());
         art.remember(2, b.clone());
-        assert_eq!(None, art.get(2));
-        art.remember(2, b);
-        assert_eq!(None, art.get(2));
+        assert_eq!(Some(&b), art.get(2));
+        art.remember(2, a.clone());
+        assert_eq!(Some(&a), art.get(2));
         for k in 10..10 + ItemArtwork::KEEP as u64 {
             art.remember(k, x.clone());
         }
         assert_eq!(None, art.get(1));
+        // A new image for a known key removes no other key.
+        art.remember(10, a.clone());
+        assert_eq!((Some(&a), Some(&x)), (art.get(10), art.get(11)));
     }
 
     /// The next item comes while the load of an item runs: the hold moves to the next item.
@@ -2199,6 +2242,54 @@ mod tests {
         assert!(!s.keep_artwork());
         assert_eq!(Dirty::NONE, s.keep_short_item_artwork());
         assert_eq!(None, s.shown_artwork());
+    }
+
+    /// Each channel key ends the short item rule for one item change. A key older than 10 s is
+    /// not counted.
+    #[tokio::test(start_paused = true)]
+    async fn channel_key_ends_the_short_item_rule() {
+        let mut s = Snapshot::default();
+        let mut np = NowPlaying::default();
+        np.state = Some(PlaybackState::Playing);
+        // The next item starts, over Companion or MRP, while the image of the item before shows.
+        let mut next = |s: &mut Snapshot, title: &str, mrp: bool| {
+            s.cover = Cover::of("logo", s.item_seq);
+            np.title = Some(title.into());
+            let _ = if mrp {
+                s.update_now_playing(&np)
+            } else {
+                s.update_companion_now_playing(&np)
+            };
+            (s.channel_changed, s.keep_artwork())
+        };
+        assert_eq!((false, false), next(&mut s, "A", false), "no item before");
+        assert_eq!((false, true), next(&mut s, "B", false), "no key");
+        s.channel_keys_sent(1);
+        assert_eq!((true, false), next(&mut s, "C", false), "one key");
+        assert_eq!((false, true), next(&mut s, "D", true), "the key is used");
+        s.channel_keys_sent(1);
+        s.channel_keys_sent(1);
+        assert_eq!((true, false), next(&mut s, "E", true), "two keys");
+        assert_eq!((true, false), next(&mut s, "F", false), "the second key");
+        assert_eq!(
+            (false, true),
+            next(&mut s, "G", false),
+            "both keys are used"
+        );
+
+        // A key that changed no item for 10 s is not counted, also when a new key comes.
+        let keep = Snapshot::CHANNEL_KEY_KEEP;
+        s.channel_keys_sent(300);
+        assert_eq!(u8::MAX, s.channel_keys);
+        tokio::time::advance(Duration::from_secs(9)).await;
+        assert!(next(&mut s, "H", false).0, "a key of less than 10 s");
+        tokio::time::advance(keep).await;
+        assert!(!next(&mut s, "I", false).0, "old keys");
+        assert_eq!(0, s.channel_keys);
+        s.channel_keys_sent(2);
+        tokio::time::advance(keep).await;
+        s.channel_keys_sent(1);
+        assert_eq!(1, s.channel_keys);
     }
 
     /// The image shows only with a state, and only for its item or for the item of a hold.

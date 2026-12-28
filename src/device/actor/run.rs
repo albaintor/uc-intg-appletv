@@ -46,8 +46,22 @@ impl AppleTvActor {
             }
         }
         self.seek = seek;
+        let channel_keys = calls.iter().filter(|call| is_channel_key(call)).count();
+        if channel_keys > 0 {
+            self.s.channel_keys_sent(channel_keys);
+        }
         Ok(calls)
     }
+}
+
+/// True if the call presses or holds a channel key.
+const fn is_channel_key(call: &Call) -> bool {
+    matches!(
+        call,
+        Call::Press(Key::PageUp | Key::PageDown)
+            | Call::KeyDown(Key::PageUp | Key::PageDown)
+            | Call::Hold(Key::PageUp | Key::PageDown, _)
+    )
 }
 
 impl AppleTvActor {
@@ -4991,6 +5005,44 @@ mod tests {
                 !Expect::from_calls(std::slice::from_ref(&call)).home,
                 "{call:?}"
             );
+        }
+    }
+
+    /// The plan of a command counts its channel keys in the snapshot, also the ones of a
+    /// repeat.
+    #[tokio::test]
+    async fn plan_counts_the_channel_keys() {
+        local(async {
+            let actor = idle_actor("plan-channel");
+            let plan = |sequence: &'static [&'static str], repeat: u32| {
+                let params = serde_json::json!({ "sequence": sequence, "repeat": repeat });
+                let run = command(EntityKind::Remote, "send_cmd_sequence", params).run;
+                actor.send(Run(move |act: &mut AppleTvActor| {
+                    act.s.power = Power::On;
+                    (act.s.channel_keys, act.s.channel_key_at) = (0, None);
+                    act.plan(&run).expect("plan");
+                    (act.s.channel_keys, act.s.channel_key_at.is_some())
+                }))
+            };
+            assert_eq!((0, false), plan(&["CURSOR_UP"], 1).await.expect("send"));
+            assert_eq!((1, true), plan(&["CHANNEL_UP"], 1).await.expect("send"));
+            let keys: &[&str] = &["CHANNEL_DOWN", "CURSOR_UP", "CHANNEL_UP"];
+            assert_eq!((4, true), plan(keys, 2).await.expect("send"));
+        })
+        .await;
+    }
+
+    /// A press or hold of a channel key counts as a channel key. Other keys and calls do not.
+    #[test]
+    fn channel_keys_are_found() {
+        let hold = Duration::from_millis(500);
+        for key in [Key::PageUp, Key::PageDown] {
+            for call in [Call::Press(key), Call::KeyDown(key), Call::Hold(key, hold)] {
+                assert!(is_channel_key(&call), "{call:?}");
+            }
+        }
+        for call in [Call::Press(Key::Up), Call::KeyDown(Key::Down), Call::KeyUp] {
+            assert!(!is_channel_key(&call), "{call:?}");
         }
     }
 }
