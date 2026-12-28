@@ -257,7 +257,7 @@ came from the closed protocol, and connect the missing protocol again while the 
 - **WHEN** MRP closes and Companion stays open
 - **THEN** the status stays connected, the volume and the outputs are cleared, the log line ends
   with the MRP line,
-  `MRP: volume state, mute, outputs, languages, chapters, Up Next, seek, stop, shuffle, repeat, playback speed, like and dislike are not available`,
+  `MRP: artist, album, some images, volume state, mute, outputs, languages, chapters, Up Next, seek, stop, shuffle, repeat, playback speed, like and dislike are not available`,
   and the driver connects MRP again
 
 #### Scenario: Companion closes

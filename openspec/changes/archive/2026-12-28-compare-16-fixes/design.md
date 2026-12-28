@@ -139,6 +139,21 @@ the channel key count); the full check set of README.md, Development, with the d
 device runs with remote-sim (tasks.md, phase 5). No stored data changes: a device that has an
 IPv4 address stored keeps it.
 
+## Device results
+
+2026-12-28, tvOS 27.3, remote-sim with the driver of `main` after this change.
+
+- Setup with a typed address (tasks.md 5.1): `pair-driver` with a global IPv6 address of an
+  Apple TV that also has an IPv4 address. The pairing started 6 ms after the query to the typed
+  address. The setup stored the typed IPv6 address in `config.json` with `manual_address` true;
+  the file had the IPv4 address before. The pairing used the IPv4 endpoint of the scan, as the
+  Context says. In the next run the driver logged
+  `found at` with the stored IPv6 address and connected with Companion in 51 ms and with MRP in
+  63 ms. The check `states` passed with 0 warnings and no errors in the driver log.
+- Swipes (tasks.md 5.2): `simple_commands` sent `SWIPE_DOWN`, `SWIPE_UP`, `SWIPE_RIGHT` and
+  `SWIPE_LEFT`, each answered with code 200. The maintainer saw the focus move on the Apple TV
+  for each of the four.
+
 ## Open Questions
 
 None.

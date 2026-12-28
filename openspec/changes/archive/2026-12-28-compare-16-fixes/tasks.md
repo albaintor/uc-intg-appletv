@@ -30,14 +30,14 @@ Phase 4 depends on phases 1 to 3.
 - [x] 4.1 `CHANGELOG.md` under `## [Unreleased]`: the entered IPv6 address
 - [x] 4.2 `CHANGELOG.md` under `## [Unreleased]`: the app list read after a refused app
 - [x] 4.3 Run `openspec validate --changes --strict --no-interactive` with the pinned CLI and `OPENSPEC_TELEMETRY=0`
-- [ ] 4.4 Run the full check set of README.md, Development, once, also for `tools/remote-sim`
+- [x] 4.4 Run the full check set of README.md, Development, once, also for `tools/remote-sim`
 
 ## 5. Device runs
 
 Phase 5 depends on phase 4 and needs the approval of the maintainer for each run.
 
-- [ ] 5.1 remote-sim, setup with a typed global IPv6 address of an Apple TV that also has an IPv4 address: the stored address is the typed one, the device has it as its entered address, and the driver connects
-- [ ] 5.2 remote-sim, swipes: each swipe direction still works on the Apple TV
+- [x] 5.1 remote-sim, setup with a typed global IPv6 address of an Apple TV that also has an IPv4 address: the stored address is the typed one, the device has it as its entered address, and the driver connects
+- [x] 5.2 remote-sim, swipes: each swipe direction still works on the Apple TV
 
 ## Workflow follow-up
 
