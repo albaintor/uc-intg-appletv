@@ -55,6 +55,8 @@ their notes only on GitHub.
 - Siri hears what you say while a sleeping Apple TV wakes up.
 - After fast channel changes in a live TV app, a channel no longer shows the image of another
   channel, and a program no longer loses its image.
+- In a live TV app, channels whose programs have the same title no longer show the image of one
+  of these channels.
 - Turning on an Apple TV right after it was turned off works, also with the voice button.
 - Mute toggle works when the Apple TV controls the volume of the TV or receiver over HDMI CEC.
 - An IPv6 address that you enter in the setup is asked directly. Before, it only worked when

@@ -93,9 +93,21 @@ impl AppleTvActor {
     /// fetch and no load starts, else with the result. The answer that no app plays keeps
     /// the hold.
     ///
+    /// An item with `Snapshot::shared_title` marks its item key as shared first: no image
+    /// seen before is used or remembered for it.
+    ///
     /// Returns [`Dirty::ARTWORK`] for a change that the caller must send. An image seen
     /// before for the item is sent here.
     pub(super) fn update_artwork(&mut self, ctx: &mut Ctx<Self>) -> Dirty {
+        if self.s.shared_title
+            && self.s.has_item_key()
+            && self.item_art.mark_shared(self.s.item_key())
+        {
+            debug!(
+                "[{}] channels share this title: no image seen before is used for it",
+                self.cfg.name
+            );
+        }
         self.artwork_seq += 1;
         self.artwork_state = ArtworkFetchState::Idle;
         if !self.s.artwork_fetch {
@@ -1541,6 +1553,39 @@ mod tests {
                 .expect("send");
             let shown = Some(ShownArtwork::Image(image));
             assert_eq!((shown, Some(ArtworkHold::ShortItem), None), state);
+        })
+        .await;
+    }
+
+    /// An item that started with a channel key and the title of the item before: the image
+    /// seen before for the title is forgotten and does not show after a fetch with no image,
+    /// and no image is remembered for the title again.
+    #[tokio::test]
+    async fn shared_title_forgets_the_image_seen_before() {
+        local(async {
+            let actor = idle_actor("art-shared");
+            let image = artwork("art").await;
+            let seen = image.clone();
+            let states = actor
+                .send(RunCtx(move |act: &mut AppleTvActor, ctx: &mut Ctx<_>| {
+                    play_with_older(act, 2, seen.clone());
+                    act.s.artwork_fetch = true;
+                    let key = act.s.item_key();
+                    act.item_art.remember(key, seen.clone());
+                    let _ = act.update_artwork(ctx);
+                    let kept = act.item_art.get(key).cloned();
+                    act.s.shared_title = true;
+                    let _ = act.update_artwork(ctx);
+                    play_with_older(act, 2, "http://old");
+                    let fetch = fetch_now(act, None);
+                    act.artwork_fetched(ctx, fetch, Ok(None));
+                    let shown = act.s.shown_artwork().cloned();
+                    act.item_art.remember(key, seen);
+                    (kept, shown, act.item_art.get(key).cloned())
+                }))
+                .await
+                .expect("send");
+            assert_eq!((Some(image), None, None), states);
         })
         .await;
     }

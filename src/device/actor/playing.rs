@@ -324,6 +324,7 @@ impl AppleTvActor {
             );
         }
         let (state, rate) = (self.s.state, self.s.rate);
+        let channel_key = self.s.channel_keys > 0;
         let dirty = if companion_only {
             let np = rx.borrow();
             // Companion alone has no title and no state for a paused item, and for a playing
@@ -338,6 +339,16 @@ impl AppleTvActor {
             self.s.update_now_playing(&rx.borrow())
         };
         self.log_playback(state, rate);
+        if channel_key {
+            debug!(
+                "[{}] after a channel key: position {:?} at {:?}, rate {:?}, item {}",
+                self.cfg.name,
+                self.s.elapsed,
+                self.s.elapsed_timestamp,
+                self.s.rate,
+                self.s.item_seq
+            );
+        }
         self.apply_now_playing(dirty, ctx)
     }
 

@@ -275,7 +275,8 @@ pub struct Snapshot {
     pub artwork_fetch: bool,
     /// Image of the item from Companion. Saves the fetch over MRP.
     pub artwork_data: Option<Bytes>,
-    /// Changes when title, artist or album change.
+    /// Changes when a new item starts: title, artist or album change, or
+    /// [`Self::channel_restart`] is true.
     pub item_seq: u32,
     /// Start of the current item, or the last image change of it.
     pub item_started: Option<Instant>,
@@ -288,6 +289,12 @@ pub struct Snapshot {
     /// The start of the current item used a channel key: the item is on another channel than
     /// the item before.
     pub channel_changed: bool,
+    /// The current item started with a channel key and has the title, artist and album of the
+    /// item before: channels share them, see [`Self::channel_restart`].
+    pub shared_title: bool,
+    /// The last position and its timestamp of the item, kept while a counted channel key waits
+    /// and an update came without a position, see [`Self::channel_restart`].
+    pub channel_base: Option<(f64, f64)>,
     /// The icon of an app in the artwork store, with the bundle id of the app. Set it with
     /// [`Self::set_app_icon`] and read it with [`Self::image`].
     pub app_icon: Option<(String, ShownArtwork)>,
@@ -359,15 +366,18 @@ impl Snapshot {
         let mut d = Dirty::NONE;
         let no_artwork = self.item_has_no_artwork();
         let artist = item_artist(np);
-        let item_changed =
-            self.title != np.title || self.artist != *artist || self.album != np.album;
+        let new_text = self.title != np.title || self.artist != *artist || self.album != np.album;
+        let restarted = !new_text && self.channel_restart(np);
+        let item_changed = new_text || restarted;
         if item_changed {
+            self.shared_title = restarted;
             // The Remote shows, or keeps counting from, the position of the item before: send the
             // position.
             d |= Dirty::POSITION;
             self.item_seq = self.item_seq.wrapping_add(1);
             let now = Instant::now();
-            self.channel_changed = self.use_channel_key(now);
+            // `restarted` saw a counted key: it counts also if the key got too old since.
+            self.channel_changed = self.use_channel_key(now) || restarted;
             self.prev_item_lasted = self.item_started.map(|t| now - t);
             self.item_started = Some(now);
         }
@@ -519,6 +529,7 @@ impl Snapshot {
         if new_item {
             self.item_seq = self.item_seq.wrapping_add(1);
             let started = Instant::now();
+            self.shared_title = false;
             self.channel_changed = self.use_channel_key(started);
             self.prev_item_lasted = self.item_started.map(|t| started - t);
             self.item_started = Some(started);
@@ -1057,13 +1068,41 @@ impl Snapshot {
         self.channel_key_at = Some(now);
     }
 
-    /// An item starts at `now`: use one of the counted channel keys. Returns `true` if there
-    /// was one.
+    /// An item starts at `now`: use one of the counted channel keys and forget
+    /// [`Self::channel_base`]. Returns `true` if there was a key.
     fn use_channel_key(&mut self, now: Instant) -> bool {
         self.drop_old_channel_keys(now);
+        self.channel_base = None;
         let left = self.channel_keys.checked_sub(1);
         self.channel_keys = left.unwrap_or(0);
         left.is_some()
+    }
+
+    /// True if a counted channel key waits and the position in `np` is more than 1 s away from
+    /// the position of the item, counted on at normal speed: the app started another channel.
+    /// Call it for an update with the title, artist and album of the item. It forgets old
+    /// counted keys first. The count ignores the rate: an app can pause for a moment when it
+    /// changes the channel. An update without a position keeps the last position in
+    /// [`Self::channel_base`] for the next update.
+    fn channel_restart(&mut self, np: &NowPlaying) -> bool {
+        const JUMP: f64 = 1.0;
+        if self.channel_keys == 0 {
+            return false;
+        }
+        self.drop_old_channel_keys(Instant::now());
+        if self.channel_keys == 0 {
+            return false;
+        }
+        let base = self
+            .elapsed
+            .zip(self.elapsed_timestamp)
+            .or(self.channel_base);
+        let (Some(elapsed), Some(at)) = (np.elapsed, np.elapsed_timestamp) else {
+            self.channel_base = base;
+            return false;
+        };
+        self.channel_base = None;
+        base.is_some_and(|(was, was_at)| (elapsed - (was + (at - was_at))).abs() > JUMP)
     }
 
     /// Forget the counted channel keys when the last one is older than
@@ -1072,6 +1111,7 @@ impl Snapshot {
         let old = |at: Instant| now.saturating_duration_since(at) >= Self::CHANNEL_KEY_KEEP;
         if self.channel_key_at.is_none_or(old) {
             self.channel_keys = 0;
+            self.channel_base = None;
         }
     }
 
@@ -1184,9 +1224,10 @@ fn next_combination(indexes: &mut [usize], n: usize) -> bool {
     true
 }
 
-/// The newest image per item key, the key with the oldest image first.
+/// The newest image per item key, the key with the oldest entry first. `None` for a key that
+/// channels share, see [`Self::mark_shared`].
 #[derive(Debug, Default)]
-pub struct ItemArtwork(VecDeque<(u64, Artwork)>);
+pub struct ItemArtwork(VecDeque<(u64, Option<Artwork>)>);
 
 impl ItemArtwork {
     const KEEP: usize = 32;
@@ -1194,21 +1235,40 @@ impl ItemArtwork {
     pub fn remember(&mut self, item_key: u64, image: Artwork) {
         // A title used by many items (for example "No program information") has more than one
         // image: the newest one is kept.
+        self.put(item_key, Some(image));
+    }
+
+    /// Channels share the item key: forget its image and remember none for it. The entry
+    /// becomes the newest, also when the key was marked before. Returns `true` if the key was
+    /// not marked before.
+    pub fn mark_shared(&mut self, item_key: u64) -> bool {
+        self.put(item_key, None)
+    }
+
+    /// Set the entry of the key and make it the newest. A key that channels share keeps its
+    /// entry, and an image does not change its place. Returns `false` if the key was marked as
+    /// shared before.
+    fn put(&mut self, item_key: u64, image: Option<Artwork>) -> bool {
+        let mut set = true;
         if let Some(i) = self.0.iter().position(|(k, _)| *k == item_key) {
+            if self.0[i].1.is_none() {
+                if image.is_some() {
+                    return false;
+                }
+                set = false;
+            }
             self.0.remove(i);
         }
         if self.0.len() >= Self::KEEP {
             self.0.pop_front();
         }
         self.0.push_back((item_key, image));
+        set
     }
 
     /// Image seen before for the item.
     pub fn get(&self, item_key: u64) -> Option<&Artwork> {
-        self.0
-            .iter()
-            .find(|(k, _)| *k == item_key)
-            .map(|(_, image)| image)
+        self.0.iter().find(|(k, _)| *k == item_key)?.1.as_ref()
     }
 }
 
@@ -2193,6 +2253,22 @@ mod tests {
         // A new image for a known key removes no other key.
         art.remember(10, a.clone());
         assert_eq!((Some(&a), Some(&x)), (art.get(10), art.get(11)));
+        // A key that channels share loses its image and gets none again.
+        assert!(art.mark_shared(10));
+        assert!(!art.mark_shared(10));
+        art.remember(10, a.clone());
+        assert_eq!((None, Some(&x)), (art.get(10), art.get(11)));
+        assert!(art.mark_shared(3));
+        art.remember(3, a.clone());
+        assert_eq!(None, art.get(3));
+        // A new mark makes the entry the newest: it stays when other keys come.
+        for k in 50..49 + ItemArtwork::KEEP as u64 {
+            art.remember(k, x.clone());
+        }
+        assert!(!art.mark_shared(3));
+        art.remember(90, x);
+        art.remember(3, a);
+        assert_eq!(None, art.get(3));
     }
 
     /// The next item comes while the load of an item runs: the hold moves to the next item.
@@ -2290,6 +2366,96 @@ mod tests {
         tokio::time::advance(keep).await;
         s.channel_keys_sent(1);
         assert_eq!(1, s.channel_keys);
+    }
+
+    /// After a channel key, an update with the same title and a position that started again is
+    /// a new item on another channel. Without a key, or without a jump of the position, the
+    /// item stays.
+    #[tokio::test(start_paused = true)]
+    async fn same_title_after_a_channel_key_is_a_new_item() {
+        let mut s = Snapshot::default();
+        let mut np = NowPlaying::default();
+        np.state = Some(PlaybackState::Playing);
+        let mut value = |s: &mut Snapshot, title: &str, elapsed: f64, timestamp: f64, rate: f32| {
+            np.rate = Some(rate);
+            np.title = Some(title.into());
+            np.elapsed = Some(elapsed);
+            np.elapsed_timestamp = Some(timestamp);
+            let _ = s.update_now_playing(&np);
+            (
+                s.item_seq,
+                s.shared_title,
+                s.channel_changed,
+                s.channel_keys,
+            )
+        };
+        assert_eq!(
+            (1, false, false, 0),
+            value(&mut s, "None", 50.0, 100.0, 1.0)
+        );
+        // The position jumps without a key.
+        assert_eq!(
+            (1, false, false, 0),
+            value(&mut s, "None", 46.0, 108.0, 1.0)
+        );
+        // A key, and the position goes on: the app did not change the channel yet.
+        s.channel_keys_sent(1);
+        assert_eq!(
+            (1, false, false, 1),
+            value(&mut s, "None", 48.5, 110.0, 1.0)
+        );
+        assert_eq!((2, true, true, 0), value(&mut s, "None", 46.0, 118.0, 1.0));
+        // The key is used.
+        assert_eq!((2, true, true, 0), value(&mut s, "None", 40.0, 119.0, 1.0));
+        // A new title after a key is a new item with its own title.
+        s.channel_keys_sent(1);
+        assert_eq!(
+            (3, false, true, 0),
+            value(&mut s, "Movie", 46.0, 130.0, 1.0)
+        );
+        // The app pauses for a moment, then the next channel starts at the same position.
+        s.channel_keys_sent(1);
+        assert_eq!(
+            (3, false, true, 1),
+            value(&mut s, "Movie", 46.0, 130.0, 0.0)
+        );
+        assert_eq!((4, true, true, 0), value(&mut s, "Movie", 46.0, 136.0, 1.0));
+        // An update without a position comes before the position of the next channel.
+        s.channel_keys_sent(1);
+        let mut gap = NowPlaying::default();
+        gap.state = Some(PlaybackState::Playing);
+        gap.rate = Some(1.0);
+        gap.title = Some("Movie".into());
+        gap.elapsed_timestamp = Some(137.0);
+        let _ = s.update_now_playing(&gap);
+        assert_eq!((4, 1, None), (s.item_seq, s.channel_keys, s.elapsed));
+        assert_eq!((5, true, true, 0), value(&mut s, "Movie", 47.0, 142.0, 1.0));
+        assert_eq!(None, s.channel_base);
+        // A key older than 10 s is not counted.
+        s.channel_keys_sent(1);
+        tokio::time::advance(Snapshot::CHANNEL_KEY_KEEP).await;
+        assert_eq!((5, true, true, 0), value(&mut s, "Movie", 10.0, 150.0, 1.0));
+        // A value without a position, and a value of Companion, start no item.
+        s.channel_keys_sent(1);
+        let mut other = NowPlaying::default();
+        other.state = Some(PlaybackState::Playing);
+        other.title = Some("Movie".into());
+        let _ = s.update_now_playing(&other);
+        other.elapsed = Some(500.0);
+        other.elapsed_timestamp = Some(160.0);
+        let _ = s.update_companion_now_playing(&other);
+        assert_eq!((5, true, 1), (s.item_seq, s.shared_title, s.channel_keys));
+        // The new item asks for its image and sends its position.
+        gap.elapsed = Some(10.0);
+        gap.elapsed_timestamp = Some(200.0);
+        let dirty = s.update_now_playing(&gap);
+        assert!(dirty.any(Dirty::ARTWORK) && dirty.any(Dirty::POSITION));
+        assert_eq!(6, s.item_seq);
+        // A new title of Companion is not shared.
+        assert!(s.shared_title);
+        other.title = Some("News".into());
+        let _ = s.update_companion_now_playing(&other);
+        assert_eq!((7, false), (s.item_seq, s.shared_title));
     }
 
     /// The image shows only with a state, and only for its item or for the item of a hold.
