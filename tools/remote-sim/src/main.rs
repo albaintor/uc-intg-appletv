@@ -29,7 +29,8 @@
 //!   PIN, see the README.
 //! - `remote-sim <address> [--config <path>] [--driver <path>] [--credentials <path>] [--only a,b]
 //!   [--skip a,b] [--no-power] [--no-build] [--release] [--port <port>] [--siri-hold] [--music-url
-//!   <url>] [--interface <address>]`
+//!   <url>] [--interface <address>] [--search-address <address>] [--launch-ids a,b]
+//!   [--play-pause-app <name>]`
 //!
 //! `--siri-hold` sends 1500 ms of silence after the speech instead of 300 ms, like a user who
 //! holds the button past the end of listening. On tvOS 27.2.1 this leaves the dimmed Siri
@@ -196,7 +197,7 @@ const USAGE: &str = "Usage:
   remote-sim <address> [--config <path>] [--driver <path>] [--credentials <path>]
              [--only a,b] [--skip a,b] [--no-power] [--no-build] [--release] [--port <port>]
              [--siri-hold] [--music-url <url>] [--interface <address>]
-             [--search-address <address>]";
+             [--search-address <address>] [--launch-ids a,b] [--play-pause-app <name>]";
 
 /// The repository folder of the driver.
 fn repo_root() -> &'static Path {
@@ -1291,12 +1292,14 @@ async fn main() {
 }
 
 /// The driver binary for `build`. [`Build::Cargo`] builds it first. `release` chooses the
-/// profile of [`Build::Cargo`] and of [`Build::Repo`].
+/// profile of [`Build::Cargo`] and of [`Build::Repo`]. A missing file of [`Build::Custom`] is an
+/// error.
 async fn driver_bin(build: &Build, release: bool) -> Result<PathBuf, String> {
     match build {
         Build::Cargo => build_driver(release).await,
         Build::Repo => existing_repo_bin(repo_bin(release)),
-        Build::Custom(bin) => Ok(bin.clone()),
+        Build::Custom(bin) if bin.is_file() => Ok(bin.clone()),
+        Build::Custom(bin) => Err(format!("--driver: {} not found", bin.display())),
     }
 }
 
@@ -2431,9 +2434,8 @@ mod tests {
     async fn driver_binary_choice() {
         let custom = PathBuf::from("/no/such/driver");
         assert_eq!(
-            Ok(custom.clone()),
-            driver_bin(&Build::Custom(custom.clone()), false).await,
-            "taken as it is"
+            Err("--driver: /no/such/driver not found".to_owned()),
+            driver_bin(&Build::Custom(custom.clone()), false).await
         );
         assert_eq!(
             Err(
@@ -2446,6 +2448,11 @@ mod tests {
         let file = std::env::temp_dir().join(format!("remote-sim-repo-bin-{}", std::process::id()));
         std::fs::write(&file, "").expect("write");
         assert_eq!(Ok(file.clone()), existing_repo_bin(file.clone()));
+        assert_eq!(
+            Ok(file.clone()),
+            driver_bin(&Build::Custom(file.clone()), false).await,
+            "taken as it is"
+        );
         let _ = std::fs::remove_file(&file);
     }
 

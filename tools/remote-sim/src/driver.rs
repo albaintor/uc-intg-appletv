@@ -426,6 +426,49 @@ mod tests {
         }
     }
 
+    /// Wait up to 5 s until `ps` shows the process `pid` as stopped (`T`), or as not stopped.
+    #[cfg(unix)]
+    async fn wait_stopped(pid: u32, stopped: bool) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while ps(pid).is_none_or(|(_, state)| state.starts_with('T') != stopped) {
+            assert!(Instant::now() < deadline, "stopped is not {stopped}");
+            sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn pause_stops_the_child_and_resume_starts_it_again() {
+        let _serial = TEST_SERIAL.lock().await;
+        let (mut driver, child) = endless_child("pause-test");
+        assert!(!driver.pause().await, "no child");
+        assert!(!driver.resume().await, "no child");
+        let pid = child.id().expect("pid");
+        driver.child = Some(child);
+        assert!(driver.pause().await);
+        wait_stopped(pid, true).await;
+        assert!(driver.resume().await);
+        wait_stopped(pid, false).await;
+        driver.stop().await;
+    }
+
+    /// A `stop` that is dropped while it waits keeps the child, and the next `stop` ends it.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_dropped_stop_keeps_the_child_for_the_next_stop() {
+        let _serial = TEST_SERIAL.lock().await;
+        let (mut driver, child) = endless_child("dropped-stop-test");
+        let pid = child.id().expect("pid");
+        driver.child = Some(child);
+        // The stop waits for the `kill` command at its first poll.
+        let dropped = tokio::time::timeout(Duration::ZERO, driver.stop()).await;
+        assert!(dropped.is_err(), "the stop ended at its first poll");
+        assert!(driver.child.is_some(), "the child is kept");
+        driver.stop().await;
+        assert!(driver.child.is_none());
+        assert!(ps(pid).is_none(), "the next stop waits for the end");
+    }
+
     #[test]
     fn caller_filter_is_added_after_the_default() {
         let default = "info,uc_intg_appletv=debug";

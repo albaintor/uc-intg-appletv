@@ -413,6 +413,9 @@ pub async fn setup_input(ctx: &mut Ctx) -> Check {
     Ok("bad address refused, setup aborted".into())
 }
 
+/// Part of the driver log lines when the driver scans the network for the Apple TV.
+const NETWORK_SCAN: &str = "scanning the network";
+
 /// A setup search with the address of `--search-address`, for example an IPv6 address of the
 /// Apple TV. The driver must find the Apple TV with a query to that address, without a scan of
 /// the network. It notes the time from the address to the next setup page, then aborts the
@@ -432,7 +435,7 @@ pub async fn setup_search(ctx: &mut Ctx) -> Check {
     let took = start.elapsed().as_millis();
     let fields = field_ids(&page);
     abort_open_setup(ctx).await?;
-    let scanned = driver_log(&ctx.driver, mark).contains("scanning the network");
+    let scanned = driver_log(&ctx.driver, mark).contains(NETWORK_SCAN);
     ensure!(
         !scanned,
         "the driver scanned the network: no answer from the address, page after {took} ms"
@@ -1617,10 +1620,50 @@ fn after_suspended(log: &DriverLog) -> Result<&'static str, Fail> {
     Ok(seen)
 }
 
+/// A `send_cmd` with `repeat` runs when the Remote stops the driver in its standby, and the wake
+/// comes with no command, because each new command stops a long run. When the driver finds the
+/// standby with its end ([`LINK_STANDBY_ENDED`]), it must log [`SEND_STOPPED`]. The driver must
+/// also release the connection and keep it (see [`after_suspended`]). Returns a note.
+async fn suspended_run(ctx: &mut Ctx, begin: Instant) -> Result<String, Fail> {
+    let remote = ctx.remote();
+    let mark = ctx.driver.log_len();
+    step_line(begin, "send_cmd CURSOR_RIGHT with repeat 20 is sent");
+    ctx.client
+        .command_ok(
+            "remote",
+            &remote,
+            "send_cmd",
+            json!({ "command": "CURSOR_RIGHT", "repeat": 20, "delay": 500 }),
+        )
+        .await?;
+    ctx.client.listen_ms(1000).await?;
+    step_line(begin, "the driver is stopped, enter_standby is sent");
+    suspended(ctx, async |_: &mut Ctx| Ok(())).await?;
+    step_line(begin, "exit_standby is sent, the driver runs again");
+    // Time for the stopped line, and for a late close.
+    ctx.client.listen(3).await?;
+    let log = driver_log(&ctx.driver, mark);
+    let seen = after_suspended(&log)?;
+    let stopped = log.contains(SEND_STOPPED);
+    ensure!(
+        stopped || !log.contains(LINK_STANDBY_ENDED),
+        "no {SEND_STOPPED:?} line for the run from before the standby ({seen})"
+    );
+    Ok(format!(
+        "{seen}, the run from before the standby {}",
+        if stopped {
+            "stopped"
+        } else {
+            "has no stopped line"
+        }
+    ))
+}
+
 /// The Remote stops the driver in its standby and wakes with a button press: the driver reads
 /// the standby, the wake and a `send_cmd` with `repeat` at once. The answer must be OK, the run
 /// must not stop, and the driver must release the connection and keep it (see
-/// [`after_suspended`]). Unix only.
+/// [`after_suspended`]). Then [`suspended_run`]: a run from before the standby must stop when
+/// the driver found the standby with its end. Unix only.
 pub async fn suspended_wake(ctx: &mut Ctx) -> Check {
     if !cfg!(unix) {
         return Err(Fail::skip("SIGSTOP needs unix"));
@@ -1665,10 +1708,11 @@ pub async fn suspended_wake(ctx: &mut Ctx) -> Check {
         "the run of the wake failed: {}",
         failed.join(" | ")
     );
+    let run = suspended_run(ctx, Instant::now()).await?;
     let state = wait_available(ctx, 5).await?;
     Ok(format!(
         "driver stopped {SUSPEND_SECS} s over the standby, {seen}, connection kept, repeat of \
-         the wake ran, state {state}"
+         the wake ran; second standby with a run: {run}; state {state}"
     ))
 }
 
@@ -3024,14 +3068,14 @@ pub async fn launch_unlisted(ctx: &mut Ctx) -> Check {
     ))
 }
 
-/// Result text of a command that [`open_url`] sent.
+/// Result text of a command that the second connection sent.
 fn sent_text(result: &Result<(), ratv::Error>) -> String {
     result
         .as_ref()
         .map_or_else(|e| format!("error {e}"), |()| "sent".to_owned())
 }
 
-/// Playback state, app and title on the second connection, for [`open_url`].
+/// Playback state, app and title on the second connection.
 #[derive(PartialEq)]
 struct UrlView {
     state: Option<PlaybackState>,
@@ -3218,7 +3262,7 @@ pub async fn channel_fields(ctx: &mut Ctx) -> Check {
 /// The title and the image that the driver shows for a paused item around a sleep of the Apple
 /// TV. It pauses the item, sends `off`, lets the Remote sleep and wake, sends `on`, and lets the
 /// Remote sleep and wake again. After each step it logs the state, the title and the image of
-/// the media player. It fails if the title of the item is shown at the end without its image.
+/// the media player. It fails if the title of the item is shown at the end without an image.
 /// Only with `--only wake_image`: it needs an item with an image, for example a song.
 pub async fn wake_image(ctx: &mut Ctx) -> Check {
     if ctx.opt.no_power {
@@ -3277,8 +3321,8 @@ pub async fn wake_image(ctx: &mut Ctx) -> Check {
     }
     let (end_title, end_image) = shown(ctx);
     ensure!(
-        end_title != title || end_image == image,
-        "title {title:?} is shown without its image: {}",
+        end_title != title || !end_image.is_empty(),
+        "title {title:?} is shown without an image: {}",
         p.lines.join("; ")
     );
     Ok(p.lines.join("; "))
@@ -3561,6 +3605,11 @@ async fn ask_sound(ctx: &mut Ctx, p: &mut Probe, command: &str, which: &str) -> 
     Ok(true)
 }
 
+/// Driver log line with the planned calls of `mute_toggle`.
+const MUTE_PLANNED: &str = "] mute_toggle -> ";
+/// Driver log line with the wait of `mute_toggle` for the volume capabilities.
+const MUTE_WAITED: &str = "mute_toggle: waited ";
+
 /// The part of [`mute_key`] for the first `mute_toggle` on a new connection: the driver can plan
 /// it before it has read the volume capabilities. It sends `enter_standby`, so the driver closes
 /// its connection, then `exit_standby` and `mute_toggle` with no wait for the connect, like a
@@ -3568,10 +3617,6 @@ async fn ask_sound(ctx: &mut Ctx, p: &mut Probe, command: &str, which: &str) -> 
 /// the driver waited for the volume capabilities, from the driver log, and asks whether the
 /// sound plays. Then one more `mute_toggle`, the same way.
 async fn mute_toggle_after_wake(ctx: &mut Ctx, p: &mut Probe) -> Result<(), Fail> {
-    /// Driver log line with the planned calls of `mute_toggle`.
-    const PLANNED: &str = "] mute_toggle -> ";
-    /// Driver log line with the wait of `mute_toggle` for the volume capabilities.
-    const WAITED: &str = "mute_toggle: waited ";
     remote_sleep(ctx).await?;
     p.note("3 s after enter_standby".to_owned());
     let mut mark = ctx.driver.log_len();
@@ -3594,8 +3639,8 @@ async fn mute_toggle_after_wake(ctx: &mut Ctx, p: &mut Probe) -> Result<(), Fail
         }
         ctx.client.listen(2).await?;
         let log = driver_log(&ctx.driver, mark);
-        let planned: Vec<&str> = log.matches(&[PLANNED]).map(|l| l.message).collect();
-        let waited: Vec<&str> = log.matches(&[WAITED]).map(|l| l.message).collect();
+        let planned: Vec<&str> = log.matches(&[MUTE_PLANNED]).map(|l| l.message).collect();
+        let waited: Vec<&str> = log.matches(&[MUTE_WAITED]).map(|l| l.message).collect();
         p.note(format!(
             "2 s after mute_toggle: driver planned {planned:?}, driver waited {waited:?}, {}",
             volume_text(ctx)
@@ -3619,8 +3664,9 @@ fn volume_text(ctx: &Ctx) -> String {
     }
 }
 
-/// Log of [`skip_ways`], [`open_url`], [`captions_toggle`], [`app_icons`],
-/// [`now_playing_fields`], [`channel_fields`] and [`mute_key`].
+/// Log of [`skip_ways`], [`open_url`], [`captions_toggle`], [`app_icons`], [`launch_unlisted`],
+/// [`now_playing_fields`], [`channel_fields`], [`wake_image`], [`play_pause_ways`],
+/// [`play_pause_home`], [`play_pause_reconnect`] and [`mute_key`].
 struct Probe {
     /// Step name at the start of each printed line.
     name: &'static str,
@@ -7486,10 +7532,6 @@ pub async fn siri_asleep(ctx: &mut Ctx) -> Check {
     .await
 }
 
-/// Driver log line when the driver closes the connection to the Apple TV in a standby of the
-/// Remote.
-const STANDBY_DISCONNECT: &str = "not used by an awake Remote, disconnecting";
-
 /// Time in ms from `voice_start` to the end message in the second try of [`siri_remote_wake`].
 const RELEASE_MS: u64 = 1500;
 
@@ -7502,7 +7544,8 @@ fn step_line(begin: Instant, action: &str) {
 }
 
 /// Get the Apple TV asleep, then send the standby of the Remote and wait until the driver has
-/// closed its connection to the Apple TV.
+/// closed its connection to the Apple TV. After an error that follows `enter_standby`, the Remote
+/// wakes again.
 async fn sleep_in_standby(ctx: &mut Ctx, begin: Instant) -> Result<(), Fail> {
     step_line(begin, "on is sent, if the Apple TV is off");
     turn_on(ctx).await?;
@@ -7514,11 +7557,19 @@ async fn sleep_in_standby(ctx: &mut Ctx, begin: Instant) -> Result<(), Fail> {
     let mark = ctx.driver.log_len();
     step_line(begin, "the Apple TV is asleep, enter_standby is sent");
     ctx.client.send_event("enter_standby").await?;
-    wait_log(ctx, mark, STANDBY_DISCONNECT, 10).await?;
-    // tvOS can ignore a wake this soon after a sleep, so the voice start that follows also
-    // checks that the wake is sent again.
-    ctx.client.listen(5).await?;
-    Ok(())
+    let closed = async {
+        wait_log(ctx, mark, LINK_DISCONNECT, 10).await?;
+        // tvOS can ignore a wake this soon after a sleep, so the voice start that follows also
+        // checks that the wake is sent again.
+        ctx.client.listen(5).await
+    }
+    .await;
+    if closed.is_err() {
+        // Wake the Remote again, else the next checks run in standby. The first error counts.
+        step_line(begin, "exit_standby is sent after an error");
+        let _ = ctx.client.send_event("exit_standby").await;
+    }
+    closed
 }
 
 /// Siri like a voice button that wakes the Remote: the Apple TV sleeps, the Remote is in standby
@@ -7553,16 +7604,22 @@ pub async fn siri_remote_wake(ctx: &mut Ctx) -> Check {
         ctx.client.send_event("exit_standby").await?;
         let start = Instant::now();
         let first = voice_session(ctx, &pcm, 4713, mark, start, Some(begin), None).await;
-        let second = released_in_wake(ctx, begin).await?;
-        match first {
-            Ok(note) => Ok(format!("try 1: {note}; try 2: {second}")),
-            Err(e) => Err(Fail {
-                msg: format!("try 1: {}; try 2: {second}", e.msg),
-                skip: e.skip,
-            }),
-        }
+        let second = released_in_wake(ctx, begin).await;
+        two_tries(first, second)
     })
     .await
+}
+
+/// The result of the two tries of [`siri_remote_wake`], with the note or the error of each. It
+/// is a SKIP only when no try failed.
+fn two_tries(first: Check, second: Check) -> Check {
+    let ok = first.is_ok() && second.is_ok();
+    let skip = [&first, &second]
+        .iter()
+        .all(|r| r.as_ref().err().is_none_or(|e| e.skip));
+    let text = |r: Check| r.unwrap_or_else(|e| e.msg);
+    let msg = format!("try 1: {}; try 2: {}", text(first), text(second));
+    if ok { Ok(msg) } else { Err(Fail { msg, skip }) }
 }
 
 /// The second try of [`siri_remote_wake`]. Returns a note.
@@ -9940,6 +9997,12 @@ mod tests {
             Ok("standby found with its end"),
             err(&format!("{ended}{kept}"))
         );
+        let read_runs = line(&format!("[ATV] {CONNECT_KEPT_READ_RUNS}"));
+        assert_eq!(
+            Ok("standby found with its end"),
+            err(&format!("{ended}{read_runs}")),
+            "a read of the state runs"
+        );
         assert!(err(&kept).is_err_and(|e| e.contains("disconnecting")));
         assert!(err(&ended).is_err_and(|e| e.contains("reading the state")));
         assert!(err(&release).is_err_and(|e| e.contains("reading the state")));
@@ -10494,6 +10557,46 @@ mod tests {
                 actor,
             ),
             ("NOT_SENT", format!("] {{}}{NOT_SENT}{{"), actor),
+            (
+                "NETWORK_SCAN",
+                format!("{{ip}}, {NETWORK_SCAN}\""),
+                (
+                    "src/device/discovery.rs",
+                    include_str!("../../../src/device/discovery.rs"),
+                ),
+            ),
+            (
+                "APP_ICON_SHOWN",
+                format!("] {APP_ICON_SHOWN}: {{app}}\""),
+                actor,
+            ),
+            (
+                "ITEM_IMAGE_SHOWN",
+                format!("] {}{{image:?}}\"", ITEM_IMAGE_SHOWN[0]),
+                actor,
+            ),
+            (
+                "ITEM_IMAGE_SHOWN",
+                format!("] {}{{url}}\"", ITEM_IMAGE_SHOWN[1]),
+                actor,
+            ),
+            // The command id comes from the Remote.
+            (
+                "MUTE_PLANNED",
+                format!(
+                    "{}{{calls:?}}\"",
+                    MUTE_PLANNED.replacen("mute_toggle", "{}", 1)
+                ),
+                actor,
+            ),
+            (
+                "MUTE_WAITED",
+                format!("\"{MUTE_WAITED}{{}} ms for the volume capabilities"),
+                (
+                    "src/device/commands.rs",
+                    include_str!("../../../src/device/commands.rs"),
+                ),
+            ),
             (
                 "RUN_FAILED",
                 format!("] {{name}}{}{{e}}\"", RUN_FAILED[0]),

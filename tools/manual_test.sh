@@ -16,7 +16,9 @@
 #   the log steps name the texts to look for in the log of the Remote. The steps that change
 #   the configuration file cannot run.
 #
-# Usage: tools/manual_test.sh [steps]
+# Usage: tools/manual_test.sh [--release] [steps]
+#   --release: the script builds the driver with the release profile. The default is the dev
+#   profile, which builds much faster.
 #   No steps: run all steps.
 #   Steps: numbers and ranges, for example: 12 14-16 20
 #   A number with + runs that step and all steps after it, for example: 30+
@@ -37,12 +39,22 @@ cd "$(dirname "$0")/.." || exit 1
 
 mkdir -p test-results || exit 1
 RESULTS="$PWD/test-results/manual-test-results-$(date +%Y%m%d-%H%M%S).md"
-BIN="$PWD/target/release/uc-intg-appletv"
+# The build command of the driver and the binary that it makes.
+BUILD="cargo build"
+BIN="$PWD/target/debug/uc-intg-appletv"
 DRIVER_PID=""
 # Value of UC_PRESS_AND_HOLD for the driver that the script starts. Empty: not set, also when the
 # caller has set it. Only the press-and-hold step sets it.
 PRESS_AND_HOLD=""
-SELECTION="$*"
+SELECTION=""
+for arg in "$@"; do
+    if [[ "$arg" = "--release" ]]; then
+        BUILD="cargo build --release"
+        BIN="$PWD/target/release/uc-intg-appletv"
+    else
+        SELECTION="${SELECTION:+$SELECTION }$arg"
+    fi
+done
 STEP=0
 # Debug lines of the driver show artwork, outputs, languages and the Siri mode.
 DRIVER_LOG_LEVEL="info,uc_intg_appletv=debug"
@@ -325,7 +337,7 @@ save "# Manual test $(date '+%Y-%m-%d %H:%M')" "" \
 if [[ "$IDE" = 0 ]] && ! selected 1; then
     echo
     echo "Building and starting the driver..."
-    cargo build --release && start_driver
+    $BUILD && start_driver
 fi
 
 if [[ "$ON_REMOTE" = 1 ]]; then
@@ -351,7 +363,7 @@ On the Apple TV: Settings > AirPlay and HomeKit > Allow Access = Anyone on the S
 "Press Enter. The script builds the driver and starts it in the background." \
 "The build ends without errors.
 The output shows 'Driver started' and 'Listening on: 0.0.0.0:9090'." \
-"cargo build --release && start_driver"
+"$BUILD && start_driver"
 fi
 
 step "Find the driver on the Remote" \

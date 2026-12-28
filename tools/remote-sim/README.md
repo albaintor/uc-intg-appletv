@@ -44,7 +44,7 @@ when `CARGO_TARGET_DIR` is set. A failed build stops the run.
 - With `--no-build`, or `--driver` with a binary in a target folder of a repository, remote-sim
   warns if the binary may be older than the source.
 - `--driver <path>` starts that binary and does not build. It also wins over `--no-build` and
-  `--release`.
+  `--release`. If the file is missing, remote-sim stops.
 - If another process uses the port (19190, or `--port`), remote-sim stops before the build.
 - `--interface <address>` makes the driver listen on that address instead of 127.0.0.1, and the
   tool connects to it there. For example, to test IPv6:
@@ -142,7 +142,10 @@ Some checks in detail:
   no closed connection, no new connect and no line at level WARN or ERROR. The pass text says
   which of the two lines came. The driver stays
   stopped for 8 s: the library closes a WebSocket connection after 40 s without data. The short
-  stop keeps the connection to the Apple TV open; a long standby needs a real Remote. Unix only.
+  stop keeps the connection to the Apple TV open; a long standby needs a real Remote. Then it
+  starts a `send_cmd` with `repeat` of Right, stops the driver 1 s later and sends standby and
+  wake with no command, because each new command stops a run. When the driver found the standby
+  with its end, it must log `send_cmd stopped`. Unix only.
 - `siri_suspended` is `suspended_wake` with a `voice_start` in place of the command, in the
   _Auto_ mode. The Siri session must go on to the end.
 - `debug_log` starts the driver without `RUST_LOG`. The driver never gets `UC_LOG_LEVEL` of the
@@ -239,7 +242,9 @@ Some checks ask on the terminal:
 - To choose a speed on the TV when tvOS does not take it from the second connection.
 - To start a video in the Apple TV app when the playing app lists shuffle and repeat, or no
   commands.
-- Whether Siri answered (`siri_wake`, `siri_direct`, `siri_suspended`, `siri_asleep`).
+- Whether Siri answered (`siri_wake`, `siri_direct`, `siri_suspended`, `siri_asleep`,
+  `siri_remote_wake`).
+- Whether Siri is open after the second try (`siri_remote_wake`).
 - To open YouTube and start a video (`third_party`).
 - To restart the Apple TV (`atv_restart`).
 - To cut the network of the Apple TV and to connect it again (`conn_lost`).
@@ -254,6 +259,10 @@ Some checks ask on the terminal:
 - To choose 1x on the TV when the speed is still not 1x at the end of the `speed`
   check.
 - Whether the sound plays after each mute command (`mute_key`).
+- Whether the album plays from track 1 (`open_url`).
+- Whether an app opened after each launch (`launch_unlisted`).
+- For the commands of `channel_fields`.
+- For the PIN that the Apple TV shows (`wrong_creds`).
 
 The prompt says what each key does. For the Siri question, s + Enter does not wait for the answer.
 The results file has the questions and the answers.
@@ -449,7 +458,7 @@ runs only with `--only channel_fields`.
 an item with an image first, for example a song, then run it. It pauses the item, sends `off`,
 lets the Remote sleep and wake, sends `on`, and lets the Remote sleep and wake again. After each
 step it logs the state, the title and the image of the media player. It fails if the title of the
-item is shown at the end without its image. It runs only with `--only wake_image`.
+item is shown at the end without an image. It runs only with `--only wake_image`.
 
 `play_pause_ways` shows what `play_pause` of the media player (a media command) and
 `PLAY_PAUSE_KEY` of the remote entity (a key) do right after a change of the app, and on the Home
