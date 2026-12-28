@@ -244,6 +244,25 @@ Verification target:
 
 No stored data changes. A rollback reverts the commit.
 
+## Results of the device runs
+
+remote-sim against the real Apple TV (tvOS 27.3), dev profile, 2026-12-28, Auto mode. Each run
+put the Apple TV to sleep right before the session. The sim sends no `timeout` (30 s).
+
+| Run                         | `ready` after | Awake after | Audio               | End of the session                         |
+|-----------------------------|---------------|-------------|---------------------|--------------------------------------------|
+| `siri_asleep`               | 7 ms          | 14396 ms    | 17 chunks, 33280 B  | No error. Siri answered the question.      |
+| `siri_remote_wake`, try 1   | 93 ms         | 15457 ms    | 17 chunks, 33280 B  | No error. Siri answered the question.      |
+| `siri_remote_wake`, try 2   | not recorded  | 15426 ms    | none, end at 1.5 s  | `No audio from the Remote`. Siri not open. |
+
+- `ready` came before the wake in each run, and Siri heard audio that was sent 13 s before the
+  Apple TV was awake.
+- Each wake took 14 s to 15 s. With the 15 s of the Remote the wait ends after 13 s (decision
+  5), so such a wake ends with `Apple TV did not wake up in time for Siri`. The sim starts the
+  session right after the Apple TV went to sleep, when tvOS can ignore the first wake key
+  (Context). In the run on the real Remote the Apple TV was awake after 5.44 s and 8.80 s
+  (Context). The step on the physical Remote shows which case is normal use.
+
 ## Open Questions
 
 None. What is not known is listed under Risks and is answered by the device runs.
