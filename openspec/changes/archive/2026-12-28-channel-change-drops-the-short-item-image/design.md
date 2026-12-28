@@ -93,6 +93,17 @@ is 0. The count is at most 255; more keys are not counted. `ItemArtwork` keeps a
   tasks.md 3.3); the owner checks the case on the Remote with a live TV app.
 - Nothing to migrate: the images seen before are kept in memory only.
 
+The physical Remote with a build of this change, 2026-12-28, a live TV app: 14 presses of
+channel up in 47 s, 2 to 4 s apart. From the exported log of the Remote:
+
+- Each item for which the app gave no image showed the icon of the app. No item showed the
+  image of another channel.
+- Two presses were 2.2 s apart. The item between them lasted 0.8 s, and the item after it
+  showed the icon of the app: each item change used one counted key.
+- One channel sent an item with an image and, 1 s later and without a key, the item with its
+  name and no image. That item kept the image, by the rule for a short item.
+- The owner saw no wrong image on the Remote.
+
 ## Open Questions
 
 None.

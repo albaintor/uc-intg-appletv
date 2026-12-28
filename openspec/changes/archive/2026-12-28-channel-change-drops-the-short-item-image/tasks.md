@@ -16,4 +16,4 @@
 
 - [x] 3.1 Add a `CHANGELOG.md` entry under Fixed
 - [x] 3.2 Run `openspec validate --changes --strict`; the archive merges the `media-artwork` delta into `openspec/specs/`
-- [ ] 3.3 No remote-sim test: the case needs a live TV app and channel changes within 2 s. The owner checks it on the Remote with a live TV app: fast channel changes, then each channel shows its own image or the icon of the app
+- [x] 3.3 No remote-sim test: the case needs a live TV app and channel changes within 2 s. The owner checks it on the Remote with a live TV app: fast channel changes, then each channel shows its own image or the icon of the app
