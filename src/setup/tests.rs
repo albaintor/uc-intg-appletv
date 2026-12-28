@@ -228,7 +228,7 @@ fn addresses() {
 }
 
 #[test]
-fn stored_address_is_the_typed_ipv4_address_of_the_device() {
+fn stored_address_is_the_typed_address_of_the_device() {
     let first = IpAddr::from([192, 0, 2, 2]);
     let second = IpAddr::from([192, 0, 2, 3]);
     let v6: IpAddr = "2001:db8::2".parse().expect("ip");
@@ -246,8 +246,10 @@ fn stored_address_is_the_typed_ipv4_address_of_the_device() {
     for (addresses, typed, stored) in [
         // IPv4 is stored before IPv6, also when it is not first.
         (&mixed[..], None, Some(second)),
-        (&mixed[..], Some(v6), Some(second)),
-        // A link-local address is not stored.
+        // A typed IPv6 address of the device is stored, also when the device has IPv4.
+        (&mixed[..], Some(v6), Some(v6)),
+        // A link-local address is not stored, also when it is typed.
+        (&mixed[..], Some(local), Some(second)),
         (&mixed[..2], None, Some(v6)),
         (&mixed[..2], Some(local), Some(v6)),
         (&link_local[..], None, None),
@@ -256,8 +258,7 @@ fn stored_address_is_the_typed_ipv4_address_of_the_device() {
         (&all[..], None, Some(first)),
         (&all[..], Some(first), Some(first)),
         (&all[..], Some(second), Some(second)),
-        // A typed IPv6 address is not stored when the device has an IPv4 address.
-        (&all[..], Some(v6), Some(first)),
+        (&all[..], Some(v6), Some(v6)),
         // Not an address of the device.
         (&all[..], Some(IpAddr::from([192, 0, 2, 9])), Some(first)),
         (&all[2..], Some(v6), Some(v6)),
@@ -1273,7 +1274,7 @@ async fn a_first_setup_pairs_and_replaces_the_devices() {
         let key = device_key(&new_found().id);
         to_pin_page(&mut session, &key).await;
         let options = answer(&mut session, json!({ "pin": "0123" }), DEVICE).await;
-        // Without the advanced setup: no address and no Siri protocol.
+        // Without the advanced setup: no address, no Siri protocol and no play/pause option.
         assert_eq!(["global_volume"], options.field_ids().as_slice());
         assert_eq!(true, *field_value(&options, "global_volume"));
         let values = json!({ "global_volume": "false" });
@@ -1309,7 +1310,7 @@ async fn a_first_setup_pairs_and_replaces_the_devices() {
 
 /// With a typed address in the advanced setup, the one Apple TV there is paired without the
 /// choice page. The address is the entered address of the device. The device page has the
-/// address and the Siri protocol.
+/// address, the Siri protocol and the play/pause option.
 #[tokio::test]
 async fn a_typed_address_is_entered_for_the_device() {
     local(async {
@@ -1766,12 +1767,12 @@ async fn a_typed_address_replaces_the_entered_address() {
 #[tokio::test]
 async fn a_typed_address_is_entered_only_for_its_apple_tv() {
     local(async {
-        // Has the typed IPv6 address but stores its IPv4 address.
+        // Has the typed link-local IPv6 address but stores its IPv4 address.
         let unstored = Found {
             address: Some(IpAddr::from([192, 0, 2, 20])),
             addresses: vec![
                 IpAddr::from([192, 0, 2, 20]),
-                "2001:db8::8".parse().expect("ip"),
+                "fe80::8".parse().expect("ip"),
             ],
             ..new_found()
         };
@@ -1794,7 +1795,7 @@ async fn a_typed_address_is_entered_only_for_its_apple_tv() {
             ),
             (
                 "typed-unstored",
-                "2001:db8::8",
+                "fe80::8",
                 vec![unstored.clone()],
                 unstored,
                 PIN,
@@ -2452,8 +2453,8 @@ async fn failed_steps_end_the_setup_with_their_error() {
     .await;
 }
 
-/// The backup page of the advanced setup has the stored devices with their Siri mode. It
-/// changes nothing.
+/// The backup page of the advanced setup has the stored devices with their Siri mode and
+/// play/pause option. It changes nothing.
 #[tokio::test]
 async fn backup_page_has_the_devices() {
     local(async {

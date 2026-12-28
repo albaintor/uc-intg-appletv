@@ -171,7 +171,7 @@ pub fn pick_address(found: &[Address]) -> Option<IpAddr> {
 }
 
 /// Returns `true` for a link-local IPv6 address.
-const fn is_link_local(ip: IpAddr) -> bool {
+pub const fn is_link_local(ip: IpAddr) -> bool {
     matches!(ip, IpAddr::V6(v6) if v6.is_unicast_link_local())
 }
 

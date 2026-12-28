@@ -284,7 +284,7 @@ pub struct Snapshot {
     pub prev_item_lasted: Option<Duration>,
     /// When the driver planned the last channel key, see [`Self::channel_keys_sent`].
     pub channel_key_at: Option<Instant>,
-    /// Channel keys that the driver sent and that no item change used yet.
+    /// Channel keys that the driver planned and that no item change used yet.
     pub channel_keys: u8,
     /// The start of the current item used a channel key: the item is on another channel than
     /// the item before.
@@ -1060,12 +1060,27 @@ impl Snapshot {
 
     /// The driver planned a command with `keys` channel up or channel down keys, at least 1.
     /// Each one counts for one item change, see [`Self::use_channel_key`].
+    ///
+    /// All counted keys, also those of earlier commands, get the time of this call, not the
+    /// time when each key is sent. An item change that comes [`Self::CHANNEL_KEY_KEEP`] or more
+    /// after the last such call finds no key, also for a key that the command sends late, after
+    /// a delay or in a repeat. A channel key that is held for a set time counts as one key.
     pub fn channel_keys_sent(&mut self, keys: usize) {
         let now = Instant::now();
         self.drop_old_channel_keys(now);
         let keys = u8::try_from(keys).unwrap_or(u8::MAX);
         self.channel_keys = self.channel_keys.saturating_add(keys);
         self.channel_key_at = Some(now);
+    }
+
+    /// The driver sent none of the `keys` channel keys of a command that
+    /// [`Self::channel_keys_sent`] counted: take them out of the count.
+    pub fn channel_keys_unsent(&mut self, keys: usize) {
+        let keys = u8::try_from(keys).unwrap_or(u8::MAX);
+        self.channel_keys = self.channel_keys.saturating_sub(keys);
+        if self.channel_keys == 0 {
+            self.channel_base = None;
+        }
     }
 
     /// An item starts at `now`: use one of the counted channel keys and forget
@@ -2320,6 +2335,25 @@ mod tests {
         assert_eq!(None, s.shown_artwork());
     }
 
+    /// The channel keys of a command that sent nothing leave the count: the next item is no
+    /// channel change.
+    #[tokio::test(start_paused = true)]
+    async fn unsent_channel_keys_are_not_counted() {
+        let mut s = Snapshot::default();
+        s.channel_keys_sent(1);
+        s.channel_keys_sent(2);
+        s.channel_base = Some((1.0, 2.0));
+        s.channel_keys_unsent(2);
+        assert_eq!((1, Some((1.0, 2.0))), (s.channel_keys, s.channel_base));
+        s.channel_keys_unsent(300);
+        assert_eq!((0, None), (s.channel_keys, s.channel_base));
+        let mut np = NowPlaying::default();
+        np.title = Some("A".into());
+        np.state = Some(PlaybackState::Playing);
+        let _ = s.update_now_playing(&np);
+        assert!(!s.channel_changed);
+    }
+
     /// Each channel key ends the short item rule for one item change. A key older than 10 s is
     /// not counted.
     #[tokio::test(start_paused = true)]
@@ -2902,6 +2936,8 @@ mod tests {
             EndHold,
             ShortItem,
             Clear,
+            /// The driver planned one channel key.
+            ChannelKey,
         }
 
         /// One of `values`, or none.
@@ -2920,8 +2956,10 @@ mod tests {
                 one_of(&["one", "two"]),
                 prop::option::of(state),
                 one_of(&["tv", "music"]),
+                prop::option::of(prop::sample::select(&[0.0, 30.0][..])),
+                prop::option::of(prop::sample::select(&[100.0, 105.0][..])),
             )
-                .prop_map(|(title, artist, id, url, data, state, app)| {
+                .prop_map(|(title, artist, id, url, data, state, app, elapsed, at)| {
                     let mut np = NowPlaying::default();
                     np.title = title.map(Into::into);
                     np.artist = artist.then(|| "Artist".into());
@@ -2930,6 +2968,8 @@ mod tests {
                     np.artwork_data = data.map(|d| bytes::Bytes::from_static(d.as_bytes()));
                     np.state = state;
                     np.app = app.map(Into::into);
+                    np.elapsed = elapsed;
+                    np.elapsed_timestamp = at;
                     np
                 })
         }
@@ -2942,6 +2982,7 @@ mod tests {
                 1 => Just(Op::EndHold),
                 1 => Just(Op::ShortItem),
                 1 => Just(Op::Clear),
+                1 => Just(Op::ChannelKey),
             ]
         }
 
@@ -2974,6 +3015,10 @@ mod tests {
                     Op::EndHold => s.end_artwork_hold(),
                     Op::ShortItem => s.keep_short_item_artwork(),
                     Op::Clear => s.clear_artwork(),
+                    Op::ChannelKey => {
+                        s.channel_keys_sent(1);
+                        Dirty::NONE
+                    }
                 };
                 let shown = s.shown_artwork();
                 prop_assert!(

@@ -340,6 +340,10 @@ pub struct AppleTvActor {
     stop: watch::Sender<Stops>,
     timers: Timers,
     apps_fetched: Option<Instant>,
+    /// The last plan failed for an app that is not in the app list, see [`Self::plan`].
+    app_missing: bool,
+    /// Start of the last read of the app list for such an app.
+    missing_app_read: Option<Instant>,
     outputs_scanned: Option<Instant>,
     /// Last sent current chapter.
     chapter: Option<usize>,
@@ -465,6 +469,8 @@ impl AppleTvActor {
             stop: watch::Sender::new(Stops::default()),
             timers: Timers::default(),
             apps_fetched: None,
+            app_missing: false,
+            missing_app_read: None,
             outputs_scanned: None,
             chapter: None,
         }

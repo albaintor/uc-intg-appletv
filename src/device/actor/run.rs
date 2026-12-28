@@ -25,6 +25,7 @@ use tokio::time::Instant;
 impl AppleTvActor {
     /// Turn checked command parameters into calls, with the current device state. The whole
     /// list of actions is planned `run.repeat` times, see [`remote::RemoteRun::repeat`].
+    /// A plan that fails for an app that is not in the app list sets [`Self::app_missing`].
     fn plan(&mut self, run: &remote::RemoteRun) -> Result<Vec<Call>, ServiceError> {
         // Kept only if the plan succeeds.
         let mut seek = self.seek;
@@ -34,7 +35,9 @@ impl AppleTvActor {
             power: self.expected_power.unwrap_or(self.s.power),
             muted: self.expected_mute.or(self.s.muted),
             volume_due: self.volume_due(),
+            app_missing: false,
         };
+        self.app_missing = false;
         let capacity = plan_capacity(run.actions.len(), run.repeat as usize, !run.delay.is_zero());
         let mut calls = Vec::with_capacity(capacity);
         for i in 0..run.repeat {
@@ -42,7 +45,10 @@ impl AppleTvActor {
                 if !run.delay.is_zero() && (i > 0 || j > 0) {
                     calls.push(Call::Sleep(run.delay));
                 }
-                planner.plan(action, &mut calls)?;
+                if let Err(e) = planner.plan(action, &mut calls) {
+                    self.app_missing = planner.app_missing;
+                    return Err(e);
+                }
             }
         }
         self.seek = seek;
@@ -1389,6 +1395,8 @@ struct Expect {
     /// The Home key is pressed, which opens the Home Screen. A hold of a set length can open
     /// Control Center and does not count.
     home: bool,
+    /// The channel keys of the calls, which [`AppleTvActor::plan`] counted.
+    channel_keys: usize,
 }
 
 impl Expect {
@@ -1407,6 +1415,7 @@ impl Expect {
                 Call::TurnOff => e.power = Some(Power::Off),
                 Call::BeginFastForward | Call::BeginRewind => e.begins_seek = true,
                 Call::Press(Key::Home) | Call::KeyDown(Key::Home) => e.home = true,
+                call if is_channel_key(call) => e.channel_keys += 1,
                 _ => {}
             }
         }
@@ -1424,6 +1433,32 @@ impl AppleTvActor {
         }
     }
 
+    /// A run ended that counted `keys` channel keys at its plan. If nothing of it was sent
+    /// (`unsent`), the keys leave the count: no item change can come from them, and a second
+    /// try of the run counts them at its own plan.
+    fn channel_keys_after_run(&mut self, keys: usize, unsent: bool) {
+        if unsent && keys > 0 {
+            self.s.channel_keys_unsent(keys);
+        }
+    }
+
+    /// The handle and the planned calls of `run`, or the error of the plan or for no connection.
+    /// After a plan that fails for an app that is not in the app list, the list is read, see
+    /// [`Self::read_apps_for_missing_app`].
+    fn prepare(
+        &mut self,
+        run: &remote::RemoteRun,
+        ctx: &mut Ctx<Self>,
+    ) -> Result<(AppleTv, Vec<Call>), ServiceError> {
+        // Plan only when connected: the plan changes the seek state.
+        let tv = self.tv.clone().ok_or_else(|| not_connected(self.status))?;
+        let planned = self.plan(run);
+        if std::mem::take(&mut self.app_missing) {
+            self.read_apps_for_missing_app(ctx);
+        }
+        planned.map(|calls| (tv, calls))
+    }
+
     /// Plan and run a command, then run `then` with the end of the run. `guard` is held until
     /// the results are applied, and goes to `then`.
     /// A stop after `start.epoch` stops the run; without it the run cannot be stopped.
@@ -1431,6 +1466,8 @@ impl AppleTvActor {
     /// [`Self::stop_runs`]. The run starts here: it reads [`Stops::sends`] now, so a run with
     /// `start.epoch` and the phase in `start.until_stop` also end at [`Self::stop_sends`] after
     /// this. The run of a hold counts as started, see [`HoldBook::run_started`].
+    /// A run of which nothing was sent takes its channel keys out of the count, see
+    /// [`Self::channel_keys_after_run`].
     /// Sets [`RunEnd::first_error`] if nothing of a first try was sent (no connection, or see
     /// [`exec_all`]), a new connection can help and there is time left. That error is then
     /// logged at info, not warn.
@@ -1464,13 +1501,7 @@ impl AppleTvActor {
         }
         // Without a connection nothing was sent. A pairing error needs a new pairing.
         let no_tv = self.tv.is_none() && self.status != DeviceStatus::AuthError;
-        // Plan only when connected: the plan changes the seek state.
-        let prepared = self
-            .tv
-            .clone()
-            .map_or(Err(not_connected(self.status)), |tv| {
-                self.plan(&run).map(|calls| (tv, calls))
-            });
+        let prepared = self.prepare(&run, ctx);
         let Expect {
             account,
             launched,
@@ -1478,6 +1509,7 @@ impl AppleTvActor {
             power,
             begins_seek,
             home,
+            channel_keys,
         } = match &prepared {
             Ok((_, calls)) => {
                 debug!("[{}] {} -> {calls:?}", self.cfg.name, name);
@@ -1539,6 +1571,7 @@ impl AppleTvActor {
                 act.expected_power = power.filter(|_| ok);
             }
             act.home_pressed(ctx, ok && home, companion_gen);
+            act.channel_keys_after_run(channel_keys, unsent);
             let first_error = error.filter(|_| send_again);
             if ok {
                 if let Some(id) = account {
@@ -5088,25 +5121,62 @@ mod tests {
     }
 
     /// The plan of a command counts its channel keys in the snapshot, also the ones of a
-    /// repeat.
+    /// repeat. A run that sent nothing takes them out of the count, so a second try of the run
+    /// counts them once.
     #[tokio::test]
     async fn plan_counts_the_channel_keys() {
         local(async {
             let actor = idle_actor("plan-channel");
-            let plan = |sequence: &'static [&'static str], repeat: u32| {
+            let plan = |sequence: &'static [&'static str], repeat: u32, unsent: bool| {
                 let params = serde_json::json!({ "sequence": sequence, "repeat": repeat });
                 let run = command(EntityKind::Remote, "send_cmd_sequence", params).run;
                 actor.send(Run(move |act: &mut AppleTvActor| {
                     act.s.power = Power::On;
                     (act.s.channel_keys, act.s.channel_key_at) = (0, None);
-                    act.plan(&run).expect("plan");
-                    (act.s.channel_keys, act.s.channel_key_at.is_some())
+                    let calls = act.plan(&run).expect("plan");
+                    let keys = Expect::from_calls(&calls).channel_keys;
+                    act.channel_keys_after_run(keys, unsent);
+                    if unsent {
+                        assert_eq!(0, act.s.channel_keys, "nothing was sent");
+                        act.plan(&run).expect("second plan");
+                    }
+                    (keys, act.s.channel_keys, act.s.channel_key_at.is_some())
                 }))
             };
-            assert_eq!((0, false), plan(&["CURSOR_UP"], 1).await.expect("send"));
-            assert_eq!((1, true), plan(&["CHANNEL_UP"], 1).await.expect("send"));
+            let up: &[&str] = &["CHANNEL_UP"];
             let keys: &[&str] = &["CHANNEL_DOWN", "CURSOR_UP", "CHANNEL_UP"];
-            assert_eq!((4, true), plan(keys, 2).await.expect("send"));
+            for unsent in [false, true] {
+                let plan = |sequence, repeat| plan(sequence, repeat, unsent);
+                assert_eq!((0, 0, false), plan(&["CURSOR_UP"], 1).await.expect("send"));
+                assert_eq!((1, 1, true), plan(up, 1).await.expect("send"));
+                assert_eq!((4, 4, true), plan(keys, 2).await.expect("send"));
+            }
+        })
+        .await;
+    }
+
+    /// A plan that fails for an app that is not in the app list sets the mark for a new read of
+    /// the list. Another plan error and a plan that works do not.
+    #[tokio::test]
+    async fn plan_marks_an_app_that_is_not_in_the_list() {
+        local(async {
+            let actor = idle_actor("plan-app-missing");
+            let plan = |media_id: &'static str| {
+                let params = serde_json::json!({ "media_id": media_id, "media_type": "app" });
+                let run = command(EntityKind::MediaPlayer, "play_media", params).run;
+                actor.send(Run(move |act: &mut AppleTvActor| {
+                    act.s.power = Power::On;
+                    act.s.set_apps(vec![crate::device::state::AppInfo {
+                        bundle_id: "com.example.app".into(),
+                        name: "App".into(),
+                    }]);
+                    let planned = act.plan(&run).is_ok();
+                    (planned, std::mem::take(&mut act.app_missing))
+                }))
+            };
+            assert_eq!((true, false), plan("com.example.app").await.expect("send"));
+            assert_eq!((false, true), plan("com.example.new").await.expect("send"));
+            assert_eq!((false, false), plan("queue:7").await.expect("send"));
         })
         .await;
     }

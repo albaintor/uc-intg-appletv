@@ -75,7 +75,7 @@ pub trait Network: Send + Sync + 'static {
     type Prompt: Send;
 
     /// Scan for Apple TVs. With an address, that host is asked first. A found device stores the
-    /// typed IPv4 address when it has it, see [`stored_address`].
+    /// typed address when it has it, see [`stored_address`].
     fn scan(
         &self,
         address: Option<IpAddr>,
@@ -242,13 +242,13 @@ pub struct Choice {
     typed: Option<IpAddr>,
 }
 
-/// The address to store for a found device: `typed` if it is IPv4 and the device has it, else
-/// the address from [`discovery::pick_address`], which takes an IPv4 address first. So a typed
-/// IPv6 address is stored only when it is the picked address. `None` for a device with only
-/// link-local IPv6 addresses.
+/// The address to store for a found device: `typed` if the device has it and it is not a
+/// link-local IPv6 address, else the address from [`discovery::pick_address`], which takes an
+/// IPv4 address first. The configuration has no scope id, and a link-local address needs one.
+/// `None` for a device with only link-local IPv6 addresses.
 fn stored_address(addresses: &[Address], typed: Option<IpAddr>) -> Option<IpAddr> {
     typed
-        .filter(|t| t.is_ipv4() && addresses.iter().any(|a| a.ip == *t))
+        .filter(|t| !discovery::is_link_local(*t) && addresses.iter().any(|a| a.ip == *t))
         .or_else(|| discovery::pick_address(addresses))
 }
 

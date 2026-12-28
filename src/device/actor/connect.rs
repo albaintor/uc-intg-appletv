@@ -1196,8 +1196,9 @@ const fn lost_features(protocol: Protocol) -> &'static str {
              channel keys and Screensaver are not available"
         }
         Protocol::Mrp => {
-            "MRP: volume state, mute, outputs, languages, chapters, Up Next, seek, stop, shuffle, \
-             repeat, playback speed, like and dislike are not available"
+            "MRP: artist, album, some images, volume state, mute, outputs, languages, chapters, \
+             Up Next, seek, stop, shuffle, repeat, playback speed, like and dislike are not \
+             available"
         }
         _ => "",
     }

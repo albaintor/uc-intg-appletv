@@ -33,6 +33,8 @@ their notes only on GitHub.
   setup turns this off for an Apple TV.
 - Opening an app that is not installed (play media) sends nothing and logs that the app is not
   installed.
+- When play media names an app that the driver does not know, the driver reads the app list
+  again. An app that was just installed opens with the next try.
 - A `UC_SETUP_TIMEOUT` that is not a whole number of seconds no longer stops the driver. The
   driver logs an error, and the setup has no time limit.
 - When the Apple TV cannot be reached, the driver waits at most 5 seconds between tries instead
@@ -66,6 +68,8 @@ their notes only on GitHub.
 - Mute toggle works when the Apple TV controls the volume of the TV or receiver over HDMI CEC.
 - An IPv6 address that you enter in the setup is asked directly. Before, it only worked when
   the search of the network found the Apple TV too.
+- An IPv6 address that you enter in the setup is kept as the address of the Apple TV, also when
+  the Apple TV has an IPv4 address.
 - A button press at the moment the connection to the Apple TV closes is no longer lost: it is
   sent after the reconnect.
 - The setup no longer fails after the PIN for an Apple TV with unusual characters in its name

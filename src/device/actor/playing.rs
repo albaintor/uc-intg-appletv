@@ -18,6 +18,8 @@ use tokio::time::Instant;
 pub(super) const POLL_INTERVAL: Duration = Duration::from_secs(300);
 /// The list time is taken at the reply, so the next poll comes a bit early.
 const POLL_MARGIN: Duration = Duration::from_secs(30);
+/// Shortest time between two reads of the app list for an app that is not in it.
+const MISSING_APP_INTERVAL: Duration = Duration::from_secs(10);
 /// Waits before asking again when a request fails. Right after wake the device is not ready
 /// and answers with an error or not at all.
 const NOT_READY_RETRY: [Duration; 3] = [
@@ -668,6 +670,31 @@ impl AppleTvActor {
         });
     }
 
+    /// A command named an app that is not in the app list: read the list, so that a later
+    /// command finds an app that was installed after the last read. At most one read per
+    /// [`MISSING_APP_INTERVAL`], so a command that names a wrong app again and again does not
+    /// cause a request each time. A read that fails is not tried again. The read can run at the
+    /// same time as another Companion request.
+    pub(super) fn read_apps_for_missing_app(&mut self, ctx: &mut Ctx<Self>) {
+        if !missing_app_read_due(self.missing_app_read) {
+            return;
+        }
+        let Some(tv) = self.tv.clone().filter(|tv| tv.is_open(Protocol::Companion)) else {
+            return;
+        };
+        self.missing_app_read = Some(Instant::now());
+        let companion_gen = self.companion_gen;
+        let fut = async move { tv.apps().await };
+        ctx.spawn(fut.into_span(self), move |apps, act, ctx| {
+            if act.companion_gen != companion_gen {
+                return;
+            }
+            if let Some(e) = act.apply_apps(ctx, Some(apps)) {
+                debug!("[{}] app list failed: {e}", act.cfg.name);
+            }
+        });
+    }
+
     /// Find the AirPlay devices that can join the group, if the last scan is too old.
     pub(super) fn scan_outputs(&mut self, ctx: &mut Ctx<Self>) {
         let Some(tv) = self.tv.as_ref() else { return };
@@ -761,6 +788,12 @@ fn poll_due(last: Option<Instant>) -> bool {
     last.is_none_or(|t| t.elapsed() + POLL_MARGIN >= POLL_INTERVAL)
 }
 
+/// `true` if the last read of the app list for an app that is not in it started at `last` and
+/// the next one may start. `None` means no such read yet.
+fn missing_app_read_due(last: Option<Instant>) -> bool {
+    last.is_none_or(|t| t.elapsed() >= MISSING_APP_INTERVAL)
+}
+
 /// Time until the next chapter, or `None` if it is not a valid duration.
 fn chapter_delay(distance: f64, rate: f64) -> Option<Duration> {
     Duration::try_from_secs_f64((distance / rate).max(0.5)).ok()
@@ -778,6 +811,19 @@ mod tests {
     use crate::device::actor::tests::{RunCtx, idle_actor, local};
     use crate::device::state::Power;
     use tokio::sync::watch;
+
+    /// The app list is read for an app that is not in it at most once per
+    /// [`MISSING_APP_INTERVAL`].
+    #[tokio::test(start_paused = true)]
+    async fn missing_app_read_waits_for_its_interval() {
+        assert!(missing_app_read_due(None));
+        let read = Instant::now();
+        assert!(!missing_app_read_due(Some(read)));
+        tokio::time::advance(MISSING_APP_INTERVAL / 2).await;
+        assert!(!missing_app_read_due(Some(read)));
+        tokio::time::advance(MISSING_APP_INTERVAL / 2).await;
+        assert!(missing_app_read_due(Some(read)));
+    }
 
     /// The apps that left the app list: the icons of these apps are removed.
     #[test]

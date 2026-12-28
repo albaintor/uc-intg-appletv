@@ -846,8 +846,10 @@ sequenceDiagram
 - `play_media` is a media player command and runs in the command queue. `queue:<id>` plays the
   Up Next item at its index (`Call::PlayQueueItem`). `app:<bundle id>`, or a bundle id without
   the prefix, launches the app (`Call::LaunchApp`). With a known app list, a bundle id that is
-  not in it is `NotFound` and nothing is sent. The media player says that these ids are
-  stable (`with_stable_ids` in `entities/media_player.rs`).
+  not in it is `NotFound` and nothing is sent. The actor then reads the app list again, at most
+  once in 10 s (`MISSING_APP_INTERVAL`), so a later command finds an app that was installed
+  after the last read. The media player says that these ids are stable (`with_stable_ids` in
+  `entities/media_player.rs`).
 
 ## State changes
 

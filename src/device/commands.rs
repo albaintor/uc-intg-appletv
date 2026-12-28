@@ -14,7 +14,7 @@ use ratv::mrp::{
     Command, LanguageOption, NowPlaying, RepeatMode, ShuffleMode, SubtitleState, Volume,
     VolumeCapabilities, language_index, listed, skip_interval, subtitle_state,
 };
-use ratv::{AppleTv, Key, KeyHold, Protocol};
+use ratv::{AppleTv, Key, KeyHold, Protocol, SwipeDirection};
 use std::ops::Deref;
 use std::time::Duration;
 use tokio::sync::watch;
@@ -22,6 +22,8 @@ use tokio::time::{Instant, timeout};
 
 /// Time for a swipe.
 const SWIPE_TIME: Duration = Duration::from_millis(200);
+/// Length of a swipe, as a part of the touch area.
+const SWIPE_DISTANCE: f64 = 0.6;
 /// Longest wait of a [`Call::MuteToggle`] for the volume capabilities.
 const CAPABILITIES_WAIT: Duration = Duration::from_secs(1);
 
@@ -97,6 +99,8 @@ pub struct Planner<'a> {
     /// The first volume capabilities of the connection can still come, so a mute toggle waits
     /// for them.
     pub volume_due: bool,
+    /// Set by the plan: it refused an app that is not in the app list, see [`play_media`].
+    pub app_missing: bool,
 }
 
 impl Planner<'_> {
@@ -192,7 +196,7 @@ impl Planner<'_> {
                     })?;
                 self.outputs(i)?
             }
-            Action::PlayMedia(id) => play_media(s, id)?,
+            Action::PlayMedia(id) => play_media(s, id, &mut self.app_missing)?,
             Action::CycleAudioTrack => {
                 let next = next_language(&s.audio_languages, s.audio_language.as_ref())
                     .ok_or_else(|| ServiceError::BadRequest("No audio tracks".into()))?;
@@ -382,7 +386,10 @@ fn check_support(s: &Snapshot, call: &Call) -> Result<(), ServiceError> {
 
 /// Play an app or an Up Next item. With a known app list, an app that is not in it is not
 /// found: the Apple TV answers the launch of such an app without an error and opens nothing.
-fn play_media(s: &Snapshot, id: &str) -> Result<Call, ServiceError> {
+/// The app list is read every 5 minutes, so an app that was installed after its last read
+/// is not found either. `app_missing` is set for an app that is not found: the device actor
+/// then reads the app list again, so a later command finds an app that is installed.
+fn play_media(s: &Snapshot, id: &str, app_missing: &mut bool) -> Result<Call, ServiceError> {
     if let Some(queue_id) = id.strip_prefix(QUEUE_PREFIX) {
         // Only the index works: the device rejects content ids.
         let index = s
@@ -399,6 +406,7 @@ fn play_media(s: &Snapshot, id: &str) -> Result<Call, ServiceError> {
         return Err(ServiceError::BadRequest("Empty media_id".into()));
     }
     if !s.apps.is_empty() && !s.apps.iter().any(|a| a.bundle_id == bundle_id) {
+        *app_missing = true;
         return Err(ServiceError::NotFound(format!(
             "App not installed: {}",
             RemoteText(bundle_id)
@@ -584,13 +592,14 @@ impl Sender {
             Call::Repeat(m) => tv.set_repeat(m).await,
             Call::Shuffle(m) => tv.set_shuffle(m).await,
             Call::Swipe(d) => {
-                let (from, to) = match d {
-                    Swipe::Left => ((0.8, 0.5), (0.2, 0.5)),
-                    Swipe::Right => ((0.2, 0.5), (0.8, 0.5)),
-                    Swipe::Up => ((0.5, 0.8), (0.5, 0.2)),
-                    Swipe::Down => ((0.5, 0.2), (0.5, 0.8)),
+                let direction = match d {
+                    Swipe::Left => SwipeDirection::Left,
+                    Swipe::Right => SwipeDirection::Right,
+                    Swipe::Up => SwipeDirection::Up,
+                    Swipe::Down => SwipeDirection::Down,
                 };
-                tv.swipe(from, to, SWIPE_TIME).await
+                tv.swipe_direction(direction, SWIPE_DISTANCE, SWIPE_TIME)
+                    .await
             }
             Call::LaunchApp(id) => tv.launch_app(&id).await,
             Call::SetOutputs(uids) => {
@@ -656,6 +665,7 @@ mod tests {
             power: s.power,
             muted: s.muted,
             volume_due: false,
+            app_missing: false,
         };
         let mut out = Vec::new();
         for a in actions {
@@ -1060,6 +1070,7 @@ mod tests {
                 power: s.power,
                 muted: s.muted,
                 volume_due: true,
+                app_missing: false,
             };
             let mut out = Vec::new();
             for a in actions {
@@ -1217,29 +1228,33 @@ mod tests {
             }],
             ..Snapshot::default()
         };
+        let mut missing = false;
         assert_eq!(
             Call::PlayQueueItem(1),
-            play_media(&s, "queue:42").expect("ok")
+            play_media(&s, "queue:42", &mut missing).expect("ok")
         );
-        assert!(play_media(&s, "queue:7").is_err());
+        assert!(play_media(&s, "queue:7", &mut missing).is_err());
+        assert!(play_media(&s, "app:", &mut missing).is_err());
         assert_eq!(
             Call::LaunchApp("com.apple.TVMusic".into()),
-            play_media(&s, "app:com.apple.TVMusic").expect("ok")
+            play_media(&s, "app:com.apple.TVMusic", &mut missing).expect("ok")
         );
         assert_eq!(
             Call::LaunchApp("com.apple.TVMusic".into()),
-            play_media(&s, "com.apple.TVMusic").expect("ok")
+            play_media(&s, "com.apple.TVMusic", &mut missing).expect("ok")
         );
-        // An app that is not in the known list is not sent.
-        assert!(matches!(
-            play_media(&s, "app:com.example.gone"),
-            Err(ServiceError::NotFound(text)) if text == "App not installed: \"com.example.gone\""
-        ));
         // Without an app list, the id is sent as given.
         assert_eq!(
             Call::LaunchApp("com.example.gone".into()),
-            play_media(&Snapshot::default(), "com.example.gone").expect("ok")
+            play_media(&Snapshot::default(), "com.example.gone", &mut missing).expect("ok")
         );
+        assert!(!missing, "no app was refused");
+        // An app that is not in the known list is not sent, and it is marked as missing.
+        assert!(matches!(
+            play_media(&s, "app:com.example.gone", &mut missing),
+            Err(ServiceError::NotFound(text)) if text == "App not installed: \"com.example.gone\""
+        ));
+        assert!(missing);
     }
 
     #[test]
@@ -1278,6 +1293,7 @@ mod tests {
             power: Power::Unknown,
             muted: None,
             volume_due: false,
+            app_missing: false,
         };
         let mut out = Vec::new();
         assert_eq!(
@@ -1297,6 +1313,7 @@ mod tests {
             power: Power::Unknown,
             muted: None,
             volume_due: false,
+            app_missing: false,
         };
         for (action, name) in [
             (Action::Repeat(RepeatMode::All), "repeat"),
@@ -1437,6 +1454,7 @@ mod tests {
             power: Power::Unknown,
             muted: None,
             volume_due: false,
+            app_missing: false,
         };
         assert_eq!(
             Err(ServiceError::BadRequest("Invalid option".into())),
@@ -1452,6 +1470,7 @@ mod tests {
             power: Power::Unknown,
             muted: None,
             volume_due: false,
+            app_missing: false,
         };
         assert_eq!(
             Err(ServiceError::BadRequest("No subtitles".into())),
@@ -1716,6 +1735,7 @@ mod tests {
                 power: s.power,
                 muted: s.muted,
                 volume_due: false,
+                app_missing: false,
             };
             let mut out = Vec::new();
             for action in &actions {
