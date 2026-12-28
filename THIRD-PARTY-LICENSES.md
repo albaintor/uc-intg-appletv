@@ -222,7 +222,7 @@ Used by:
 
 Used by:
 - [moxcms 0.8.2](https://github.com/awxkee/moxcms.git)
-- [pxfm 0.2.3](https://github.com/awxkee/pxfm)
+- [pxfm 0.2.5](https://github.com/awxkee/pxfm)
 
 ```
                                  Apache License
@@ -853,7 +853,7 @@ limitations under the License.
 ## BSD 3-Clause "New" or "Revised" License
 
 Used by:
-- [rusty-opus 1.2.1](https://github.com/Remade-With-Rust/rusty-opus)
+- [rusty-opus 1.2.4](https://github.com/Remade-With-Rust/rusty-opus)
 
 ```
 BSD 3-Clause License
@@ -928,11 +928,13 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ## BSD 3-Clause "New" or "Revised" License
 
 Used by:
-- [curve25519-dalek 5.1.0](https://github.com/dalek-cryptography/curve25519-dalek/tree/main/curve25519-dalek)
+- [curve25519-dalek 5.1.1](https://github.com/dalek-cryptography/curve25519-dalek/tree/main/curve25519-dalek)
 
 ```
 Copyright (c) 2016-2021 isis agora lovecruft. All rights reserved.
 Copyright (c) 2016-2021 Henry de Valence. All rights reserved.
+Copyright (c) 2022-2026 Tony Arcieri. All rights reserved.
+Copyright (c) 2022-2026 Michael Rosenberg. All rights reserved.
 Copyright (c) 2025-2026 The Beneficial AI Foundation. All rights reserved.
 
 Redistribution and use in source and binary forms, with or without
@@ -1416,7 +1418,7 @@ DEALINGS IN THE SOFTWARE.
 ## MIT License
 
 Used by:
-- [flate2 1.1.11](https://github.com/rust-lang/flate2-rs)
+- [flate2 1.2.0](https://github.com/rust-lang/flate2-rs)
 
 ```
 Copyright (c) 2014-2026 Alex Crichton
@@ -3411,7 +3413,7 @@ SOFTWARE.
 ## MIT License
 
 Used by:
-- [proc-macro-error-attr3 3.1.1](https://github.com/gamma0987/proc-macro-error3)
+- [proc-macro-error-attr3 3.2.0](https://github.com/gamma0987/proc-macro-error3)
 
 ```
 MIT License
@@ -3441,7 +3443,7 @@ SOFTWARE.
 ## MIT License
 
 Used by:
-- [proc-macro-error3 3.1.1](https://github.com/gamma0987/proc-macro-error3)
+- [proc-macro-error3 3.2.0](https://github.com/gamma0987/proc-macro-error3)
 
 ```
 MIT License
@@ -3708,7 +3710,7 @@ SOFTWARE.
 Used by:
 - [tokio-stream 0.1.19](https://github.com/tokio-rs/tokio)
 - [tokio-util 0.7.20](https://github.com/tokio-rs/tokio)
-- [tokio 1.55.0](https://github.com/tokio-rs/tokio)
+- [tokio 1.55.1](https://github.com/tokio-rs/tokio)
 
 ```
 MIT License
@@ -3768,8 +3770,8 @@ SOFTWARE.
 ## MIT License
 
 Used by:
-- [zune-core 0.5.5](https://github.com/etemesi254/zune-image)
-- [zune-jpeg 0.5.17](https://github.com/etemesi254/zune-image/tree/dev/crates/zune-jpeg)
+- [zune-core 0.5.6](https://github.com/etemesi254/zune-image)
+- [zune-jpeg 0.5.19](https://github.com/etemesi254/zune-image/tree/dev/crates/zune-jpeg)
 
 ```
 MIT License
@@ -3973,16 +3975,16 @@ Used by:
 - [lazy_static 1.5.1](https://github.com/rust-lang-nursery/lazy-static.rs)
 - [once_cell 1.21.4](https://github.com/matklad/once_cell)
 - [pin-project-lite 0.2.19](https://github.com/taiki-e/pin-project-lite)
-- [proc-macro2 1.0.107](https://github.com/dtolnay/proc-macro2)
+- [proc-macro2 1.0.113](https://github.com/dtolnay/proc-macro2)
 - [quote 1.0.47](https://github.com/dtolnay/quote)
 - [serde 1.0.230](https://github.com/serde-rs/serde)
 - [serde_core 1.0.230](https://github.com/serde-rs/serde)
 - [serde_derive 1.0.230](https://github.com/serde-rs/serde)
 - [serde_json 1.0.157](https://github.com/serde-rs/json)
 - [syn 2.0.119](https://github.com/dtolnay/syn)
-- [syn 3.0.10](https://github.com/dtolnay/syn)
-- [thiserror-impl 2.0.23](https://github.com/dtolnay/thiserror)
-- [thiserror 2.0.23](https://github.com/dtolnay/thiserror)
+- [syn 3.0.12](https://github.com/dtolnay/syn)
+- [thiserror-impl 2.0.27](https://github.com/dtolnay/thiserror)
+- [thiserror 2.0.27](https://github.com/dtolnay/thiserror)
 - [unicode-ident 1.0.27](https://github.com/dtolnay/unicode-ident)
 - [zmij 1.0.23](https://github.com/dtolnay/zmij)
 
