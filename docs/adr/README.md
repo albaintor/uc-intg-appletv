@@ -41,7 +41,7 @@ in force. See [docs/workflow.md](../workflow.md) and
 | [0008](0008-a-panic-restarts-only-its-device.md) | A panic restarts only its device; a panic of shared tasks stops the driver | Accepted |
 | [0009](0009-setup-runs-on-the-library-device-setup-flow.md) | The setup runs on the library device setup flow and device store | Accepted |
 | [0010](0010-the-remote-build-is-a-static-musl-binary.md) | The Remote build is a static musl binary | Accepted |
-| [0011](0011-a-command-is-answered-when-the-device-accepts-it.md) | A command is answered when the device accepts it, not when it ends | Accepted, 503 for a full queue superseded by 0024, 501 for a command without an Apple TV command superseded by 0028 |
+| [0011](0011-a-command-is-answered-when-the-device-accepts-it.md) | A command is answered when the device accepts it, not when it ends | Accepted, 503 for a full queue superseded by 0024, 501 for a command without an Apple TV command superseded by 0028, the shuffle and repeat check before the answer superseded by 0033 |
 | [0012](0012-press-and-hold-is-off-by-default.md) | Press-and-hold is off by default and turned on with `UC_PRESS_AND_HOLD` | Accepted, which entity has the feature superseded by 0030 |
 | [0013](0013-siri-uses-companion-mrp-is-a-fallback.md) | Siri uses Companion; MRP is a fallback and a setting for finding errors | Accepted |
 | [0014](0014-the-media-player-keeps-its-volume-features.md) | The media player keeps its volume features when the Apple TV cannot change the volume | Superseded by 0032 |
@@ -58,8 +58,9 @@ in force. See [docs/workflow.md](../workflow.md) and
 | [0025](0025-the-docker-image-is-attested-in-its-own-job.md) | The Docker image is attested in its own job | Accepted, supersedes part of 0020 (Docker attestation job) |
 | [0026](0026-the-driver-browses-the-apple-music-library-with-the-rest-api.md) | The driver browses the user's Apple Music library with the Apple Music REST API | Proposed |
 | [0027](0027-how-the-musickit-developer-token-reaches-the-driver.md) | How the MusicKit developer token reaches the driver | Proposed, two options |
-| [0028](0028-a-command-without-an-apple-tv-command-answers-ok.md) | A command without an Apple TV command answers OK and is logged | Accepted, supersedes part of 0011 and 0024 (501 for a command without an Apple TV command) |
+| [0028](0028-a-command-without-an-apple-tv-command-answers-ok.md) | A command without an Apple TV command answers OK and is logged | Accepted, supersedes part of 0011 and 0024 (501 for a command without an Apple TV command), 501 for shuffle and repeat that the app does not list superseded by 0033 |
 | [0029](0029-a-tag-without-release-notes-gets-no-docker-image.md) | A tag without release notes gets no Docker image | Accepted, supersedes part of 0020 (Docker image without release notes) |
 | [0030](0030-press-and-hold-of-the-media-player-uses-the-same-switch.md) | Press-and-hold of the media player uses the switch of the remote entity | Accepted, supersedes part of 0012 (which entity has the feature) |
 | [0031](0031-an-item-without-an-image-shows-the-icon-of-its-app.md) | An item without an image shows the icon of its app | Accepted |
 | [0032](0032-mute-toggle-presses-the-mute-key-when-the-apple-tv-cannot-set-mute.md) | The media player keeps its volume features, and mute toggle presses the Mute key when the Apple TV cannot set mute | Accepted, supersedes 0014 |
+| [0033](0033-shuffle-and-repeat-that-the-app-does-not-list-answer-ok.md) | Shuffle and repeat that the app does not list answer OK and are logged | Accepted, supersedes part of 0011 and 0028 (the check before the answer and its 501) |

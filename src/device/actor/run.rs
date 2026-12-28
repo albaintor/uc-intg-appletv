@@ -8,7 +8,7 @@ use super::holds::{
     Held, HoldExit, HoldId, LostEnd, LostEnds, PowerRead, WakeEnds, releases_on_newer_handle,
 };
 use super::{AppleTvActor, COMMAND_MAX_WAIT, Ctx, IntoSpan, PAIRING_INVALID, SEND_AGAIN_DELAY};
-use crate::device::commands::{Call, Planner, RunError, Seek, Sender, check_listed, exec_all};
+use crate::device::commands::{Call, Planner, RunError, Seek, Sender, exec_all};
 use crate::device::state::{Dirty, Power};
 use crate::device::{Command, DeviceStatus, HoldCommand};
 use crate::entities::media_player::Action;
@@ -16,7 +16,7 @@ use crate::entities::remote::{HoldKind, PressAndHold};
 use crate::entities::{EntityKind, remote};
 use crate::errors::ServiceError;
 use log::{Level, debug, info, log, warn};
-use ratv::{AppleTv, Key, Protocol};
+use ratv::{AppleTv, Key};
 use std::convert::Infallible;
 use std::time::Duration;
 use tokio::sync::{oneshot, watch};
@@ -131,9 +131,7 @@ impl AppleTvActor {
         ctx: &mut Ctx<Self>,
     ) -> Result<Start, ServiceError> {
         let Command { kind, name, run } = msg;
-        // Unlisted shuffle or repeat, and a command for a full queue, are answered before a
-        // connect starts.
-        self.refuse_unlisted(&run)?;
+        // A command for a full queue is answered before a connect starts.
         if let Err(e) = self.holds.admit() {
             // This command gets an OK answer, so this line is the only warning.
             warn!("[{}] {} not sent: {e}", self.cfg.name, name);
@@ -547,27 +545,6 @@ impl AppleTvActor {
             sent.kept.add(end);
         }
         self.lost_ends_sent(sent, generation, ctx);
-    }
-
-    /// Refuse shuffle and repeat that the app does not list, see [`check_listed`]. Reads the
-    /// now playing channel of the current connection, which holds the MRP command list that ratv
-    /// checks. Only when the run would see the same list: MRP is open, ratv knows now playing,
-    /// and no command waits or runs before it, for example an app launch. Otherwise ratv checks
-    /// the list when it runs the call. The channel has no list when nothing plays after Home:
-    /// the plan then refuses the call.
-    fn refuse_unlisted(&self, run: &remote::RemoteRun) -> Result<(), ServiceError> {
-        check_listed(&run.actions, || {
-            let live = self.holds.waiting() == 0
-                && self.cmd_lock.try_lock().is_ok()
-                && self
-                    .tv
-                    .as_ref()
-                    .is_some_and(|tv| tv.is_open(Protocol::Mrp) && tv.now_playing_known());
-            self.np
-                .as_ref()
-                .filter(|_| live)
-                .map(watch::Receiver::borrow)
-        })
     }
 
     /// Start a connect for a command if there is no connection and no connect runs. The core
@@ -1608,7 +1585,7 @@ mod tests {
     use crate::device::{DeviceAddr, DeviceMsg, VoiceStart, VoiceToken};
     use crate::entities::command::EntityCommand;
     use crate::test_support::{until_async, until_async_within};
-    use ratv::mrp::NowPlaying;
+    use ratv::Protocol;
     use serde_json::Value;
     use std::sync::atomic::Ordering;
 
@@ -1732,37 +1709,6 @@ mod tests {
         assert_eq!(11, plan_capacity(2, 3, true));
         assert_eq!(0, plan_capacity(0, 3, true));
         assert_eq!(usize::MAX, plan_capacity(usize::MAX, 2, false));
-    }
-
-    /// Without a connection, a now playing channel does not refuse.
-    #[tokio::test]
-    async fn unlisted_without_connection_does_not_refuse() {
-        local(async {
-            let actor = idle_actor("unlisted");
-            let results = actor
-                .send(Run(|act: &mut AppleTvActor| {
-                    let mut np = NowPlaying::default();
-                    np.commands = vec![ratv::mrp::Command::Play];
-                    act.np = Some(watch::channel(np).1);
-                    [
-                        command(
-                            EntityKind::MediaPlayer,
-                            "shuffle",
-                            serde_json::json!({ "shuffle": true }),
-                        ),
-                        command(
-                            EntityKind::MediaPlayer,
-                            "repeat",
-                            serde_json::json!({ "repeat": "ALL" }),
-                        ),
-                    ]
-                    .map(|msg| act.refuse_unlisted(&msg.run))
-                }))
-                .await
-                .expect("send");
-            assert_eq!([Ok(()), Ok(())], results);
-        })
-        .await;
     }
 
     #[test]

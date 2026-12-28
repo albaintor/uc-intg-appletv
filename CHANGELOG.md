@@ -59,6 +59,8 @@ their notes only on GitHub.
 
 ### Fixed
 
+- Shuffle and repeat show no error on the Remote when the app or the item that plays does not
+  have them, for example a radio station.
 - Siri hears what you say while a sleeping Apple TV wakes up.
 - After fast channel changes in a live TV app, a channel no longer shows the image of another
   channel, and a program no longer loses its image.

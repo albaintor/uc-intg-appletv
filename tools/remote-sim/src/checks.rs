@@ -6067,7 +6067,7 @@ async fn speeds(ctx: &mut Ctx, paused: bool) -> Check {
     Ok(notes.join(", ") + ", " + reset)
 }
 
-/// Longest time for a refusal of a command that the app does not list. Nothing goes to the
+/// Longest time for the answer to a command that the app does not list. Nothing goes to the
 /// Apple TV, so only the work of the driver and ratv counts. 500 ms is well under the 1 s that
 /// ratv waits for the command list after the MRP connect, so such a wait fails the check. It is
 /// also far under the 10 s command limit of the driver.
@@ -6116,30 +6116,27 @@ fn mode_params(name: &str, before: Modes) -> (Value, Value) {
     }
 }
 
-/// Check the response to the media player command `name` that the app does not list: code 501,
-/// NOT_IMPLEMENTED and "not implemented: The app does not support {name}" (the library adds the
-/// prefix), in less than [`REFUSE_LIMIT`].
-/// Returns the time in ms.
-fn refusal(name: &str, response: &Value, took: Duration) -> Result<u128, Fail> {
-    let data = &response["msg_data"];
-    let expected = format!("not implemented: The app does not support {name}");
+/// Check the response to the media player command `name` that the app does not list: code 200,
+/// in less than [`REFUSE_LIMIT`]. Returns the time in ms.
+fn accepted(name: &str, response: &Value, took: Duration) -> Result<u128, Fail> {
     ensure!(
-        response["code"] == 501 && data["code"] == "NOT_IMPLEMENTED" && data["message"] == expected,
-        "{name}: code {}, {data}, expected 501 NOT_IMPLEMENTED {expected:?}",
-        response["code"]
+        response["code"] == 200,
+        "{name}: code {}, {}, expected 200",
+        response["code"],
+        response["msg_data"]
     );
     ensure!(
         took < REFUSE_LIMIT,
-        "{name} refused after {} ms, limit {} ms",
+        "{name} answered after {} ms, limit {} ms",
         took.as_millis(),
         REFUSE_LIMIT.as_millis()
     );
     Ok(took.as_millis())
 }
 
-/// Shuffle, repeat and a rate that the playing app does not list: the driver refuses shuffle
-/// and repeat at once with the NotSupported error, ratv refuses the rate at once, and nothing
-/// changes on the Apple TV.
+/// Shuffle, repeat and a rate that the playing app does not list: the driver answers shuffle
+/// and repeat with OK at once and logs that they are not run, ratv refuses the rate at once,
+/// and nothing changes on the Apple TV.
 pub async fn unlisted(ctx: &mut Ctx) -> Check {
     // The command list comes over MRP, so skip without it. `need_content` goes on without it.
     reopen_oracle(ctx).await?;
@@ -6203,18 +6200,22 @@ async fn need_unlisted(ctx: &mut Ctx) -> Result<(Vec<&'static str>, String), Fai
 }
 
 /// Send the media player command `name` (shuffle or repeat) that the app does not list. The
-/// driver must refuse it, see [`refusal`], and the modes on the Apple TV must not change, see
-/// [`same_modes`]. On any other outcome, the old mode is sent back.
+/// driver must answer OK, see [`accepted`], log that the command is not run, and the modes on
+/// the Apple TV must not change, see [`same_modes`]. On any other outcome, the old mode is sent
+/// back.
 async fn refused_mode(ctx: &mut Ctx, name: &'static str) -> Result<String, Fail> {
     let before = oracle_mrp(ctx)?.shuffle_repeat();
     let (params, restore) = mode_params(name, before);
     let mp = ctx.mp();
+    let mark = ctx.driver.log_len();
     let outcome: Result<String, Fail> = async {
         let (response, took) = ctx
             .client
             .command("media_player", &mp, name, params)
             .await?;
-        let ms = refusal(name, &response, took)?;
+        let ms = accepted(name, &response, took)?;
+        let line = format!("not run: Not supported: The app does not support {name}");
+        wait_log(ctx, mark, &line, 3).await?;
         // Time for a mode change to show on the second connection.
         ctx.client.listen(1).await?;
         let after = oracle_mrp(ctx)?.shuffle_repeat();
@@ -6222,12 +6223,12 @@ async fn refused_mode(ctx: &mut Ctx, name: &'static str) -> Result<String, Fail>
             same_modes(before, after),
             "{name}: the modes changed on the Apple TV: {before:?} -> {after:?}"
         );
-        Ok(format!("{name} refused in {ms} ms"))
+        Ok(format!("{name} not run, OK in {ms} ms"))
     }
     .await;
     if outcome.is_err() {
-        // An error of this set back is ignored, the first error is returned. The driver refuses
-        // the old mode too if the app does not list the command.
+        // An error of this set back is ignored, the first error is returned. The driver does
+        // not run the old mode either if the app does not list the command.
         let _ = ctx.client.command("media_player", &mp, name, restore).await;
     }
     outcome
@@ -10225,28 +10226,16 @@ mod tests {
     }
 
     #[test]
-    fn refusal_needs_code_text_and_time() {
+    fn accepted_needs_code_and_time() {
         let fast = Duration::from_millis(20);
-        let response = |code, error, message| json!({ "code": code, "msg_data": { "code": error, "message": message } });
-        let ok = response(
-            501,
-            "NOT_IMPLEMENTED",
-            "not implemented: The app does not support shuffle",
-        );
+        let ok = json!({ "code": 200, "msg_data": {} });
         assert_eq!(
             20,
-            refusal("shuffle", &ok, fast).map_err(|e| e.msg).unwrap()
+            accepted("shuffle", &ok, fast).map_err(|e| e.msg).unwrap()
         );
-        assert!(refusal("shuffle", &ok, REFUSE_LIMIT).is_err(), "slow");
-        assert!(refusal("repeat", &ok, fast).is_err(), "other name");
-        let nothing = response(
-            501,
-            "NOT_IMPLEMENTED",
-            "Nothing is playing: shuffle is not available",
-        );
-        assert!(refusal("shuffle", &nothing, fast).is_err());
-        let sent = json!({ "code": 200, "msg_data": {} });
-        assert!(refusal("shuffle", &sent, fast).is_err());
+        assert!(accepted("shuffle", &ok, REFUSE_LIMIT).is_err(), "slow");
+        let refused = json!({ "code": 501, "msg_data": { "code": "NOT_IMPLEMENTED" } });
+        assert!(accepted("shuffle", &refused, fast).is_err());
     }
 
     #[test]

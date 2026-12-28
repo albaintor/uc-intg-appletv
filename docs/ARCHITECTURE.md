@@ -499,7 +499,7 @@ sequenceDiagram
     L->>H: command (lane of the device)
     H->>H: map to a RemoteRun (parse)
     H->>D: Command
-    D->>D: check the command list, connect if needed
+    D->>D: check the queue limit, connect if needed
     D-->>H: Ok or error
     H-->>L: Ok or CommandError
     L-->>R: result
@@ -711,9 +711,9 @@ sequenceDiagram
 - A key press that fails because the connection has closed counts as not sent: ratv queues
   the key down and the key up of a press together, over Companion and over MRP, so the Apple TV
   gets both or neither (`Call::unsent_when_closed` in `device/commands.rs`).
-- Shuffle and repeat that the app does not list are refused before the result, while MRP is open,
-  now playing is known and no other command waits or runs. When nothing plays after Home, there
-  is no list: the command is accepted and the error is only logged.
+- Shuffle and repeat that the app does not list, for example while a radio station plays, are
+  accepted. ratv does not send them, and the driver logs the reason at info level. When nothing
+  plays after Home, there is no list: the command is accepted and the error is only logged.
 
 ## Siri voice
 
