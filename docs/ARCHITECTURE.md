@@ -521,8 +521,8 @@ sequenceDiagram
 - The handler answers `NOT_IMPLEMENTED` for a command name that the driver does not know: an
   unknown simple command of the media player, or an unknown button name in `send_cmd` or
   `send_cmd_sequence`. The text is `Unknown command: ` and the name. A name with the prefix
-  `remote.`, a name of a command that needs a parameter and a sequence with too many presses give
-  `BAD_REQUEST`.
+  `remote.`, a name of a command that needs a parameter and that the Apple TV has a command for,
+  and a sequence with too many presses give `BAD_REQUEST`.
 - A known command id of the Integration API that the Apple TV has no command for, for example
   `digit_1`, a color key or `info`, is answered OK and logged at debug level
   (`Refusal::NoCommand` in `entities/mod.rs`): the user can do nothing about it. This holds for

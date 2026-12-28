@@ -98,6 +98,7 @@ mod props {
                     "source": text,
                     "mode": text,
                     "media_id": text,
+                    "group_members": [text],
                 });
                 EntityCommand::of(EntityKind::MediaPlayer, cmd_id, params)
             });

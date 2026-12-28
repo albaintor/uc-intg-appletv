@@ -547,6 +547,10 @@ const STOP_SEND: &str = "stop_send";
 /// no command for them.
 const REMOTE_COMMANDS: [&str; 3] = [STOP_SEND, "send_cmd", "send_cmd_sequence"];
 
+/// The command ids of the Integration API that need a parameter and that the Apple TV has no
+/// command for. The library refuses them as names, because a name has no parameter.
+const NO_COMMAND_WITH_PARAMETER: [&str; 3] = ["join", "set_group", "group_volume"];
+
 /// Longest command name that is made lowercase. All media player command ids fit.
 const MAX_COMMAND_LEN: usize = 32;
 
@@ -554,9 +558,9 @@ const MAX_COMMAND_LEN: usize = 32;
 /// or a command id of the Integration API in any case. The library parses the command id, then
 /// [`parse`] maps it, so both entities share one mapping. A command that needs a parameter is a
 /// bad request (400) with the text of the library, an unknown name is not supported (501). A
-/// command id that the Apple TV has no command for is a [`Refusal::NoCommand`], and so are the
-/// names `stop_send`, `send_cmd` and `send_cmd_sequence`. The remote entity sends its commands by
-/// name.
+/// command id that the Apple TV has no command for is a [`Refusal::NoCommand`], also one that
+/// needs a parameter, and so are the names `stop_send`, `send_cmd` and `send_cmd_sequence`. The
+/// remote entity sends its commands by name.
 pub fn named(name: &str) -> Result<Action, Refusal> {
     if let Ok(simple) = SimpleCommand::from_str(name) {
         return Ok(simple_command(simple));
@@ -572,8 +576,10 @@ pub fn named(name: &str) -> Result<Action, Refusal> {
     });
     // The engine of the library answers `stop_send`, only for a player with press-and-hold.
     // `send_cmd` and `send_cmd_sequence` are commands of the remote entity. As names, the Apple
-    // TV has no command for them.
-    if let Some(&id) = REMOTE_COMMANDS.iter().find(|&&id| id == cmd_id) {
+    // TV has no command for them. The library refuses the names of
+    // `NO_COMMAND_WITH_PARAMETER` for their missing parameter.
+    let mut no_command = REMOTE_COMMANDS.iter().chain(&NO_COMMAND_WITH_PARAMETER);
+    if let Some(&id) = no_command.find(|&&id| id == cmd_id) {
         return Err(Refusal::NoCommand(id));
     }
     match lib::MediaPlayerCommand::from_name(cmd_id, serde_json::Map::new()) {
@@ -686,8 +692,8 @@ pub(super) fn parse(cmd: lib::MediaPlayerCommand) -> Parsed<Action> {
         C::Subtitle => Some(Action::CycleSubtitle),
         C::PlayMedia { media_id, .. } => Some(Action::PlayMedia(media_id)),
         // The digits, the color keys, `info`, `record`, `my_recordings`, `live`, `eject`,
-        // `open_close`, `settings`, `clear_playlist`, and a command that this driver does not
-        // know.
+        // `open_close`, `settings`, `clear_playlist`, the speaker group commands,
+        // `transfer_playback`, and a command that this driver does not know.
         _ => None,
     };
     action
@@ -1008,6 +1014,7 @@ mod tests {
             "source": "Music",
             "mode": "Den",
             "media_id": "id",
+            "group_members": ["media_player.other"],
         })
     }
 
@@ -1061,9 +1068,12 @@ mod tests {
     #[test]
     fn commands_without_an_apple_tv_command() {
         for name in NO_COMMAND {
-            let cmd = library(name, json!({})).expect("the library takes the command");
+            let cmd = library(name, all_params()).expect("the library takes the command");
             assert_eq!(Err(no_command(name)), parse(cmd), "{name}");
         }
+        // `unjoin` without players is a command of its own in the library.
+        let unjoin = library("unjoin", json!({})).expect("the library takes the command");
+        assert_eq!(Err(no_command("unjoin")), parse(unjoin));
         // The library gives the digits 0 to 9 only, and names a digit above 9 `digit_9`.
         assert_eq!(
             Err(no_command("digit_9")),
@@ -1099,7 +1109,7 @@ mod tests {
     }
 
     /// The command ids of the Integration API that the Apple TV has no command for.
-    const NO_COMMAND: [&str; 22] = [
+    const NO_COMMAND: [&str; 32] = [
         "digit_0",
         "digit_1",
         "digit_2",
@@ -1122,6 +1132,16 @@ mod tests {
         "open_close",
         "settings",
         "clear_playlist",
+        "join",
+        "unjoin",
+        "set_group",
+        "group_volume",
+        "group_volume_up",
+        "group_volume_down",
+        "group_mute",
+        "group_unmute",
+        "group_mute_toggle",
+        "transfer_playback",
     ];
 
     /// The name of each command of the library is its command id, or the name of the simple
@@ -1287,8 +1307,9 @@ mod tests {
     }
 
     /// A command name maps to the same action as the command of the library. A command that
-    /// needs a parameter is missing it, an unknown name is not supported. A command id may come
-    /// in any case. The names without an Apple TV command are [`NO_COMMAND`] and `stop_send`.
+    /// needs a parameter and that the Apple TV has a command for is missing it, an unknown name
+    /// is not supported. A command id may come in any case. The names without an Apple TV command
+    /// are [`NO_COMMAND`] and `stop_send`.
     #[test]
     fn named_commands() {
         use strum::{VariantArray, VariantNames};
@@ -1331,6 +1352,11 @@ mod tests {
         // A command id without an Apple TV command, in any case.
         assert_eq!(Err(Refusal::NoCommand("eject")), named("eject"));
         assert_eq!(Err(Refusal::NoCommand("digit_1")), named("DIGIT_1"));
+        // Also one that needs a parameter.
+        for name in NO_COMMAND_WITH_PARAMETER {
+            let upper = name.to_ascii_uppercase();
+            assert_eq!(Err(Refusal::NoCommand(name)), named(&upper), "{upper}");
+        }
         // The names of the remote entity commands have no Apple TV command, in any case.
         for name in ["stop_send", "send_cmd", "send_cmd_sequence"] {
             assert_eq!(Err(Refusal::NoCommand(name)), named(name), "{name}");
