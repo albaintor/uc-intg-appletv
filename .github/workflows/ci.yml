@@ -41,7 +41,7 @@ jobs:
             exit 1
           fi
 
-      # Each Rust source file has an SPDX-License-Identifier line.
+      # Each Rust source file names the MPL-2.0 license in an SPDX-License-Identifier line.
       - name: SPDX header check
         run: tools/spdx-check.sh
 
@@ -86,7 +86,7 @@ jobs:
       - name: Clippy
         run: cargo clippy --locked --all-targets
 
-      # The fallback code paths without mDNS publishing.
+      # The build without mDNS publishing.
       - name: Clippy without default features
         run: cargo clippy --locked --all-targets --no-default-features
 
