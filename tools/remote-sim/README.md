@@ -443,6 +443,20 @@ command it waits 3 s, reads now playing over the second connection and logs it, 
 the image data in place of the data. It logs each command with its time. It has no pass rule and
 runs only with `--only channel_fields`.
 
+`wake_image` shows the title and the image of a paused item around a sleep of the Apple TV. Play
+an item with an image first, for example a song, then run it. It pauses the item, sends `off`,
+lets the Remote sleep and wake, sends `on`, and lets the Remote sleep and wake again. After each
+step it logs the state, the title and the image of the media player. It fails if the title of the
+item is shown at the end without its image. It runs only with `--only wake_image`.
+
+`play_pause_ways` shows what `play_pause` of the media player (a media command) and
+`PLAY_PAUSE_KEY` of the remote entity (a key) do right after a change of the app, and on the Home
+Screen. Play something in an app other than Music first, then run it. For each of the two it
+opens that app, opens Music and sends the command up to 3 times until Music plays, then sends
+`pause` and `HOME` and the command one more time. After each step it logs the state, the app and
+the title of the second connection. It has no pass rule and runs only with
+`--only play_pause_ways`.
+
 `mute_key` shows what the Mute key does, for example while HDMI-CEC controls the volume. Play an
 item with sound first. As a control, it sends `mute` and `unmute` of the media player through the
 driver. Then it sends `mute_toggle` two times through the driver, and presses the Mute key two

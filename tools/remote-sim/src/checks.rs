@@ -3214,6 +3214,167 @@ pub async fn channel_fields(ctx: &mut Ctx) -> Check {
     }
 }
 
+/// The title and the image that the driver shows for a paused item around a sleep of the Apple
+/// TV. It pauses the item, sends `off`, lets the Remote sleep and wake, sends `on`, and lets the
+/// Remote sleep and wake again. After each step it logs the state, the title and the image of
+/// the media player. It fails if the title of the item is shown at the end without its image.
+/// Only with `--only wake_image`: it needs an item with an image, for example a song.
+pub async fn wake_image(ctx: &mut Ctx) -> Check {
+    if ctx.opt.no_power {
+        return Err(Fail::skip("--no-power"));
+    }
+    let mp = ctx.mp();
+    let shown = |ctx: &Ctx| {
+        (
+            ctx.client.text(&mp, "media_title"),
+            ctx.client.text(&mp, "media_image_url"),
+        )
+    };
+    let (title, image) = shown(ctx);
+    if title.is_empty() || image.is_empty() {
+        return Err(Fail::skip(
+            "the check needs an item with a title and an image",
+        ));
+    }
+    let mut p = Probe {
+        name: "wake_image",
+        start: Instant::now(),
+        lines: Vec::new(),
+    };
+    let note = |p: &mut Probe, ctx: &Ctx, step: &str| {
+        let (title, image) = shown(ctx);
+        p.note(format!(
+            "{step}: state {}, title {title:?}, image {image:?}",
+            mp_state(ctx)
+        ));
+    };
+    note(&mut p, ctx, "start");
+    if mp_state(ctx) == "PLAYING" {
+        mp_command(ctx, "pause", json!({})).await?;
+        ctx.client.listen(2).await?;
+        note(&mut p, ctx, "pause");
+    }
+    mp_command(ctx, "off", json!({})).await?;
+    ctx.client.wait_text(&mp, "state", 15, "OFF").await?;
+    ctx.client.listen(5).await?;
+    note(&mut p, ctx, "off");
+    for step in ["Remote wake while asleep", "on", "Remote wake after on"] {
+        if step == "on" {
+            mp_command(ctx, "on", json!({})).await?;
+            ctx.client
+                .wait_attr(&mp, "state", ON_STATE_SECS, is_on_state)
+                .await?;
+        } else {
+            remote_sleep(ctx).await?;
+            let mark = ctx.driver.log_len();
+            ctx.client.send_event("exit_standby").await?;
+            wait_joined(ctx, mark, Instant::now(), 15).await?;
+            ctx.client.refresh_states().await?;
+        }
+        ctx.client.listen(5).await?;
+        note(&mut p, ctx, step);
+    }
+    let (end_title, end_image) = shown(ctx);
+    ensure!(
+        end_title != title || end_image == image,
+        "title {title:?} is shown without its image: {}",
+        p.lines.join("; ")
+    );
+    Ok(p.lines.join("; "))
+}
+
+/// What `play_pause` of the media player (a media command) and `PLAY_PAUSE_KEY` of the remote
+/// entity (a key) do right after a change of the app, and on the Home Screen. For each of the
+/// two it opens the app that played at the start and sends `play` if it does not play, opens
+/// Music, and sends the command up to 3 times until Music plays. Then it sends `pause` and
+/// `HOME`, and the command one more time. After each step it logs the state, the app and the
+/// title of the second connection. It has no pass rule. Only with `--only play_pause_ways`: it
+/// opens apps and starts playback.
+pub async fn play_pause_ways(ctx: &mut Ctx) -> Check {
+    let mp = ctx.mp();
+    let first = ctx.client.text(&mp, "source");
+    let music = ctx
+        .oracle
+        .as_ref()
+        .and_then(|o| o.app_name(MUSIC))
+        .unwrap_or("Music")
+        .to_owned();
+    if first.is_empty() || first == music || !has_value(ctx, &mp, "source_list", &music) {
+        return Err(Fail::skip(
+            "the probe needs an app other than Music that plays, and Music in the source list",
+        ));
+    }
+    let mut p = Probe {
+        name: "play_pause_ways",
+        start: Instant::now(),
+        lines: Vec::new(),
+    };
+    for way in ["play_pause", "PLAY_PAUSE_KEY"] {
+        mp_command(ctx, "select_source", json!({ "source": first })).await?;
+        ctx.client.listen(5).await?;
+        if oracle_mrp(ctx)?.playback_state() != Some(PlaybackState::Playing) {
+            mp_command(ctx, "play", json!({})).await?;
+            ctx.client.listen(3).await?;
+        }
+        p.note(format!("{way}: {first} opened: {}", UrlView::read(ctx)?));
+        mp_command(ctx, "select_source", json!({ "source": music })).await?;
+        ctx.client.listen(4).await?;
+        p.note(format!("{way}: {music} opened: {}", UrlView::read(ctx)?));
+        let mut presses = 0;
+        let mut plays = false;
+        while presses < 3 && !plays {
+            presses += 1;
+            let code = send_play_pause(ctx, way).await?;
+            ctx.client.listen(3).await?;
+            let view = UrlView::read(ctx)?;
+            p.note(format!("{way}: press {presses}, code {code}: {view}"));
+            plays = view.state == Some(PlaybackState::Playing)
+                && view.app.as_deref().is_some_and(|app| app.contains(&music));
+        }
+        p.note(format!(
+            "{way}: {music} plays: {plays}, after {presses} presses"
+        ));
+        mp_command(ctx, "pause", json!({})).await?;
+        ctx.client.listen(2).await?;
+        press(ctx, "HOME").await?;
+        ctx.client.listen(3).await?;
+        p.note(format!(
+            "{way}: paused, Home Screen: {}",
+            UrlView::read(ctx)?
+        ));
+        let code = send_play_pause(ctx, way).await?;
+        ctx.client.listen(3).await?;
+        p.note(format!(
+            "{way}: on the Home Screen, code {code}: {}",
+            UrlView::read(ctx)?
+        ));
+        if oracle_mrp(ctx)?.playback_state() == Some(PlaybackState::Playing) {
+            mp_command(ctx, "pause", json!({})).await?;
+            ctx.client.listen(2).await?;
+        }
+    }
+    Ok(p.lines.join("; "))
+}
+
+/// Send `play_pause` of the media player, or the simple command `way` of the remote entity.
+/// Returns the response code.
+async fn send_play_pause(ctx: &mut Ctx, way: &str) -> Result<u64, Fail> {
+    if way == "play_pause" {
+        let mp = ctx.mp();
+        command_code(ctx, "media_player", &mp, way, json!({})).await
+    } else {
+        let remote = ctx.remote();
+        command_code(
+            ctx,
+            "remote",
+            &remote,
+            "send_cmd",
+            json!({ "command": way }),
+        )
+        .await
+    }
+}
+
 /// What the Mute key does, for example while HDMI-CEC controls the volume. Control first: `mute`
 /// and `unmute` of the media player through the driver. Then `mute_toggle` two times through the
 /// driver, and `Key::Mute` two times over the second connection. After each command it logs the
