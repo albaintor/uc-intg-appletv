@@ -15,6 +15,6 @@
 ## 3. Records
 
 - [x] 3.1 Add a `CHANGELOG.md` entry under Fixed
-- [ ] 3.2 Run `openspec validate --changes --strict`; archive after `channel-change-drops-the-short-item-image`, which this delta builds on
-- [ ] 3.3 Sim runs with `--only channel_fields`: in an app without channels, for example the Music app, channel up and channel down do not restart the position; in a live TV app, the driver log has the line `channels share this title` only after a change between two channels with the same title, never after a change to another title
-- [ ] 3.4 The owner checks on the Remote with a live TV app: channels with the same title show the icon of the app after one change between two of them
+- [x] 3.2 Run `openspec validate --changes --strict`; archive after `channel-change-drops-the-short-item-image`, which this delta builds on
+- [x] 3.3 Sim runs with `--only channel_fields`: in an app without channels, for example the Music app, channel up and channel down do not restart the position; in a live TV app, the driver log has the line `channels share this title` only after a change between two channels with the same title, never after a change to another title
+- [x] 3.4 The owner checks on the Remote with a live TV app: channels with the same title show the icon of the app after one change between two of them

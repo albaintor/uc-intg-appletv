@@ -108,6 +108,21 @@ keys included.
   position there (tasks.md 3.3). The owner checks the case on the Remote with a live TV app.
 - Nothing to migrate: the images seen before are kept in memory only.
 
+Device runs, 2026-12-28:
+
+- Sim run with `channel_fields` in the Music app, a paused song: 5 channel keys changed no
+  value.
+- Sim run with `channel_fields` in a live TV app, before `channel_base` was added: 6 changes
+  between channels with the same title, 5 of them started a new item. The missed one sent an
+  update without a position first. The driver log had the line `channels share this title`
+  once, after the first of these changes, and not after a change to another title.
+- The physical Remote with a build of this change, a live TV app, 14 presses of channel up.
+  From the exported log of the Remote: the line `channels share this title` came once, after
+  the first change between two channels with the same title, and not after a change to another
+  title. Each later item with that title was a new item, also the one whose channel sent an
+  update without a position first. Each of them showed the icon of the app; one came with an
+  image of the app and showed that image. The owner saw no image of another channel.
+
 ## Open Questions
 
 None.
