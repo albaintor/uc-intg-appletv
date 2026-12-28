@@ -25,9 +25,9 @@ Phase 2 depends on phase 1.
 
 Phase 3 depends on phase 2. Each run needs the approval of the maintainer.
 
-- [ ] 3.1 remote-sim with `--only play_pause_ways`, with the Music app closed in the app switcher and another app playing before the run: the line `play_pause: Music opened` shows that nothing plays, and Music plays after one press of `play_pause`. Write the result into design.md
-- [ ] 3.2 remote-sim with `--only play_pause_reconnect`, with a third-party app playing before the run: note what the new connection reports and whether `play_pause` resumes the item. Write the result into design.md. An item that is not resumed is a new decision of the maintainer (ADR 0019)
-- [ ] 3.3 On a real Remote: the checkbox is on the options page of the advanced setup, and the play/pause button starts an app that was just opened with one press. Write the result into design.md
+- [x] 3.1 remote-sim with `--only play_pause_ways`, with the Music app closed in the app switcher and another app playing before the run: the line `play_pause: Music opened` shows that nothing plays, and Music plays after one press of `play_pause`. Write the result into design.md
+- [x] 3.2 remote-sim with `--only play_pause_reconnect`, with a third-party app playing before the run: note what the new connection reports and whether `play_pause` resumes the item. Write the result into design.md. An item that is not resumed is a new decision of the maintainer (ADR 0019)
+- [x] 3.3 On a real Remote: the checkbox is on the options page of the advanced setup, and the play/pause button starts an app that was just opened with one press. Write the result into design.md
 
 ## Workflow follow-up
 

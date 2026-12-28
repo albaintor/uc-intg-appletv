@@ -98,6 +98,34 @@ Bounds: none new.
 - `config.json` and backups: nothing to migrate. A file without `play_pause_key` loads with the
   option on, and the driver writes the field at the next save.
 
+## Device results
+
+2026-12-28, tvOS 27.3, remote-sim with the driver of this change, the option on.
+
+- `play_pause_ways` (tasks.md 3.1): the Music app was closed in the app switcher and a video
+  played in the Apple TV app. After the Music app opened, the Apple TV reported no state, no app
+  and no title. One `play_pause` started a song in the Music app. After `PAUSE` and `HOME`,
+  `play_pause` resumed the song from the Home Screen, and `PLAY_PAUSE_KEY` did not.
+- `play_pause_reconnect` (tasks.md 3.2), with a video of the Apple TV app: after `PAUSE` and
+  `HOME`, the new second connection and the new driver connection both got the paused video,
+  and `play_pause` resumed it from the Home Screen.
+- `play_pause_reconnect` (tasks.md 3.2), with a live TV channel of a third-party app: after
+  `PAUSE` and `HOME`, the old second connection had the paused channel. The new second
+  connection and the new driver connection got no state, no app and no title, also after
+  `play_pause` and after `PLAY_PAUSE_KEY`. The connections report nothing for this channel, so
+  the run does not show whether it resumed.
+- `play_pause_reconnect` (tasks.md 3.2), with a video of a third-party app: after `PAUSE` and
+  `HOME`, the new second connection and the new driver connection both got the paused video,
+  so `play_pause` was the media command. After it, both connections had no state, no app and
+  no title, also after `PLAY_PAUSE_KEY`. The Apple TV stayed on the Home Screen.
+
+- Real Remote (tasks.md 3.3), with the driver of this change installed: the options page of
+  the advanced setup has the checkbox, ticked. With the Music app closed in the app switcher
+  and opened again, one press of the play/pause button played a song.
+
+No run shows a resume that the option takes away. Not checked: the live TV channel on the
+Home Screen with the option off.
+
 ## Open Questions
 
 None.
