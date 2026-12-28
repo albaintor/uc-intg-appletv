@@ -41,8 +41,8 @@ Phase 4 depends on phase 3. Each run needs the maintainer's approval.
 
 - [x] 4.1 remote-sim on the Apple TV, dev profile: `--only siri_asleep`; record the time to `ready`, the time to the awake state, whether Siri answered the question and how the session ended in design.md
 - [x] 4.2 remote-sim on the Apple TV, dev profile: `--only siri_remote_wake`, with the maintainer at the terminal; record the same values for try 1 and the result of try 2 (no audio: Siri must not open) in design.md
-- [ ] 4.3 The physical Remote, with a build of this change that the maintainer installs: the Apple TV sleeps and the Remote is in standby; press the voice button, speak at once, let go. Then the same with the button held until Siri answers or the Remote stops. Then one held press where the question is spoken only when Siri shows on the TV. If Siri stays open after a press: Siri, then Back twice. Then one press with the Apple TV awake. Record from the exported log: the time to `ready`, the chunks and bytes of each session, whether Siri answered and heard the first word, and what the Remote sent for the early let go
-- [ ] 4.4 When a run shows `TIMEOUT` in normal use, report it to the maintainer for the ask to ratv (design.md, decision 3); do not change the driver for it in this change
+- [x] 4.3 The physical Remote, with a build of this change that the maintainer installs: the Apple TV sleeps and the Remote is in standby; press the voice button, speak at once, let go. Then the same with the button held until Siri answers or the Remote stops. Then one held press where the question is spoken only when Siri shows on the TV. If Siri stays open after a press: Siri, then Back twice. Then one press with the Apple TV awake. Record from the exported log: the time to `ready`, the chunks and bytes of each session, whether Siri answered and heard the first word, and what the Remote sent for the early let go
+- [x] 4.4 When a run shows `TIMEOUT` in normal use, report it to the maintainer for the ask to ratv (design.md, decision 3); do not change the driver for it in this change
 
 ## Workflow follow-up
 

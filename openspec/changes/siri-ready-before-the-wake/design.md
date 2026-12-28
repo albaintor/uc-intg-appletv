@@ -263,6 +263,26 @@ put the Apple TV to sleep right before the session. The sim sends no `timeout` (
   (Context). In the run on the real Remote the Apple TV was awake after 5.44 s and 8.80 s
   (Context). The step on the physical Remote shows which case is normal use.
 
+The physical Remote with a build of this change, 2026-12-28, Auto mode. The Apple TV slept and
+the Remote was in standby. Two presses: the voice button was held and the question was spoken
+at once. Values from the exported log of the Remote:
+
+| Press | `ready` after | Awake after | Audio                     | End of the session                     |
+|-------|---------------|-------------|---------------------------|----------------------------------------|
+| 1     | about 10 ms   | 5651 ms     | 16 chunks, 51200 B, 1.6 s | No error. Siri answered the question.  |
+| 2     | about 12 ms   | 5526 ms     | 15 chunks, 48000 B, 1.5 s | No error. Siri answered the question.  |
+
+- The Remote records after an early `ready`: the audio came 1.6 s after `voice_start`, about 4 s
+  before the Apple TV was awake, and Siri heard the first word.
+- Each wake took about 5.6 s, inside the 13 s of the wait. No `TIMEOUT` and no
+  `Apple TV did not wake up in time for Siri`.
+- Siri sent its endpoint about 1.4 s after the second start and the session ended. Siri did not
+  stay open.
+- Not pressed, by the maintainer's decision: an early let go (covered by the unit tests and by
+  try 2 of `siri_remote_wake`), a question that is spoken only when Siri shows on the TV (the
+  risk of a question after silence stays open), and a press with the Apple TV awake (that path
+  has no change).
+
 ## Open Questions
 
 None. What is not known is listed under Risks and is answered by the device runs.
