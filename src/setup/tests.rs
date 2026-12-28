@@ -513,6 +513,22 @@ fn configure_links_the_chosen_device_and_sets_the_options() {
         assert_eq!(expected, cfg.global_volume, "{start} {value:?}");
     }
 
+    // A missing value keeps the play/pause option.
+    for (start, value, expected) in [
+        (true, None, true),
+        (false, None, false),
+        (true, Some("false"), false),
+        (false, Some("true"), true),
+    ] {
+        let mut cfg = DeviceConfig {
+            play_pause_key: start,
+            ..base.clone()
+        };
+        let values = value.map_or_default(|v| vec![("play_pause_key", v)]);
+        configure_with(&mut cfg, &list, None, &values);
+        assert_eq!(expected, cfg.play_pause_key, "{start} {value:?}");
+    }
+
     // A missing or unknown value keeps the Siri mode.
     for (value, expected) in [
         (None, SiriMode::Mrp),
@@ -1272,6 +1288,7 @@ async fn a_first_setup_pairs_and_replaces_the_devices() {
             credentials: new_credentials(),
             global_volume: false,
             siri_mode: SiriMode::Auto,
+            play_pause_key: true,
             unknown: UnknownFields::default(),
         };
         assert_eq!(vec![expected], setup.stored());
@@ -1303,7 +1320,7 @@ async fn a_typed_address_is_entered_for_the_device() {
         answer(&mut session, json!({ "uc.address": " 192.0.2.8 " }), PIN).await;
         let options = answer(&mut session, json!({ "pin": "1234" }), DEVICE).await;
         assert_eq!(
-            ["address", "global_volume", "siri_mode"],
+            ["address", "global_volume", "siri_mode", "play_pause_key"],
             options.field_ids().as_slice()
         );
         assert_eq!("192.0.2.8", field_value(&options, "address"));
@@ -1374,13 +1391,15 @@ async fn first_setup_and_reset_keep_the_devices_until_a_device_is_paired() {
     .await;
 }
 
-/// A first setup of a configured Apple TV keeps its key, name, volume option and Siri mode.
+/// A first setup of a configured Apple TV keeps its key, name, volume option, Siri mode and
+/// play/pause option.
 #[tokio::test]
 async fn a_first_setup_of_a_configured_apple_tv_keeps_its_key() {
     local(async {
         let cfg = DeviceConfig {
             global_volume: false,
             siri_mode: SiriMode::Mrp,
+            play_pause_key: false,
             ..device()
         };
         let setup = Setup::start("first-again", &[&cfg], vec![found_again()]).await;
@@ -1528,6 +1547,7 @@ async fn pairing_again_keeps_the_key_and_name() {
         let cfg = DeviceConfig {
             manual_address: true,
             siri_mode: SiriMode::Mrp,
+            play_pause_key: false,
             ..device()
         };
         let setup = Setup::start("pair-again", &[&cfg], Vec::new()).await;
@@ -1955,14 +1975,15 @@ async fn configure_keeps_device_changes_from_during_the_page() {
     .await;
 }
 
-/// Without the advanced setup, the options page has no address and no Siri protocol: they keep
-/// their values, also a manual address.
+/// Without the advanced setup, the options page has no address, no Siri protocol and no
+/// play/pause option: they keep their values, also a manual address.
 #[tokio::test]
 async fn configure_without_advanced_setup_keeps_the_address_and_siri_mode() {
     local(async {
         let cfg = DeviceConfig {
             manual_address: true,
             siri_mode: SiriMode::Mrp,
+            play_pause_key: false,
             ..device()
         };
         // The Apple TV still has the entered address.
@@ -2092,15 +2113,21 @@ async fn options_page_without_found_apple_tvs_has_no_list() {
         )
         .await;
         assert_eq!(
-            ["address", "global_volume", "siri_mode"],
+            ["address", "global_volume", "siri_mode", "play_pause_key"],
             options.field_ids().as_slice()
         );
-        let values = json!({ "address": "192.0.2.50", "siri_mode": "mrp" });
+        assert_eq!(true, *field_value(&options, "play_pause_key"));
+        let values = json!({
+            "address": "192.0.2.50",
+            "siri_mode": "mrp",
+            "play_pause_key": "false",
+        });
         assert_eq!(SetupResult::Completed, last(&mut session, values).await);
         let expected = DeviceConfig {
             address: Some(IpAddr::from([192, 0, 2, 50])),
             manual_address: true,
             siri_mode: SiriMode::Mrp,
+            play_pause_key: false,
             ..cfg
         };
         assert_eq!(vec![expected], setup.stored());
@@ -2126,7 +2153,7 @@ async fn options_page_after_a_failed_search_has_no_list() {
         )
         .await;
         assert_eq!(
-            ["address", "global_volume", "siri_mode"],
+            ["address", "global_volume", "siri_mode", "play_pause_key"],
             options.field_ids().as_slice()
         );
         let values = json!({ "global_volume": "false", "siri_mode": "mrp" });
@@ -2432,6 +2459,7 @@ async fn backup_page_has_the_devices() {
     local(async {
         let cfg = DeviceConfig {
             siri_mode: SiriMode::Mrp,
+            play_pause_key: false,
             ..device()
         };
         let setup = Setup::start("backup", &[&cfg], Vec::new()).await;
@@ -2453,6 +2481,7 @@ async fn backup_page_has_the_devices() {
         assert_eq!(cfg.key, list[0]["key"]);
         assert_eq!(cfg.pairing_id, list[0]["id"]);
         assert_eq!("mrp", list[0]["siri_mode"]);
+        assert_eq!(false, list[0]["play_pause_key"]);
         let result = last(&mut session, json!({ "uc.config": "x" })).await;
         assert_eq!(SetupResult::Completed, result);
         assert_eq!(vec![cfg], setup.stored());
@@ -2467,6 +2496,7 @@ async fn restore_page_restores_the_devices() {
     local(async {
         let cfg = DeviceConfig {
             siri_mode: SiriMode::Mrp,
+            play_pause_key: false,
             ..device()
         };
         let setup = Setup::start("restore", &[&cfg], Vec::new()).await;

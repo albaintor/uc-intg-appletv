@@ -58,6 +58,9 @@ pub struct DeviceConfig {
     pub global_volume: bool,
     /// Protocol for the Siri audio of this device.
     pub siri_mode: SiriMode,
+    /// Play/pause presses the Play/Pause key while nothing plays, so it goes to the app on the
+    /// screen.
+    pub play_pause_key: bool,
     /// Stored fields that this version does not know.
     #[serde(flatten)]
     pub unknown: UnknownFields,
@@ -245,6 +248,9 @@ impl<'de> Deserialize<'de> for DeviceConfig {
         let siri_mode = fields
             .get("siri_mode", |v| text(v)?.parse().ok())
             .unwrap_or(SiriMode::Auto);
+        let play_pause_key = fields
+            .get("play_pause_key", |v| v.as_bool())
+            .unwrap_or(true);
         let cfg = Self {
             pairing_id,
             key,
@@ -255,6 +261,7 @@ impl<'de> Deserialize<'de> for DeviceConfig {
             credentials,
             global_volume,
             siri_mode,
+            play_pause_key,
             unknown: UnknownFields(fields.object),
         };
         debug_assert_eq!(Ok(()), cfg.check());
@@ -607,6 +614,7 @@ pub(crate) mod tests {
             credentials: CREDS.parse().expect("credentials"),
             global_volume: true,
             siri_mode: SiriMode::Auto,
+            play_pause_key: true,
             unknown: UnknownFields::default(),
         }
     }
@@ -717,6 +725,7 @@ pub(crate) mod tests {
         assert!(store.is_empty());
         let d = DeviceConfig {
             siri_mode: SiriMode::Mrp,
+            play_pause_key: false,
             ..device()
         };
         store.add_or_update(d.clone()).await.expect("add");
@@ -858,13 +867,16 @@ pub(crate) mod tests {
         assert!(!with("manual_address", "yes".into()).manual_address);
         assert!(with("global_volume", "no".into()).global_volume);
         assert_eq!(SiriMode::Auto, with("siri_mode", 1.into()).siri_mode);
+        assert!(with("play_pause_key", "no".into()).play_pause_key);
         let mut v = good.clone();
         v["siri_mode"] = "mrp".into();
         v["global_volume"] = false.into();
+        v["play_pause_key"] = false.into();
         v["address"] = Value::Null;
         let read_back = read(v);
         assert_eq!(SiriMode::Mrp, read_back.siri_mode);
         assert!(!read_back.global_volume);
+        assert!(!read_back.play_pause_key);
         assert_eq!(None, read_back.address);
         // A manual address needs an address.
         assert!(with("manual_address", true.into()).manual_address);
@@ -1177,13 +1189,14 @@ pub(crate) mod tests {
         }
 
         /// The fields that take a default when they cannot be used.
-        const LENIENT: [&str; 6] = [
+        const LENIENT: [&str; 7] = [
             "name",
             "known_ids",
             "address",
             "manual_address",
             "global_volume",
             "siri_mode",
+            "play_pause_key",
         ];
 
         /// Any JSON value, with some values that the fields can use. No decimal numbers: they

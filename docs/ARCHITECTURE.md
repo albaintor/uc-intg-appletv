@@ -148,8 +148,8 @@ The normal setup searches the network and has no address field. The checkbox _Ad
 (`uc.expert`) on the intro page chooses the advanced setup: in a first setup, a reset or an add, a
 page to search, to enter the IP address, or to restore a backup (restore not for add); in the
 menu, backup, restore, the log level (`log_level`, a library page) and the own action `pair`.
-The device page and the options page show the IP address and the Siri protocol only in the
-advanced setup.
+The device page and the options page show the IP address, the Siri protocol and the play/pause
+option only in the advanced setup.
 
 ```mermaid
 stateDiagram-v2
@@ -199,7 +199,7 @@ stateDiagram-v2
 - The intro page is in `resources/driver.json`, with the checkbox `uc.expert`. Its label is in
   English, like the rest of the page. The ids of the library fields start with `uc.`; the ids of
   the own fields (`info` on the intro page, `pin`, `device`, `address`, `global_volume`,
-  `siri_mode`) do not.
+  `siri_mode`, `play_pause_key`) do not.
 - `locales/en_US.json` gives own English texts for some library pages, with the keys of the
   library. Other languages keep the library texts.
 - While pairing starts, the page `Connecting to <name>` is shown. A start that takes longer than
@@ -225,8 +225,9 @@ stateDiagram-v2
   after a connect failed this way since the driver started. With one device, the library shows
   no choice, so the mark is seen only for `remove`.
 - The device page (`device`) follows the PIN of a new device. It has the `global_volume`
-  option, and in the advanced setup the address and the Siri mode. A field that the page does
-  not show keeps its value; the address follows the address rule below.
+  option, and in the advanced setup the address, the Siri mode and the play/pause option
+  (`play_pause_key`). A field that the page does not show keeps its value; the address follows
+  the address rule below.
 - Address rule (`device_address`), for every setup path: an entered address in a shown field is
   the manual address. Otherwise the address stays while the own Apple TV of the device still has
   it, or while the search did not find its Apple TV; else the device takes the address of the
@@ -237,7 +238,7 @@ stateDiagram-v2
   it as the entered address.
 - `configure_device` searches the network and shows the options page: an Apple TV on the
   network to link the device to (its ids), the `global_volume` option, and in the advanced setup
-  an optional IP address and the Siri mode.
+  an optional IP address, the Siri mode and the play/pause option.
   The list hides the Apple TVs of other configured devices. When the device itself is not
   found, the list ends with a selected item that keeps the ids. When the search finds no Apple TV
   other than those of other configured devices, the page has no list; the other options are saved
@@ -327,10 +328,11 @@ stateDiagram-v2
   with a new count. The Remote wants the device now, so it does not wait for the timer. An
   ended 3 s window for a network that is not ready starts again.
 - Connect at once: after the loss of a stable connection (up for 30 s or more, the
-  `RetryPolicy` limit), after 3 timeouts, and after a new pairing, address or ids. The status goes
-  to `Connecting`, so the entities keep their state through this connect. Only if it fails do
-  they become unavailable, and the reconnect timer starts. A loss of a connection that was up for
-  a shorter time counts as a failed try: the entities become unavailable at once.
+  `RetryPolicy` limit), after 3 timeouts, and after a new pairing, address, ids or play/pause
+  option. The status goes to `Connecting`, so the entities keep their state through this
+  connect. Only if it fails do they become unavailable, and the reconnect timer starts. A loss
+  of a connection that was up for a shorter time counts as a failed try: the entities become
+  unavailable at once.
 - `Connected` can have only one protocol open. The actor tries to connect the missing protocol
   again and keeps the status.
 - With the MRP join, Companion connects first and the status becomes `Connected`. MRP connects
@@ -476,7 +478,11 @@ Each kind module has `entity`, which builds the entity for the library.
   the volume capabilities in the channel (`mute_key_after_wait`), logs the time, and then
   presses the Mute key or sets mute. `Action::ClearImageCache` has no call:
   `AppleTvActor::command` runs it when the command comes, also without a connection
-  (`clear_image_cache` in `device/actor/artwork.rs`).
+  (`clear_image_cache` in `device/actor/artwork.rs`). `play_pause` is `Call::PlayPause`, the
+  ratv call `AppleTv::play_pause`. With the device option `play_pause_key` (on by default),
+  ratv presses the Play/Pause key when MRP reports no playback state, no title and no command:
+  the key goes to the app on the screen. The actor gives the option to ratv at each connect
+  (`client_options`), so a change of it connects again (`update_config`).
 
 ## Entity command
 

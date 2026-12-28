@@ -94,6 +94,7 @@ impl AppleTvActor {
         let mut options = ClientOptions::default();
         options.name.clone_from(&self.ctx.client_name);
         options.stall_timeout = Some(STALL_TIMEOUT);
+        options.play_pause_key_when_nothing_plays = self.cfg.play_pause_key;
         options
     }
 
@@ -755,7 +756,8 @@ impl AppleTvActor {
 
     /// Keep the connection during the wait of a [`Disconnect`]. The missing protocols are tried
     /// at once, because their timer can have skipped tries in the wait. After a change of
-    /// address, pairing or device ids in the wait, connects again with the new values.
+    /// address, pairing, device ids or the play/pause option in the wait, connects again with
+    /// the new values.
     ///
     /// [`Disconnect`]: crate::device::DeviceMsg::Disconnect
     pub(super) fn want_again(&mut self, ctx: &mut Ctx<Self>) {
@@ -769,10 +771,11 @@ impl AppleTvActor {
         }
     }
 
-    /// Connect again at once after a change of address, pairing or device ids, see
-    /// [`Self::reconnect_now`]. A command from before the change that does not run yet is not
-    /// sent (see `run::Start::running`). A voice start from before that has not started Siri does
-    /// not start it (see `siri::SiriFlags::closed`). A reconnect timer from before is stopped.
+    /// Connect again at once after a change of address, pairing, device ids or the play/pause
+    /// option, see [`Self::reconnect_now`]. A command from before the change that does not run
+    /// yet is not sent (see `run::Start::running`). A voice start from before that has not
+    /// started Siri does not start it (see `siri::SiriFlags::closed`). A reconnect timer from
+    /// before is stopped.
     pub(super) fn reconnect_for_config(&mut self, ctx: &mut Ctx<Self>) {
         info!("[{}] configuration changed, reconnecting", self.cfg.name);
         self.disconnects.fetch_add(1, Ordering::Relaxed);
@@ -1798,6 +1801,54 @@ mod tests {
                 .await,
                 "new configuration"
             );
+        })
+        .await;
+    }
+
+    /// The play/pause option of the configuration goes to ratv at the connect. A change of it
+    /// connects again and keeps the known endpoints. With a pairing error it does not connect.
+    #[tokio::test]
+    async fn play_pause_option_goes_to_ratv_and_connects_again() {
+        local(async {
+            let actor = idle_actor("play-pause-option");
+            let state = actor
+                .send(RunCtx(|act: &mut AppleTvActor, ctx: &mut Ctx<_>| {
+                    act.want = true;
+                    act.endpoints = Some(Endpoints::new(None, None));
+                    let on = act.client_options().play_pause_key_when_nothing_plays;
+                    // The same configuration does not connect.
+                    act.update_config(act.cfg.clone(), ctx);
+                    let same = act.connects;
+                    // A pairing error stays.
+                    act.set_status(DeviceStatus::AuthError);
+                    let cfg = DeviceConfig {
+                        play_pause_key: false,
+                        ..act.cfg.clone()
+                    };
+                    act.update_config(cfg, ctx);
+                    let off = act.client_options().play_pause_key_when_nothing_plays;
+                    let rejected = (act.status, act.connects);
+                    act.set_status(DeviceStatus::Disconnected);
+                    let cfg = DeviceConfig {
+                        play_pause_key: true,
+                        ..act.cfg.clone()
+                    };
+                    act.update_config(cfg, ctx);
+                    let state = (
+                        on,
+                        same,
+                        off,
+                        rejected,
+                        act.connects,
+                        act.endpoints.is_some(),
+                    );
+                    act.close(ctx);
+                    state
+                }))
+                .await
+                .unwrap();
+            let rejected = (DeviceStatus::AuthError, 0);
+            assert_eq!((true, 0, false, rejected, 1, true), state);
         })
         .await;
     }

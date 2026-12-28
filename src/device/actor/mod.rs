@@ -293,8 +293,8 @@ pub struct AppleTvActor {
     /// start from before that has not started Siri does not start it. Shared with the Siri session
     /// futures.
     closes: Arc<AtomicU64>,
-    /// Set when the address, pairing or device ids change during the wait of a
-    /// [`DeviceMsg::Disconnect`].
+    /// Set when the address, pairing, device ids or the play/pause option change during the
+    /// wait of a [`DeviceMsg::Disconnect`].
     /// A connect or command in the wait then connects again with them.
     stale_config: bool,
     /// Incremented when Companion connects or closes. Results of older Companion requests are
@@ -943,15 +943,20 @@ impl AppleTvActor {
     /// See [`DeviceMsg::UpdateConfig`].
     fn update_config(&mut self, cfg: DeviceConfig, ctx: &mut Ctx<Self>) {
         // Another pairing id is another pairing, like other credentials.
-        let reconnect = cfg.credentials != self.cfg.credentials
+        let target = cfg.credentials != self.cfg.credentials
             || cfg.pairing_id != self.cfg.pairing_id
             || cfg.address != self.cfg.address
             || !discovery::same_ids(&cfg.known_ids, &self.cfg.known_ids);
+        // ratv takes the play/pause option only at a connect. The option does not make a
+        // pairing valid: a pairing error stays, and the next connect uses the option.
+        let option =
+            cfg.play_pause_key != self.cfg.play_pause_key && self.status != DeviceStatus::AuthError;
         self.set_config(cfg);
         self.cfg_version += 1;
-        if reconnect {
+        if target {
             self.endpoints = None;
         }
+        let reconnect = target || option;
         if reconnect && self.want {
             self.reconnect_for_config(ctx);
         } else if reconnect && self.status == DeviceStatus::Connected {

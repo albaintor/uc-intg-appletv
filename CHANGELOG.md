@@ -28,6 +28,9 @@ their notes only on GitHub.
 
 ### Changed
 
+- When nothing plays, play/pause goes to the app on the screen, so one press is enough right
+  after an app was opened. On the Home Screen it then does nothing. An option in the advanced
+  setup turns this off for an Apple TV.
 - Opening an app that is not installed (play media) sends nothing and logs that the app is not
   installed.
 - A `UC_SETUP_TIMEOUT` that is not a whole number of seconds no longer stops the driver. The

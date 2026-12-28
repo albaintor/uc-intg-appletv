@@ -141,11 +141,16 @@ With _Advanced setup_ ticked on the first page, the page also has:
 - _Siri protocol_: keep it at _Auto_. Siri then uses Companion, the protocol of the iPhone remote,
   and MRP only when Companion is not connected. _MRP only_ is only for finding errors. See
   [Network and wake-up](#network-and-wake-up) for the protocols.
+- _When nothing plays, play/pause goes to the app on the screen_ is on by default. Play/pause
+  then presses the Play/Pause key when the Apple TV reports that nothing plays, for example
+  right after an app was opened. Turn it off to always send the play/pause media command. See
+  [Known limits](#known-limits).
 
-Without _Advanced setup_, the Siri protocol keeps its value. An IP address that you entered stays
-while the Apple TV still has it, or while the search does not find the Apple TV. When the Apple TV
-has another address, or when you choose another Apple TV in _Apple TV on the network_, the driver
-uses the address that the search found. A link to another Apple TV always ends the entered address.
+Without _Advanced setup_, the Siri protocol and the play/pause option keep their values. An IP
+address that you entered stays while the Apple TV still has it, or while the search does not
+find the Apple TV. When the Apple TV has another address, or when you choose another Apple TV in
+_Apple TV on the network_, the driver uses the address that the search found. A link to another
+Apple TV always ends the entered address.
 
 _Configure a device_ has one more field:
 
@@ -294,6 +299,11 @@ docker run -d --name uc-intg-appletv --network host \
   shows the average volume of the speakers. Volume up and down work.
 - The Apple TV does not report the app in front. The app select shows the app opened through the
   driver or the app that plays media.
+- Play/pause goes to the app that plays or has a paused item, also when another app is on the
+  screen. When nothing plays, it presses the Play/Pause key, which goes to the app on the screen.
+  On the Home Screen it then does nothing. With the setup option off, the Apple TV decides: it
+  can start music in the background, and an app that was just opened can need several presses.
+  `PLAY_PAUSE_KEY` always presses the key.
 - The Apple TV does not report the current account. The account select shows the last account chosen
   through the driver.
 - Metadata, artwork and playback speeds depend on the app. Many apps send only some of them.
@@ -406,8 +416,9 @@ MRP (Media Remote Protocol) gives most of the playback data.
 - The driver connects Companion first. Commands wait at most 0.5 seconds for MRP. Siri in the
   _MRP only_ mode waits for the MRP connect, also at most 10 seconds.
 - The driver connects again at once when a connection that was up for 30 seconds or more is lost,
-  when 3 commands or state reads time out within 60 seconds, and after a new pairing, address or
-  device ids. The entities keep their state, and become unavailable only if that connect fails.
+  when 3 commands or state reads time out within 60 seconds, and after a new pairing, address,
+  device ids or play/pause option. The entities keep their state, and become unavailable only if
+  that connect fails.
   After that, the wait between tries grows from 0.5 to 5 seconds.
 
 ### Log format

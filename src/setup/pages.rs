@@ -15,16 +15,16 @@ pub fn pin(name: &str) -> Form {
         .field(Field::text("pin", format!("Enter the PIN shown on {name}")).pattern("^[0-9]{4}$"))
 }
 
-/// The options of a new Apple TV after the pairing. The address and the Siri protocol only in
-/// the advanced setup (`expert`).
+/// The options of a new Apple TV after the pairing. The address, the Siri protocol and the
+/// play/pause option only in the advanced setup (`expert`).
 pub fn device(cfg: &DeviceConfig, expert: bool) -> Form {
     options(Form::new("Apple TV settings"), cfg, expert)
 }
 
 /// The options of a configured device, and the Apple TVs on the network it can be linked to.
 /// The list has an item that keeps the identifiers only when the device itself is not found.
-/// Without an Apple TV that can be linked, the page has no list. The address and the Siri
-/// protocol only in the advanced setup (`expert`).
+/// Without an Apple TV that can be linked, the page has no list. The address, the Siri protocol
+/// and the play/pause option only in the advanced setup (`expert`).
 pub fn configure(cfg: &DeviceConfig, found: &[Found], expert: bool) -> Form {
     let form = Form::new(format!("Configure {}", cfg.name));
     let form = if found.is_empty() {
@@ -44,14 +44,15 @@ pub fn configure(cfg: &DeviceConfig, found: &[Found], expert: bool) -> Form {
     options(form, cfg, expert)
 }
 
-/// `form` with the options of `cfg`: the address and the Siri protocol only when `expert` is
-/// set. A page without them keeps the Siri mode; the address follows the address rule of the
-/// setup.
+/// `form` with the options of `cfg`: the address, the Siri protocol and the play/pause option
+/// only when `expert` is set. A page without them keeps the Siri mode and the play/pause option;
+/// the address follows the address rule of the setup.
 fn options(form: Form, cfg: &DeviceConfig, expert: bool) -> Form {
     if expert {
         form.field(address(cfg))
             .field(global_volume(cfg.global_volume))
             .field(siri_mode(cfg.siri_mode))
+            .field(play_pause_key(cfg.play_pause_key))
     } else {
         form.field(global_volume(cfg.global_volume))
     }
@@ -79,6 +80,14 @@ fn siri_mode(value: SiriMode) -> Field {
     )
     .selected(<&str>::from(value))
     .into()
+}
+
+fn play_pause_key(value: bool) -> Field {
+    Field::checkbox(
+        "play_pause_key",
+        "When nothing plays, play/pause goes to the app on the screen",
+        value,
+    )
 }
 
 fn global_volume(value: bool) -> Field {
