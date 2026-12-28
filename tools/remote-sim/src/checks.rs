@@ -3251,7 +3251,7 @@ pub async fn wake_image(ctx: &mut Ctx) -> Check {
     };
     note(&mut p, ctx, "start");
     if mp_state(ctx) == "PLAYING" {
-        mp_command(ctx, "pause", json!({})).await?;
+        mp_command(ctx, "PAUSE", json!({})).await?;
         ctx.client.listen(2).await?;
         note(&mut p, ctx, "pause");
     }
@@ -3286,25 +3286,13 @@ pub async fn wake_image(ctx: &mut Ctx) -> Check {
 
 /// What `play_pause` of the media player (a media command) and `PLAY_PAUSE_KEY` of the remote
 /// entity (a key) do right after a change of the app, and on the Home Screen. For each of the
-/// two it opens the app that played at the start and sends `play` if it does not play, opens
-/// Music, and sends the command up to 3 times until Music plays. Then it sends `pause` and
+/// two it opens the app that played at the start and sends `PLAY` if it does not play, opens
+/// Music, and sends the command up to 3 times until Music plays. Then it sends `PAUSE` and
 /// `HOME`, and the command one more time. After each step it logs the state, the app and the
 /// title of the second connection. It has no pass rule. Only with `--only play_pause_ways`: it
 /// opens apps and starts playback.
 pub async fn play_pause_ways(ctx: &mut Ctx) -> Check {
-    let mp = ctx.mp();
-    let first = ctx.client.text(&mp, "source");
-    let music = ctx
-        .oracle
-        .as_ref()
-        .and_then(|o| o.app_name(MUSIC))
-        .unwrap_or("Music")
-        .to_owned();
-    if first.is_empty() || first == music || !has_value(ctx, &mp, "source_list", &music) {
-        return Err(Fail::skip(
-            "the probe needs an app other than Music that plays, and Music in the source list",
-        ));
-    }
+    let (first, music) = play_pause_apps(ctx)?;
     let mut p = Probe {
         name: "play_pause_ways",
         start: Instant::now(),
@@ -3314,7 +3302,7 @@ pub async fn play_pause_ways(ctx: &mut Ctx) -> Check {
         mp_command(ctx, "select_source", json!({ "source": first })).await?;
         ctx.client.listen(5).await?;
         if oracle_mrp(ctx)?.playback_state() != Some(PlaybackState::Playing) {
-            mp_command(ctx, "play", json!({})).await?;
+            mp_command(ctx, "PLAY", json!({})).await?;
             ctx.client.listen(3).await?;
         }
         p.note(format!("{way}: {first} opened: {}", UrlView::read(ctx)?));
@@ -3335,7 +3323,7 @@ pub async fn play_pause_ways(ctx: &mut Ctx) -> Check {
         p.note(format!(
             "{way}: {music} plays: {plays}, after {presses} presses"
         ));
-        mp_command(ctx, "pause", json!({})).await?;
+        mp_command(ctx, "PAUSE", json!({})).await?;
         ctx.client.listen(2).await?;
         press(ctx, "HOME").await?;
         ctx.client.listen(3).await?;
@@ -3350,8 +3338,132 @@ pub async fn play_pause_ways(ctx: &mut Ctx) -> Check {
             UrlView::read(ctx)?
         ));
         if oracle_mrp(ctx)?.playback_state() == Some(PlaybackState::Playing) {
-            mp_command(ctx, "pause", json!({})).await?;
+            mp_command(ctx, "PAUSE", json!({})).await?;
             ctx.client.listen(2).await?;
+        }
+    }
+    Ok(p.lines.join("; "))
+}
+
+/// The app that plays at the start and the app that the play/pause probes open: the app of
+/// `--play-pause-app`, or Music. Skips when nothing plays in another app, or when the app is not
+/// in the source list.
+fn play_pause_apps(ctx: &Ctx) -> Result<(String, String), Fail> {
+    let mp = ctx.mp();
+    let first = ctx.client.text(&mp, "source");
+    let target = ctx.opt.play_pause_app.clone().unwrap_or_else(|| {
+        ctx.oracle
+            .as_ref()
+            .and_then(|o| o.app_name(MUSIC))
+            .unwrap_or("Music")
+            .to_owned()
+    });
+    if first.is_empty() || first == target || !has_value(ctx, &mp, "source_list", &target) {
+        return Err(Fail::skip(format!(
+            "the probe needs an app other than {target} that plays, and {target} in the source \
+             list"
+        )));
+    }
+    Ok((first, target))
+}
+
+/// What `PLAY_PAUSE_KEY` and `play_pause` do on the Home Screen while nothing plays. It opens
+/// the app that played at the start, then the app of [`play_pause_apps`], and sends `HOME`. The
+/// second app must be closed in the app switcher before the run: it skips when something plays
+/// after that app opened. Then it sends the key 3 times and the media command 3 times, and
+/// stops when something plays. After each step it logs the state, the app and the title of the
+/// second connection. It has no pass rule. Only with `--only play_pause_home`.
+pub async fn play_pause_home(ctx: &mut Ctx) -> Check {
+    let (first, target) = play_pause_apps(ctx)?;
+    let mut p = Probe {
+        name: "play_pause_home",
+        start: Instant::now(),
+        lines: Vec::new(),
+    };
+    mp_command(ctx, "select_source", json!({ "source": first })).await?;
+    ctx.client.listen(5).await?;
+    mp_command(ctx, "select_source", json!({ "source": target })).await?;
+    ctx.client.listen(4).await?;
+    let view = UrlView::read(ctx)?;
+    p.note(format!("{target} opened: {view}"));
+    if view.state.is_some() || view.title.is_some() {
+        return Err(Fail::skip(format!(
+            "something plays after {target} opened: close {target} in the app switcher before \
+             the run"
+        )));
+    }
+    press(ctx, "HOME").await?;
+    ctx.client.listen(3).await?;
+    p.note(format!("Home Screen: {}", UrlView::read(ctx)?));
+    'ways: for way in ["PLAY_PAUSE_KEY", "play_pause"] {
+        for n in 1..=3 {
+            let code = send_play_pause(ctx, way).await?;
+            ctx.client.listen(3).await?;
+            let view = UrlView::read(ctx)?;
+            p.note(format!("{way}: press {n}, code {code}: {view}"));
+            if view.state == Some(PlaybackState::Playing) {
+                mp_command(ctx, "PAUSE", json!({})).await?;
+                ctx.client.listen(2).await?;
+                break 'ways;
+            }
+        }
+    }
+    Ok(p.lines.join("; "))
+}
+
+/// What a new connection sees of a paused item on the Home Screen, and what `play_pause` and
+/// `PLAY_PAUSE_KEY` do then. An app must play at the start, for example a third-party app. It
+/// sends `PAUSE` and `HOME`, opens a new second connection, and starts the driver again so that
+/// the driver has a new connection too. Then it sends the media command and, if nothing plays
+/// after it, the key. After each step it logs the state, the app and the title of the second
+/// connection, and the state and the title of the media player. It has no pass rule. Only with
+/// `--only play_pause_reconnect`.
+pub async fn play_pause_reconnect(ctx: &mut Ctx) -> Check {
+    let mut p = Probe {
+        name: "play_pause_reconnect",
+        start: Instant::now(),
+        lines: Vec::new(),
+    };
+    let view = UrlView::read(ctx)?;
+    if view.state != Some(PlaybackState::Playing) {
+        return Err(Fail::skip("the probe needs an app that plays"));
+    }
+    p.note(format!("start: {view}"));
+    mp_command(ctx, "PAUSE", json!({})).await?;
+    ctx.client.listen(2).await?;
+    press(ctx, "HOME").await?;
+    ctx.client.listen(3).await?;
+    p.note(format!(
+        "paused, Home Screen, old second connection: {}",
+        UrlView::read(ctx)?
+    ));
+    reconnect_oracle(ctx).await?;
+    p.note(format!("new second connection: {}", UrlView::read(ctx)?));
+    ctx.driver.stop().await;
+    restart(ctx).await?;
+    entity_ids(ctx).await?;
+    subscribe_all(ctx).await?;
+    wait_available(ctx, 30).await?;
+    ctx.client.listen(5).await?;
+    let mp = ctx.mp();
+    p.note(format!(
+        "new driver connection: media player {}, title {:?}",
+        ctx.client.text(&mp, "state"),
+        ctx.client.text(&mp, "media_title")
+    ));
+    for way in ["play_pause", "PLAY_PAUSE_KEY"] {
+        let code = send_play_pause(ctx, way).await?;
+        ctx.client.listen(3).await?;
+        let view = UrlView::read(ctx)?;
+        p.note(format!(
+            "{way}: code {code}: {view}; media player {}, title {:?}",
+            ctx.client.text(&mp, "state"),
+            ctx.client.text(&mp, "media_title")
+        ));
+        if view.state == Some(PlaybackState::Playing) {
+            mp_command(ctx, "PAUSE", json!({})).await?;
+            ctx.client.listen(2).await?;
+            break;
         }
     }
     Ok(p.lines.join("; "))

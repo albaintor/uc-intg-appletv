@@ -281,6 +281,8 @@ The time of a step includes the time you need to answer.
   The overlay blocks navigation until Siri and then Back twice are pressed.
 - `--music-url <url>` is the `music.apple.com` link that `open_url` opens on the Apple TV.
 - `--launch-ids a,b` adds bundle ids to the ones that `launch_unlisted` tries.
+- `--play-pause-app <name>` is the app that `play_pause_ways` and `play_pause_home` open, by its
+  name in the source list. Without it they open Music.
 
 ## Choose checks
 
@@ -453,9 +455,23 @@ item is shown at the end without its image. It runs only with `--only wake_image
 `PLAY_PAUSE_KEY` of the remote entity (a key) do right after a change of the app, and on the Home
 Screen. Play something in an app other than Music first, then run it. For each of the two it
 opens that app, opens Music and sends the command up to 3 times until Music plays, then sends
-`pause` and `HOME` and the command one more time. After each step it logs the state, the app and
-the title of the second connection. It has no pass rule and runs only with
+`PAUSE` and `HOME` and the command one more time. To see what `play_pause` does while nothing
+plays, close Music in the app switcher before the run. After each step it logs the state, the
+app and the title of the second connection. It has no pass rule and runs only with
 `--only play_pause_ways`.
+
+`play_pause_home` shows what `PLAY_PAUSE_KEY` and `play_pause` do on the Home Screen while
+nothing plays. Close Music in the app switcher and play something in another app first. It opens
+that app, opens Music and sends `HOME`. It skips when something plays after Music opened. Then it
+sends the key 3 times and the media command 3 times, and stops when something plays. It has no
+pass rule and runs only with `--only play_pause_home`.
+
+`play_pause_reconnect` shows what a new connection sees of a paused item on the Home Screen.
+Play something first, for example in a third-party app. It sends `PAUSE` and `HOME`, opens a new
+second connection and starts the driver again. Then it sends `play_pause` and, if nothing plays
+after it, `PLAY_PAUSE_KEY`. After each step it logs the state, the app and the title of the
+second connection and of the media player. It has no pass rule and runs only with
+`--only play_pause_reconnect`.
 
 `mute_key` shows what the Mute key does, for example while HDMI-CEC controls the volume. Play an
 item with sound first. As a control, it sends `mute` and `unmute` of the media player through the

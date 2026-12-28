@@ -7,8 +7,9 @@
 //! `atv_restart`, `conn_lost`, `wrong_creds`, `hold`, `hold_lost`, `hold_media_player`,
 //! `standby_run`, `unreachable`, `key_up_standby`, `key_up_awake`, `hold_pace`, `skip_ways`,
 //! `open_url`, `captions_toggle`, `app_icons`, `icon_fallback`, `launch_unlisted`,
-//! `now_playing_fields`, `channel_fields`, `wake_image`, `play_pause_ways`, `mute_key`,
-//! `setup_search` and `siri_remote_wake` run only when `--only` names them.
+//! `now_playing_fields`, `channel_fields`, `wake_image`, `play_pause_ways`, `play_pause_home`,
+//! `play_pause_reconnect`, `mute_key`, `setup_search` and `siri_remote_wake` run only when
+//! `--only` names them.
 //!
 //! The driver pairing comes from a `config.json` of the driver: the setup restores it as a
 //! backup. Values are compared with a second connection that has its own pairing, see
@@ -38,6 +39,8 @@
 //! `--music-url` is the `music.apple.com` link that `open_url` opens on the Apple TV.
 //!
 //! `--launch-ids a,b` adds bundle ids to the ones that `launch_unlisted` tries.
+//! `--play-pause-app <name>` is the app that `play_pause_ways` and `play_pause_home` open, by its
+//! name in the source list. Without it they open Music.
 
 #![deny(clippy::print_stdout, clippy::print_stderr)]
 
@@ -54,7 +57,7 @@ use std::time::{Duration, Instant};
 use ws::Client;
 
 /// All steps in the order of [`run`].
-const STEPS: [&str; 72] = [
+const STEPS: [&str; 74] = [
     "metadata",
     "setup_input",
     "setup",
@@ -122,6 +125,8 @@ const STEPS: [&str; 72] = [
     "channel_fields",
     "wake_image",
     "play_pause_ways",
+    "play_pause_home",
+    "play_pause_reconnect",
     "mute_key",
     "setup_search",
     "siri_remote_wake",
@@ -135,7 +140,7 @@ const BASE_STEPS: [&str; 3] = ["setup", "entities", "states"];
 const END_STEPS: [&str; 2] = ["restore_power", "log"];
 
 /// Steps that run only when `--only` names them.
-const OPT_IN_STEPS: [&str; 25] = [
+const OPT_IN_STEPS: [&str; 27] = [
     "third_party",
     "atv_restart",
     "conn_lost",
@@ -158,6 +163,8 @@ const OPT_IN_STEPS: [&str; 25] = [
     "channel_fields",
     "wake_image",
     "play_pause_ways",
+    "play_pause_home",
+    "play_pause_reconnect",
     "mute_key",
     "setup_search",
     "siri_remote_wake",
@@ -377,6 +384,9 @@ pub struct Options {
     pub search_address: Option<IpAddr>,
     /// More bundle ids for the `launch_unlisted` step.
     pub launch_ids: Vec<String>,
+    /// The app that `play_pause_ways` and `play_pause_home` open, by its name in the source
+    /// list. Music without it.
+    pub play_pause_app: Option<String>,
     /// `pair-driver` sends the wrong PIN 0000 two times first and expects the PIN page again each
     /// time.
     pub wrong_pin: bool,
@@ -1015,6 +1025,7 @@ fn parse_from(args: impl Iterator<Item = String>) -> Result<Options, String> {
         music_url: None,
         search_address: None,
         launch_ids: Vec::new(),
+        play_pause_app: None,
         wrong_pin: false,
         port: 19190,
         interface: IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
@@ -1058,6 +1069,9 @@ fn parse_from(args: impl Iterator<Item = String>) -> Result<Options, String> {
             "--launch-ids" => {
                 let ids = args.next().ok_or("--launch-ids needs bundle ids")?;
                 opt.launch_ids = ids.split(',').map(str::to_owned).collect();
+            }
+            "--play-pause-app" => {
+                opt.play_pause_app = Some(args.next().ok_or("--play-pause-app needs a name")?);
             }
             "--wrong-pin" => opt.wrong_pin = true,
             "--port" => {
@@ -1552,6 +1566,10 @@ async fn middle_steps(ctx: &mut Ctx) {
     ctx.step("wake_image", checks::wake_image).await;
     // Opens apps and starts playback, so only with `--only play_pause_ways`.
     ctx.step("play_pause_ways", checks::play_pause_ways).await;
+    // Open apps, press Home and start the driver again, so only with `--only`.
+    ctx.step("play_pause_home", checks::play_pause_home).await;
+    ctx.step("play_pause_reconnect", checks::play_pause_reconnect)
+        .await;
     // Can leave the sound off, so only with `--only mute_key`.
     ctx.step("mute_key", checks::mute_key).await;
     // Starts a pairing on the Apple TV, so only with `--only setup_search`.
