@@ -190,7 +190,7 @@ select SHALL give the errors of the matching media player commands (see `media-p
 
 #### Scenario: Repeat while nothing plays
 - **WHEN** nothing plays and the Remote sends `select_option` with `All` to the repeat select
-- **THEN** the Remote gets `OK`, nothing changes, and the log has the error `Nothing is playing: repeat is not available`
+- **THEN** the Remote gets `OK`, nothing changes, and the log has the error `No command list from the Apple TV: repeat is not available`
 
 #### Scenario: An output group before the output id is known
 - **WHEN** the Apple TV has not reported its own output id yet, and the Remote selects an entry of the audio output select

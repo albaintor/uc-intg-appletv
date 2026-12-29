@@ -103,18 +103,25 @@ and `shuffle` SHALL set shuffle by songs or off. An app may not list them (see
 - **WHEN** the Remote sends `shuffle` with `shuffle: true`
 - **THEN** the driver sets shuffle by songs on the Apple TV
 
-### Requirement: Repeat and shuffle need something that plays
-When nothing plays, `repeat` and `shuffle` SHALL give the error
-`Nothing is playing: repeat is not available` or `Nothing is playing: shuffle is not available`
-after the answer (see `command-execution`).
+### Requirement: Repeat and shuffle need a command list
+While the driver has no command list from the Apple TV, `repeat` and `shuffle` SHALL give the
+error `No command list from the Apple TV: repeat is not available` or
+`No command list from the Apple TV: shuffle is not available` after the answer (see
+`command-execution`), and the driver SHALL NOT send them. The driver has no list while nothing
+plays, for a short time after the item changed, for an app that sends no list, and while MRP has
+sent no list (not connected, or before its first update).
 
 #### Scenario: Repeat while nothing plays
 - **WHEN** nothing plays and the Remote sends `repeat` with `repeat: ALL`
-- **THEN** the Remote gets `OK`, and the log has the error `Nothing is playing: repeat is not available`
+- **THEN** the Remote gets `OK`, and the log has the error `No command list from the Apple TV: repeat is not available`
 
 #### Scenario: Shuffle while nothing plays
 - **WHEN** nothing plays and the Remote sends `shuffle` with `shuffle: true`
-- **THEN** the Remote gets `OK`, and the log has the error `Nothing is playing: shuffle is not available`
+- **THEN** the Remote gets `OK`, and the log has the error `No command list from the Apple TV: shuffle is not available`
+
+#### Scenario: Shuffle while the app of the item sends no command list
+- **WHEN** an item plays, the driver has no command list for it, and the Remote sends `shuffle` with `shuffle: true`
+- **THEN** the Remote gets `OK`, and the log has the error `No command list from the Apple TV: shuffle is not available`
 
 ### Requirement: Volume commands of the media player
 `volume` SHALL set the volume of the Apple TV in percent. With the device option to change the
