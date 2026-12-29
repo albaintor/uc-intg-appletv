@@ -298,6 +298,7 @@ docker run -d --name uc-intg-appletv --network host \
   The _Volume control_ sensor shows off.
 - With HDMI CEC, the Apple TV reports no volume level and cannot set the mute. The media player
   then shows only the volume up and down keys and mute toggle. Mute toggle presses the Mute key.
+  The volume slider of the Remote 3 is a hardware control, so it stays, but it does nothing.
 - With HDMI CEC, the Apple TV does not report the mute, so the Remote does not show whether the
   sound is muted. Mute and unmute from an activity or the remote entity do nothing, and the
   driver writes no log line for them.

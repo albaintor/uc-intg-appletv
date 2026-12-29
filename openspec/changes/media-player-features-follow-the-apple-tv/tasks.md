@@ -149,10 +149,17 @@ TV and comes last.
 
 ## 5. Device tests (depends on 4)
 
-- [ ] 5.1 remote-sim `--only features` with a real Apple TV, with HDMI-CEC audio: the step
+- [x] 5.1 remote-sim `--only features` with a real Apple TV, with HDMI-CEC audio: the step
   passes, and the log has no change of the features at the connect; the step logs the features
-  across one sleep and one wake that it sends itself (needs the maintainer's approval)
-- [ ] 5.2 On the Remote, with HDMI-CEC audio, after the maintainer's approval: the media player
+  across one sleep and one wake that it sends itself (needs the maintainer's approval). Result
+  2026-12-29: passed, 0 failed. One feature change after the connect (all features to the
+  HDMI-CEC set), no undo. In the wake the Apple TV reported no volume control for 1.6 s, about
+  8 s after the wake command: the volume keys were removed and listed again, two definitions.
+  Next and the sleep changed nothing
+- [x] 5.2 On the Remote, with HDMI-CEC audio, after the maintainer's approval: the media player
   has no volume slider and no mute and unmute, and the volume keys and mute toggle work; a station
   in the Music app hides shuffle and repeat after the screen is opened again, and an album shows
-  them again
+  them again. Result 2026-12-29, Remote 3: passed. Volume keys and mute toggle work; mute and
+  unmute have no button. The hardware volume slider of the Remote 3 stays and does nothing (no
+  volume level under HDMI-CEC). Shuffle and repeat follow the station and the album, and keep
+  their value on the Home Screen
