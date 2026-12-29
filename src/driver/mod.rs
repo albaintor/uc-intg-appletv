@@ -10,4 +10,5 @@ pub mod link;
 pub mod lost_pairing;
 pub mod manager;
 pub mod position;
+pub mod release_gate;
 pub mod voice;

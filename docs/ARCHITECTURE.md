@@ -38,7 +38,7 @@ flowchart LR
     mgr -- "start, Stop, UpdateConfig" --> dev
     dev -- "ConfigChanged, Panicked" --> mgr
     lnk -- "Panicked" --> mgr
-    cmd -- "Command, Browse" --> dev
+    cmd -- "Command, Browse,<br/>StandbyEnded" --> dev
     vh -- "VoiceStart, VoiceAbort,<br/>audio (queue of the session)" --> dev
     dev -- "DeviceEvent:<br/>Change, Status" --> lnk
     lnk -- "Connect, Disconnect,<br/>StandbyEnded" --> dev
@@ -73,7 +73,9 @@ flowchart LR
   marks the device in `LostPairings` (`driver/lost_pairing.rs`), a set of device keys that the
   setup flow reads.
 - The command handlers (`driver/handlers.rs`) parse each command of the library and send it to
-  the actor. The voice handler (`driver/voice.rs`) relays a voice session to Siri in the actor.
+  the actor. The command handlers of a device and its link share a release gate
+  (`driver/release_gate.rs`), see [Connection in the library](#connection-in-the-library).
+  The voice handler (`driver/voice.rs`) relays a voice session to Siri in the actor.
   Both hold the address of the actor of their device (`DeviceAddr`). A device has at most one
   running actor and one link at a time, from when it is added until it is removed. After a
   panic of the link, the old actor can still be stopping. See [Panics](#panics).
@@ -403,7 +405,15 @@ The link (`driver/link.rs`) sets the connection of the device in the library (`c
   `Disconnect`. The actor ends the long remote runs that send and a kept hold whose run started,
   and keeps the commands, long runs and hold begins that wait. It closes nothing and stops no
   running connect. It starts the connect and reads the state again, as `Connect` does. The
-  `Connect` of the link stays open, so the next standby sends `Disconnect`. A release before the
+  `Connect` of the link stays open, so the next standby sends `Disconnect`. The command of the press
+  that woke the Remote runs on a task of the library, and can reach the actor before the link
+  looks. When the run of that command has started, a later `StandbyEnded` ends it after its first
+  step. So the link and the command handlers share a release gate (`ReleaseGate`): it holds its
+  own `Wanted`, behind a lock. The first of them that finds the release while `Wanted` is true
+  sends `StandbyEnded`, a handler before its command, while it holds the gate. The other then
+  sends none. A handler takes nothing while `Wanted` is false, and a refused command does not
+  look. The link takes the releases of the gate as seen when it sends `Disconnect` and at a wake
+  without an open `Connect`, which is also its start. A release before the
   `Connect` does not count. A command also connects a device when `Wanted` is false. The link
   sends no `Disconnect` for that connection: it stays until `Wanted` turns true and then false
   again.
@@ -554,6 +564,7 @@ sequenceDiagram
   connection does not end them: a long run of which nothing was sent is sent once more after
   the reconnect. A standby that the link finds together with its end (`StandbyEnded`, see
   [Connection in the library](#connection-in-the-library)) ends only the long runs that send.
+  The run of the press that woke the Remote starts after it, and is sent in full.
 - A command that the library, the handler or the device actor refuses is answered at once,
   before a connect starts, and does not end a run.
 - A skip while the item is paused is sent as a seek to the position plus or minus the interval,
@@ -595,6 +606,9 @@ sequenceDiagram
   time, and keeps the command lock. The release, a `Disconnect`, a new command for the device, a
   stop and a close of the connection end this repeat phase (`stop_runs`), and so does a
   `StandbyEnded` after the start of the run (`stop_sends`). A failed call ends it too.
+- The hold of the button that woke the Remote reaches the actor after the `StandbyEnded` of its
+  wake, see [Connection in the library](#connection-in-the-library). Its run starts after that
+  message and is kept until the release.
 - A stop ends the long runs that run or wait, and is answered OK also when nothing runs.
 - Each exit of a kept hold goes through one method (`end_hold`), and its doc lists them: the
   release (also before a new hold), a `Disconnect` while connected, a `StandbyEnded` when the run

@@ -4991,6 +4991,57 @@ mod tests {
         assert!((3..6).contains(&sent), "{sent} calls");
     }
 
+    /// A long run and the repeat of a hold that start with the count of a standby end that came
+    /// before them are sent in full: the stops that they watch are the counts at their start. The
+    /// command handler sends `StandbyEnded` before the press that woke the Remote, so its run
+    /// starts with that count. This checks only the counts, not the messages of the actor.
+    #[tokio::test(start_paused = true)]
+    async fn standby_end_then_long_runs_are_sent_in_full() {
+        // The standby end came before the run started.
+        let after_standby_end = Stops { all: 0, sends: 1 };
+        let tx = watch::Sender::new(after_standby_end);
+        let calls = Calls::default();
+        let step = async |call| {
+            // Fake delay: the time of one call.
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            calls.borrow_mut().push(call);
+            Ok(())
+        };
+        let run = exec_run(
+            presses(),
+            None,
+            tx.subscribe(),
+            Some(StopAt::send(0, 1)),
+            step,
+        );
+        assert!(matches!(run.await, Ok(true)), "the run is done");
+        assert_eq!(presses(), *calls.borrow());
+
+        calls.borrow_mut().clear();
+        let step = async |call| {
+            // Fake delay: the time of one call.
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            calls.borrow_mut().push(call);
+            Ok(())
+        };
+        let release = async {
+            // Only orders the steps: the release comes after many repeats.
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            tx.send_modify(|s| s.all += 1);
+        };
+        let repeat = REPEAT.map(|p| RunPhase {
+            at: StopAt::send(0, 1),
+            ..p
+        });
+        let run = exec_run(on_and_press(), repeat, tx.subscribe(), None, step);
+        // Own limit: the release ends the repeat long before this time.
+        let run = tokio::time::timeout(Duration::from_secs(60), run);
+        let (end, ()) = tokio::join!(run, release);
+        assert!(matches!(end, Ok(Ok(true))), "repeat: {end:?}");
+        let sent = calls.borrow().len();
+        assert!(sent > 10, "{sent} calls: the repeat ran until the release");
+    }
+
     /// A single command that sends when a standby end comes is sent in full: only a long run
     /// watches the stops in its calls.
     #[tokio::test(start_paused = true)]

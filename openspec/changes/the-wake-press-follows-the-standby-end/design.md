@@ -80,10 +80,11 @@ tools/remote-sim: the step `suspended_wake` stops the driver process, sends stan
 
 1. **A release gate that the link and the handlers share.** `ReleaseGate`
    (`src/driver/release_gate.rs`) holds one more `Wanted` of the device behind
-   `Arc<std::sync::Mutex<..>>`; `CommandHandler` needs `Send + Sync`. `hold` locks it.
-   `Held::take_standby_end` reads `Wanted::get` first and polls `Wanted::released` only when the
-   device is wanted. It is true when there is a release; the releases so far are then seen. `Held::forget` takes the releases as seen without
-   a result. This is the design of uc-intg-denonmarantz (commit `e555aa3`, its ADR 0073).
+   `Arc<std::sync::Mutex<..>>`; `CommandHandler` needs `Send + Sync`. `lock` locks it.
+   `Locked::take_standby_end` reads `Wanted::get` first and polls `Wanted::released` only when the
+   device is wanted. It is true when there is a release; the releases so far are then seen.
+   `Locked::forget` takes the releases as seen without a result. This is the design of
+   uc-intg-denonmarantz (commit `e555aa3`, its ADR 0073).
    - Alternative: the actor holds each command back for a short time after a wake. Rejected: a
      new time bound, and each press after a wake is late by it.
    - Alternative: the actor does not end a run that is younger than a short time. Rejected: a
@@ -112,22 +113,25 @@ tools/remote-sim: the step `suspended_wake` stops the driver process, sends stan
    `[<device id>] the end of the standby was handled by a command`. The step `suspended_wake`
    fails on a line with ` not sent: `, `send_cmd stopped`, ` failed: `, ` not run: `, a closed
    connection, a connect, or the level WARN or ERROR; the second line has none of them.
-5. **A handler takes no release while the device is not wanted.** The standby goes on, the link
-   sends `Disconnect` from its own clones, and a wake that follows still finds the release in the
-   gate.
+5. **A handler takes no release while the device is not wanted.** While the standby goes on, the
+   release stays in the gate. If the link looks first, it sends `Disconnect` from its own clones
+   and forgets the releases of the gate (Decision 6). If a wake comes first, the first handler
+   after it, or the link, finds the release in the gate.
 6. **The link forgets the releases of the gate when it has handled them in another way:** when
    it sends `Disconnect`, and at a wake without an open `Connect`, which is also its start.
 7. **The gate is a field of `Entities`.** `add_entities` makes it from `DeviceHandle::wanted`
    before the first entity is added and gives the handler of the media player, of the remote and
    of each select a clone. The link reads it from its entities, so `DeviceLink::new` keeps its
-   signature. The three handler structs get a `gate` field, and `send`, `send_held` and `send_parsed` get the gate.
+   signature. The three handler structs get a `gate` field, and `send`, `send_held` and
+   `send_parsed` get the gate.
 8. **The gate polls `Wanted::released` without the coop budget of the task**
    (`tokio::task::unconstrained`), with a helper `poll_once`. The four `now_or_never` calls of
-   the link on `Wanted` (`src/driver/link.rs:144`, `:184`, `:186`, `:214`) use it too. Reason: a
-   Tokio future can answer `Pending` when the budget of the task is used up, also when its value
-   is there; the handler runs in a lane task of the library that has done work before. Not
-   checked: that `Wanted::released` at `e04c7f8` takes part in the budget. The helper costs
-   nothing when it does not.
+   the link on `Wanted` (at `b9f958b`: `src/driver/link.rs:144`, `:184`, `:186`, `:214`) use it
+   too. Reason: a Tokio future can answer `Pending` when the budget of the task is used up, also
+   when its value is there; the handler runs in a lane task of the library that has done work
+   before. `Wanted::released` waits on `watch::Receiver::wait_for`, which Tokio 1.55.1 wraps in
+   `cooperative` (`tokio/src/sync/watch.rs:911`). The test
+   `a_release_is_found_with_the_budget_used_up` fails with `now_or_never`.
 
 The rule of Decisions 1 to 3, 5 and 6 is recorded in ADR 0034.
 
@@ -171,8 +175,8 @@ Failure Mode Analysis (standby and wake, the actor and task lifecycle):
 - [A handler takes the release of a standby that goes on, and the Apple TV stays connected] → a
   handler takes nothing while the device is not wanted, and the link sends `Disconnect` from its
   own clones; test `a_command_in_a_standby_leaves_the_disconnect_to_the_link`.
-- [Neither the handler nor the link sends `StandbyEnded`] → the gate keeps a release until the
-  device is wanted; test `a_release_without_a_wake_stays_in_the_gate`.
+- [Neither the handler nor the link sends `StandbyEnded`] → the gate keeps a release while the
+  standby goes on and the link has not looked; test `a_release_without_a_wake_stays_in_the_gate`.
 - [A normal wake after a long standby gets a `StandbyEnded`] → the `Disconnect` of the link
   forgot the release, which matters when the handler runs before the link sees the wake; test
   `a_command_after_a_standby_that_the_link_saw_sends_no_standby_ended`.
@@ -200,10 +204,10 @@ Failure Mode Analysis (standby and wake, the actor and task lifecycle):
 Nothing to migrate: no stored data changes. Verification target: the tests of the link with a
 fake actor and the real command handlers behind a `TestDriver` (`src/driver/link.rs`), the unit
 tests of the gate (`src/driver/release_gate.rs`), the actor test
-`standby_end_then_long_runs_are_sent_in_full` (`src/device/actor/run.rs`), and then `tools/remote-sim --only
-suspended_wake` with a real Apple TV. Built with the default features, without them and with
-`sensitive-logs`. No test on the Remote: the sim step stops the driver process as the Remote
-does.
+`standby_end_then_long_runs_are_sent_in_full` (`src/device/actor/run.rs`), and then
+`tools/remote-sim --only suspended_wake` with a real Apple TV. Built with the default features,
+without them and with `sensitive-logs`. No test on the Remote: the sim step stops the driver
+process as the Remote does.
 
 ADR 0019: this is not a case of the Apple TV or of tvOS. The order is between two tasks of the
 driver, and a unit test shows it.

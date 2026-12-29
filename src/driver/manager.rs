@@ -48,6 +48,7 @@ use crate::driver::handlers::{MediaPlayerHandler, RemoteHandler, SelectHandler};
 use crate::driver::host::{HostRequest, HostRequests};
 use crate::driver::link::{DeviceLink, Entities, connection};
 use crate::driver::lost_pairing::LostPairings;
+use crate::driver::release_gate::ReleaseGate;
 use crate::driver::voice::SiriVoice;
 use crate::entities::{
     EntityKind, SelectKind, SensorKind, media_player, remote, select, sensor, voice,
@@ -846,19 +847,23 @@ impl Manager {
 
 /// Add the entities of the device of `cfg`, one of each [`EntityKind`], with handlers that
 /// send to `actor`. `press_and_hold`: the media player and the remote entity have the
-/// press-and-hold feature.
-async fn add_entities(
+/// press-and-hold feature. The handlers share a new [`ReleaseGate`], which [`Entities::gate`]
+/// keeps.
+pub(super) async fn add_entities(
     device: &DeviceHandle,
     cfg: &DeviceConfig,
     actor: &DeviceAddr,
     press_and_hold: bool,
 ) -> Result<Entities, Error> {
+    // Before the first entity: a Remote can start to use the device as soon as it has one.
+    let gate = ReleaseGate::new(device);
     let addr = || actor.clone();
     let media_player = device
         .add_media_player(
             media_player::entity(cfg, press_and_hold),
             MediaPlayerHandler {
                 actor: addr(),
+                gate: gate.clone(),
                 entity_id: EntityKind::MediaPlayer.entity_id(&cfg.key),
                 press_and_hold,
             },
@@ -869,6 +874,7 @@ async fn add_entities(
             remote::entity(cfg, press_and_hold),
             RemoteHandler {
                 actor: addr(),
+                gate: gate.clone(),
                 press_and_hold,
             },
         )
@@ -880,6 +886,7 @@ async fn add_entities(
     for &kind in SelectKind::VARIANTS {
         let handler = SelectHandler {
             actor: addr(),
+            gate: gate.clone(),
             kind,
         };
         selects.push(
@@ -899,6 +906,7 @@ async fn add_entities(
     // The lists have one entity of each kind.
     let count = || Error::InvalidEntity("the number of entity kinds changed".into());
     Ok(Entities {
+        gate,
         media_player,
         remote,
         voice,

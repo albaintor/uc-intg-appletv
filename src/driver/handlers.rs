@@ -10,8 +10,15 @@
 //! [`ServiceError::answers_ok`]. A command that the Apple TV has no command for is answered OK
 //! too, see [`Refusal::NoCommand`]. Other errors are answered with their [`CommandError`] and
 //! logged.
+//!
+//! A command can be the first to find that a standby of the Remote ended before the link saw it,
+//! for example the press that woke the Remote. Its handler then sends `StandbyEnded` to the actor
+//! before the command, see [`ReleaseGate`]: the actor ends the runs that send at that message,
+//! and the command comes after it.
 
 use crate::device::{Browse, Command, DeviceAddr, HoldCommand, Request};
+use crate::driver::link::send_standby_ended;
+use crate::driver::release_gate::ReleaseGate;
 use crate::entities::command::EntityCommand;
 use crate::entities::remote::PressAndHold;
 use crate::entities::{Parsed, Refusal, SelectKind, media_player, remote};
@@ -30,6 +37,8 @@ use ucr_integration::media::{BrowseRequest, BrowseResult, MediaBrowser};
 /// The command handler and media browser of the media player entity.
 pub struct MediaPlayerHandler {
     pub actor: DeviceAddr,
+    /// The release gate of the device, see [`send_parsed`].
+    pub gate: ReleaseGate,
     /// For the log of a browse error.
     pub entity_id: String,
     /// The entity has the press-and-hold feature: the hold and the release of the library go to
@@ -45,7 +54,9 @@ impl CommandHandler<MediaPlayer> for MediaPlayerHandler {
     ) -> impl Future<Output = Result<(), CommandError>> + Send {
         let command = if self.press_and_hold {
             match media_player::parse_held(command) {
-                Ok(parsed) => return Either::Left(send_held(&self.actor, entity, parsed)),
+                Ok(parsed) => {
+                    return Either::Left(send_held(&self.actor, &self.gate, entity, parsed));
+                }
                 Err(command) => command,
             }
         } else {
@@ -53,6 +64,7 @@ impl CommandHandler<MediaPlayer> for MediaPlayerHandler {
         };
         Either::Right(send(
             &self.actor,
+            &self.gate,
             entity,
             EntityCommand::MediaPlayer(command),
         ))
@@ -89,6 +101,8 @@ impl MediaBrowser for MediaPlayerHandler {
 /// The command handler of the remote entity.
 pub struct RemoteHandler {
     pub actor: DeviceAddr,
+    /// The release gate of the device, see [`send_parsed`].
+    pub gate: ReleaseGate,
     /// The entity has the press-and-hold feature: the hold, release and stop commands of the
     /// library go to the device actor. Without it they are not supported (501).
     pub press_and_hold: bool,
@@ -102,19 +116,28 @@ impl CommandHandler<Remote> for RemoteHandler {
     ) -> impl Future<Output = Result<(), CommandError>> + Send {
         let command = if self.press_and_hold {
             match remote::parse_held(command) {
-                Ok(parsed) => return Either::Left(send_held(&self.actor, entity, parsed)),
+                Ok(parsed) => {
+                    return Either::Left(send_held(&self.actor, &self.gate, entity, parsed));
+                }
                 Err(command) => command,
             }
         } else {
             command
         };
-        Either::Right(send(&self.actor, entity, EntityCommand::Remote(command)))
+        Either::Right(send(
+            &self.actor,
+            &self.gate,
+            entity,
+            EntityCommand::Remote(command),
+        ))
     }
 }
 
 /// The command handler of one select entity.
 pub struct SelectHandler {
     pub actor: DeviceAddr,
+    /// The release gate of the device, see [`send_parsed`].
+    pub gate: ReleaseGate,
     pub kind: SelectKind,
 }
 
@@ -126,6 +149,7 @@ impl CommandHandler<Select> for SelectHandler {
     ) -> impl Future<Output = Result<(), CommandError>> + Send {
         send(
             &self.actor,
+            &self.gate,
             entity,
             EntityCommand::Select(self.kind, command),
         )
@@ -136,6 +160,7 @@ impl CommandHandler<Select> for SelectHandler {
 /// The command is queued before the returned future runs.
 fn send<K: LibKind>(
     actor: &DeviceAddr,
+    gate: &ReleaseGate,
     entity: &EntityHandle<K>,
     command: EntityCommand,
 ) -> impl Future<Output = Result<(), CommandError>> + Send + use<K> {
@@ -143,30 +168,45 @@ fn send<K: LibKind>(
     let parsed = command
         .parse()
         .map(|(name, run)| (name, Command { kind, name, run }));
-    send_parsed(actor, entity, parsed)
+    send_parsed(actor, gate, entity, parsed)
 }
 
 /// Send a parsed press-and-hold command to the actor and return its answer, see
 /// [`send_parsed`].
 fn send_held<K: LibKind>(
     actor: &DeviceAddr,
+    gate: &ReleaseGate,
     entity: &EntityHandle<K>,
     parsed: Parsed<PressAndHold>,
 ) -> impl Future<Output = Result<(), CommandError>> + Send + use<K> {
     let parsed = parsed.map(|(name, command)| (name, HoldCommand { name, command }));
-    send_parsed(actor, entity, parsed)
+    send_parsed(actor, gate, entity, parsed)
 }
 
 /// Send the message of a parsed command to the actor and return its answer. A refused command
 /// is not sent: it is answered with its error, or OK with a debug line in the log when the Apple
 /// TV has no command for it. The message is queued before the returned future runs.
+///
+/// When `gate` has a release of a device that is wanted now, the standby ended before the link
+/// saw it: [`DeviceMsg::StandbyEnded`] is queued first. The gate stays locked until the message
+/// is queued, so the link cannot send its `StandbyEnded` after the message. A refused command
+/// does not look at the gate.
+///
+/// [`DeviceMsg::StandbyEnded`]: crate::device::DeviceMsg::StandbyEnded
 fn send_parsed<K: LibKind, M: Request<Reply = Result<(), ServiceError>>>(
     actor: &DeviceAddr,
+    gate: &ReleaseGate,
     entity: &EntityHandle<K>,
     parsed: Parsed<M>,
 ) -> impl Future<Output = Result<(), CommandError>> + Send + use<K, M> {
     let (name, sent) = match parsed {
-        Ok((name, msg)) => (Cow::Borrowed(name), Ok(actor.send(msg))),
+        Ok((name, msg)) => {
+            let mut locked = gate.lock();
+            send_standby_ended(&mut locked, actor);
+            let answer = actor.send(msg);
+            drop(locked);
+            (Cow::Borrowed(name), Ok(answer))
+        }
         Err((name, refusal)) => (name, Err(refusal)),
     };
     // For the log. A clone of the handle does not allocate.
@@ -289,11 +329,13 @@ mod tests {
             .add_device(cfg.key.clone())
             .await
             .expect("add the device");
+        let gate = ReleaseGate::new(&device);
         device
             .add_media_player(
                 media_player::entity(&cfg, press_and_hold),
                 MediaPlayerHandler {
                     actor: actor.clone(),
+                    gate: gate.clone(),
                     entity_id: EntityKind::MediaPlayer.entity_id(&cfg.key),
                     press_and_hold,
                 },
@@ -305,6 +347,7 @@ mod tests {
                 remote::entity(&cfg, press_and_hold),
                 RemoteHandler {
                     actor: actor.clone(),
+                    gate: gate.clone(),
                     press_and_hold,
                 },
             )
@@ -312,7 +355,10 @@ mod tests {
             .expect("remote");
         let kind = SelectKind::Repeat;
         device
-            .add_entity(select::entity(&cfg, kind), SelectHandler { actor, kind })
+            .add_entity(
+                select::entity(&cfg, kind),
+                SelectHandler { actor, gate, kind },
+            )
             .await
             .expect("select");
         let remote = driver.remote().await;
@@ -895,7 +941,9 @@ mod tests {
     }
 
     /// A command that wakes a Remote while its device is not connected reaches the actor at
-    /// once: the library does not hold it, the actor waits for the connection itself.
+    /// once: the library does not hold it, the actor waits for the connection itself. No link
+    /// runs, so the handler finds the end of the standby first and sends `StandbyEnded` before
+    /// the command.
     #[tokio::test]
     async fn a_command_that_wakes_the_remote_is_not_held_by_the_library() {
         let (tx, mut actor) = mpsc::unbounded_channel();
@@ -919,7 +967,14 @@ mod tests {
                 "play_pause",
                 json!({})
             ),
-            answer_next(&mut actor, Ok(()))
+            async {
+                let first = next(&mut actor).await;
+                assert!(
+                    matches!(first, DeviceMsg::StandbyEnded),
+                    "StandbyEnded first"
+                );
+                answer_next(&mut actor, Ok(())).await
+            }
         );
         assert_eq!(200, answer["code"], "{answer}");
         assert_eq!("play_pause", cmd.name);

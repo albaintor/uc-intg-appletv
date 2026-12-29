@@ -64,3 +64,4 @@ in force. See [docs/workflow.md](../workflow.md) and
 | [0031](0031-an-item-without-an-image-shows-the-icon-of-its-app.md) | An item without an image shows the icon of its app | Accepted |
 | [0032](0032-mute-toggle-presses-the-mute-key-when-the-apple-tv-cannot-set-mute.md) | The media player keeps its volume features, and mute toggle presses the Mute key when the Apple TV cannot set mute | Accepted, supersedes 0014 |
 | [0033](0033-shuffle-and-repeat-that-the-app-does-not-list-answer-ok.md) | Shuffle and repeat that the app does not list answer OK and are logged | Accepted, supersedes part of 0011 and 0028 (the check before the answer and its 501) |
+| [0034](0034-the-command-that-finds-the-end-of-a-standby-first-sends-standbyended-before-itself.md) | The command that finds the end of a standby first sends `StandbyEnded` before itself | Accepted |
