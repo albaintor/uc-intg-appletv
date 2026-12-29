@@ -332,7 +332,7 @@ mod tests {
         let gate = ReleaseGate::new(&device);
         device
             .add_media_player(
-                media_player::entity(&cfg, press_and_hold),
+                media_player::entity(&cfg, press_and_hold, media_player::MediaFeatures::ALL),
                 MediaPlayerHandler {
                     actor: actor.clone(),
                     gate: gate.clone(),

@@ -12,7 +12,9 @@ use crate::entities::{
 use crate::errors::ServiceError;
 use crate::logging::RemoteText;
 use ratv::Key;
-use ratv::mrp::{MediaSubType, MediaType, PlaybackState, RepeatMode, ShuffleMode};
+use ratv::mrp::{
+    Command, MediaSubType, MediaType, PlaybackState, RepeatMode, ShuffleMode, VolumeCapabilities,
+};
 use std::borrow::Cow;
 use std::str::FromStr;
 use std::time::Duration;
@@ -103,16 +105,90 @@ const FEATURES: &[lib::MediaPlayerFeature] = {
     ]
 };
 
-/// The media player entity of a device. With `press_and_hold`, it has the press-and-hold feature
-/// of the library as its last feature: a held button comes as one hold and one release, see
-/// [`parse_held`].
-pub fn entity(cfg: &DeviceConfig, press_and_hold: bool) -> lib::Entity<lib::MediaPlayer> {
+/// The features of the media player that follow what the Apple TV reports (ADR 0035). Each
+/// switch is on while the media player lists its features.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)]
+pub struct MediaFeatures {
+    /// `volume`: the volume can be changed, with the `ABSOLUTE` capability.
+    pub slider: bool,
+    /// `volume_up_down` and `mute_toggle`: the volume can be changed.
+    pub keys: bool,
+    /// `mute` and `unmute`: the volume can be changed, with the `MUTE` capability.
+    pub mute: bool,
+    /// `shuffle`: the app lists [`Command::ChangeShuffleMode`].
+    pub shuffle: bool,
+    /// `repeat`: the app lists [`Command::ChangeRepeatMode`].
+    pub repeat: bool,
+}
+
+impl MediaFeatures {
+    /// All features, as the media player has them when the driver adds the Apple TV.
+    pub const ALL: Self = Self {
+        slider: true,
+        keys: true,
+        mute: true,
+        shuffle: true,
+        repeat: true,
+    };
+
+    /// The features after the snapshot `s`, from the features `self` that the media player has.
+    /// A switch changes only when the value it depends on is known: the volume switches keep
+    /// while the volume control is unknown, `slider` and `mute` also while the capabilities are
+    /// unknown, and `shuffle` and `repeat` keep while the command list is empty.
+    #[must_use]
+    pub fn next(self, s: &Snapshot) -> Self {
+        let mut f = self;
+        match s.volume_available {
+            Some(false) => {
+                f.slider = false;
+                f.keys = false;
+                f.mute = false;
+            }
+            Some(true) => {
+                f.keys = true;
+                if let Some(c) = s.volume_capabilities {
+                    f.slider = c.contains(VolumeCapabilities::ABSOLUTE);
+                    f.mute = c.contains(VolumeCapabilities::MUTE);
+                }
+            }
+            None => {}
+        }
+        if !s.commands.is_empty() {
+            f.shuffle = s.commands.contains(&Command::ChangeShuffleMode);
+            f.repeat = s.commands.contains(&Command::ChangeRepeatMode);
+        }
+        f
+    }
+
+    /// The media player lists `feature`.
+    const fn lists(self, feature: lib::MediaPlayerFeature) -> bool {
+        use lib::MediaPlayerFeature as T;
+        match feature {
+            T::Volume => self.slider,
+            T::VolumeUpDown | T::MuteToggle => self.keys,
+            T::Mute | T::Unmute => self.mute,
+            T::Shuffle => self.shuffle,
+            T::Repeat => self.repeat,
+            _ => true,
+        }
+    }
+}
+
+/// The media player entity of a device, with the `features` that follow the Apple TV. With
+/// `press_and_hold`, it has the press-and-hold feature of the library as its last feature: a held
+/// button comes as one hold and one release, see [`parse_held`].
+pub fn entity(
+    cfg: &DeviceConfig,
+    press_and_hold: bool,
+    features: MediaFeatures,
+) -> lib::Entity<lib::MediaPlayer> {
     use strum::VariantArray;
 
     let kind = EntityKind::MediaPlayer;
     let entity = lib::MediaPlayer::entity(kind.entity_id(&cfg.key), entity_name(&cfg.name, kind))
         .with_device_class(lib::MediaPlayerDeviceClass::Tv)
-        .with_features(FEATURES.iter().copied())
+        .with_features(FEATURES.iter().copied().filter(|f| features.lists(*f)))
         .with_simple_commands(SimpleCommand::VARIANTS.iter().map(AsRef::as_ref))
         // Browse and play media ids are always stable. Search is not offered.
         .with_stable_ids(lib::StableIds::Always, lib::StableIds::Never);
@@ -1193,8 +1269,8 @@ mod tests {
     #[test]
     fn press_and_hold_feature_follows_the_switch() {
         let cfg = crate::config_store::tests::device();
-        let mut off = entity(&cfg, false).definition();
-        let mut on = entity(&cfg, true).definition();
+        let mut off = entity(&cfg, false, MediaFeatures::ALL).definition();
+        let mut on = entity(&cfg, true, MediaFeatures::ALL).definition();
         let mut features = off["features"].as_array().cloned().expect("features");
         assert_eq!(FEATURES.len(), features.len());
         assert_eq!(Some(&json!("unmute")), features.last());
@@ -1203,6 +1279,204 @@ mod tests {
         off["features"].take();
         on["features"].take();
         assert_eq!(off, on);
+    }
+
+    /// The volume features off, the other switches on.
+    const NO_VOLUME: MediaFeatures = MediaFeatures {
+        slider: false,
+        keys: false,
+        mute: false,
+        ..MediaFeatures::ALL
+    };
+
+    /// The feature names in the definition of the media player.
+    fn feature_names(press_and_hold: bool, features: MediaFeatures) -> Vec<Value> {
+        let cfg = crate::config_store::tests::device();
+        let definition = entity(&cfg, press_and_hold, features).definition();
+        definition["features"]
+            .as_array()
+            .cloned()
+            .expect("features")
+    }
+
+    /// Each switch removes exactly its features, and the order stays. With press-and-hold on,
+    /// `press_and_hold` stays the last feature, also without the volume features.
+    #[test]
+    fn features_filter_the_list_in_order() {
+        let all = feature_names(false, MediaFeatures::ALL);
+        assert_eq!(FEATURES.len(), all.len());
+        let without = |names: &[&str]| -> Vec<Value> {
+            all.iter()
+                .filter(|f| !names.iter().any(|n| *f == n))
+                .cloned()
+                .collect()
+        };
+        let one_off = |f: fn(&mut MediaFeatures)| {
+            let mut features = MediaFeatures::ALL;
+            f(&mut features);
+            features
+        };
+        for (features, removed) in [
+            (one_off(|f| f.slider = false), &["volume"][..]),
+            (
+                one_off(|f| f.keys = false),
+                &["volume_up_down", "mute_toggle"],
+            ),
+            (one_off(|f| f.mute = false), &["mute", "unmute"]),
+            (one_off(|f| f.shuffle = false), &["shuffle"]),
+            (one_off(|f| f.repeat = false), &["repeat"]),
+        ] {
+            let names = feature_names(false, features);
+            assert_eq!(all.len() - removed.len(), names.len(), "{features:?}");
+            assert_eq!(without(removed), names, "{features:?}");
+        }
+
+        let volume = ["volume", "volume_up_down", "mute_toggle", "mute", "unmute"];
+        let mut expected = without(&volume);
+        expected.push(json!("press_and_hold"));
+        assert_eq!(expected, feature_names(true, NO_VOLUME));
+    }
+
+    /// A snapshot with this volume control and these capabilities.
+    fn volume(available: Option<bool>, capabilities: Option<VolumeCapabilities>) -> Snapshot {
+        Snapshot {
+            volume_available: available,
+            volume_capabilities: capabilities,
+            ..Snapshot::default()
+        }
+    }
+
+    /// The rows of ADR 0035: no volume control, HDMI-CEC without a level, and a level that can be
+    /// set. `mute` and `unmute` follow `MUTE`, the slider follows `ABSOLUTE`. The result does not
+    /// depend on the features before.
+    #[test]
+    fn volume_features_follow_the_volume_control() {
+        use VolumeCapabilities as C;
+        let features = |slider, keys, mute| MediaFeatures {
+            slider,
+            keys,
+            mute,
+            ..MediaFeatures::ALL
+        };
+        for (available, capabilities, expected) in [
+            (false, Some(C::ABSOLUTE | C::MUTE), NO_VOLUME),
+            (false, None, NO_VOLUME),
+            (true, Some(C::RELATIVE), features(false, true, false)),
+            (true, Some(C(0)), features(false, true, false)),
+            (true, Some(C::ABSOLUTE | C::MUTE), MediaFeatures::ALL),
+            (
+                true,
+                Some(C::RELATIVE | C::MUTE),
+                features(false, true, true),
+            ),
+            (true, Some(C::ABSOLUTE), features(true, true, false)),
+        ] {
+            let s = volume(Some(available), capabilities);
+            for before in [MediaFeatures::ALL, NO_VOLUME] {
+                assert_eq!(
+                    expected,
+                    before.next(&s),
+                    "{available} {capabilities:?} {before:?}"
+                );
+            }
+        }
+    }
+
+    /// An unknown volume control keeps the three volume switches, and unknown capabilities keep
+    /// the slider and the mute switch.
+    #[test]
+    fn unknown_volume_values_keep_the_features() {
+        use VolumeCapabilities as C;
+        for before in [MediaFeatures::ALL, NO_VOLUME] {
+            for capabilities in [None, Some(C::RELATIVE), Some(C::ABSOLUTE | C::MUTE)] {
+                let s = volume(None, capabilities);
+                assert_eq!(before, before.next(&s), "{before:?} {capabilities:?}");
+            }
+            let after = before.next(&volume(Some(true), None));
+            assert_eq!(
+                MediaFeatures {
+                    keys: true,
+                    ..before
+                },
+                after,
+                "{before:?}"
+            );
+        }
+    }
+
+    /// A snapshot of an item whose app lists `commands`.
+    fn playing(commands: &[Command]) -> Snapshot {
+        Snapshot {
+            state: Some(PlaybackState::Playing),
+            title: Some("Item".into()),
+            commands: commands.to_vec(),
+            ..Snapshot::default()
+        }
+    }
+
+    const STATION: &[Command] = &[Command::Play, Command::Pause, Command::NextTrack];
+    const ALBUM: &[Command] = &[
+        Command::Play,
+        Command::Pause,
+        Command::NextTrack,
+        Command::ChangeShuffleMode,
+        Command::ChangeRepeatMode,
+    ];
+
+    /// `shuffle` follows `ChangeShuffleMode` and `repeat` follows `ChangeRepeatMode`, each on its
+    /// own. The advance commands do not count.
+    #[test]
+    fn shuffle_and_repeat_follow_the_commands() {
+        let features = |shuffle, repeat| MediaFeatures {
+            shuffle,
+            repeat,
+            ..MediaFeatures::ALL
+        };
+        for (commands, expected) in [
+            (STATION, features(false, false)),
+            (ALBUM, features(true, true)),
+            (
+                &[Command::AdvanceShuffleMode, Command::AdvanceRepeatMode][..],
+                features(false, false),
+            ),
+            (&[Command::ChangeShuffleMode], features(true, false)),
+            (&[Command::ChangeRepeatMode], features(false, true)),
+        ] {
+            let s = playing(commands);
+            for before in [features(true, true), features(false, false)] {
+                assert_eq!(expected, before.next(&s), "{commands:?} {before:?}");
+            }
+        }
+    }
+
+    /// An empty command list keeps `shuffle` and `repeat`, after a station and after an album,
+    /// with and without a playing item.
+    #[test]
+    fn an_empty_command_list_keeps_shuffle_and_repeat() {
+        for item in [STATION, ALBUM] {
+            let before = MediaFeatures::ALL.next(&playing(item));
+            for s in [playing(&[]), Snapshot::default()] {
+                assert_eq!(before, before.next(&s), "{item:?} {:?}", s.state);
+            }
+        }
+    }
+
+    /// The feature check runs at each update of the actor. It allocates nothing.
+    #[test]
+    fn alloc_features_next() {
+        let mut s = playing(ALBUM);
+        s.volume_available = Some(true);
+        s.volume_capabilities = Some(VolumeCapabilities::RELATIVE);
+        let (features, allocs) = crate::util::alloc_count::measure(|| MediaFeatures::ALL.next(&s));
+        assert_eq!(
+            MediaFeatures {
+                slider: false,
+                mute: false,
+                ..MediaFeatures::ALL
+            },
+            features
+        );
+        assert_eq!(0, allocs.blocks, "{allocs:?}");
     }
 
     /// The hold or the release of `name`, as the library gives it to the handler.

@@ -161,12 +161,26 @@ Some checks in detail:
   repeat), and the modes on the Apple TV must not change. If the app does not list rate 1.5, the
   second connection tries to set it: ratv must refuse it in less than 500 ms with `NotListed`,
   and the rate must not change.
+- `features` checks that the media player lists only the volume, mute, shuffle and repeat
+  features that the Apple TV reports. It needs music with a next item. It compares the features
+  in the entity list with the volume state and the command list of the second connection: with
+  volume control, `volume_up_down` and `mute_toggle`; `volume` only with the `ABSOLUTE`
+  capability; `mute` and `unmute` only with `MUTE`; `shuffle` and `repeat` only when the app lists
+  them. Without volume control, none of the five volume features. A value that is not known (no
+  volume control state, no capabilities, an empty command list) is not compared: the driver keeps
+  the feature then. It compares at the start, after a `next` that it sends, and after a sleep and
+  a wake that it sends (`off`, then `on`, skipped with `--no-power`). Each compare waits up to 5 s
+  for a match, 20 s after the wake. A second Remote connection gets the new definitions
+  (`entity_available`). The result logs each command and each change of the features with its
+  time, the number of definitions per item, and the number of `media player features` lines of
+  the driver before and in the step.
 - If MRP or Companion of the second connection is closed, checks that need content (`playback`,
   `item_position`, `languages`, `artwork`, `wake_command`, `wake_artwork`, `wake_flicker`,
-  `screensaver_play`, `speed`, `unlisted`, `home_playing`, `wake_home`, `sleep_clear`,
-  `home_source`) and `third_party` turn the Apple TV on and open the second connection again. If
-  the new connection fails, `screensaver_play`, `speed`, `unlisted` and `third_party` skip, and
-  the other checks add a note to the result and compare less. Other errors fail the check.
+  `screensaver_play`, `speed`, `unlisted`, `features`, `home_playing`, `wake_home`,
+  `sleep_clear`, `home_source`) and `third_party` turn the Apple TV on and open the second
+  connection again. If the new connection fails, `screensaver_play`, `speed`, `unlisted`,
+  `features` and `third_party` skip, and the other checks add a note to the result and compare
+  less. Other errors fail the check.
   `power`, `siri_wake` and `siri_direct` do not open the second connection again: they need its
   Companion connection, which stays open in standby.
 - While MRP of the second connection is closed, a check does not compare the playback state, the
@@ -306,9 +320,10 @@ The time of a step includes the time you need to answer.
   end it runs `restore_power` and `log`, unless `--skip` names them.
 - If `setup`, `entities` or `states` fails, only `restore_power` and `log` run after it.
 - With `--skip setup`, `entities` fails, because the driver has no device.
-- `--no-power` skips the `power`, `sleep_clear`, `siri_asleep` and `key_up_standby` checks and the
-  toggle part of `remote_commands`. `restore_power` still turns the Apple TV off at the end if it
-  was off at the start. To keep the Apple TV on, add `--skip restore_power`.
+- `--no-power` skips the `power`, `sleep_clear`, `siri_asleep` and `key_up_standby` checks, the
+  toggle part of `remote_commands` and the sleep and wake part of `features`. `restore_power`
+  still turns the Apple TV off at the end if it was off at the start. To keep the Apple TV on, add
+  `--skip restore_power`.
 
 ## Stop a run with Ctrl-C or another signal
 

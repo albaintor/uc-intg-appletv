@@ -23,6 +23,8 @@
 //!   connection is shown after the next changes of the device, see [`CONNECTED_HOLD`]. The
 //!   [`PairingMark`] of the device is set while the device rejects the credentials (`rejected`),
 //!   for the setup flow.
+//! - [`DeviceEvent::MediaPlayer`]: the new definition goes to [`EntityHandle::redefine`]. It does
+//!   not end the wait of a held connection.
 
 use crate::device::{DeviceAddr, DeviceEvent, DeviceMsg, DeviceStatus};
 use crate::driver::lost_pairing::PairingMark;
@@ -292,6 +294,10 @@ impl DeviceLink {
                     self.device.set_connection(connection).await?;
                 }
             }
+            // Not a state change: a held `Connected` keeps waiting for the changes.
+            DeviceEvent::MediaPlayer(entity) => {
+                self.entities.media_player.redefine(*entity).await?;
+            }
             #[cfg(test)]
             DeviceEvent::Panic => panic!("test panic of the link"),
         }
@@ -352,7 +358,10 @@ mod tests {
         handler: impl CommandHandler<Remote>,
     ) -> Entities {
         let media_player = device
-            .add_entity(media_player::entity(cfg, false), accept::<MediaPlayer>)
+            .add_entity(
+                media_player::entity(cfg, false, media_player::MediaFeatures::ALL),
+                accept::<MediaPlayer>,
+            )
             .await
             .expect("media player");
         let remote = device
@@ -806,6 +815,42 @@ mod tests {
         stop(driver, [remote]).await;
     }
 
+    /// A media player definition of the actor goes to the library, and the Remote gets the new
+    /// features. It is no state change: a held connection still waits for
+    /// [`CONNECTED_HOLD`].
+    #[tokio::test]
+    async fn a_media_player_event_redefines_the_entity() {
+        let cfg = device();
+        let (driver, link) = linked(&cfg).await;
+        let mut remote = driver.remote().await;
+        let player = EntityKind::MediaPlayer.entity_id(&cfg.key);
+        subscribe(&mut remote, &[&player]).await;
+        link.player(with_state(S::Playing));
+        assert_eq!("PLAYING", state(&mut remote, &player).await);
+        link.status(DeviceStatus::Disconnected, true);
+        assert_eq!("UNAVAILABLE", state(&mut remote, &player).await);
+
+        let features = media_player::MediaFeatures {
+            shuffle: false,
+            repeat: false,
+            ..media_player::MediaFeatures::ALL
+        };
+        let entity = media_player::entity(&cfg, false, features);
+        let expected = entity.definition()["features"].clone();
+        let start = std::time::Instant::now();
+        link.status(DeviceStatus::Connected, true);
+        link.send(DeviceEvent::MediaPlayer(Box::new(entity)));
+        let event = remote
+            .expect_event("entity_available")
+            .await
+            .expect("the new definition");
+        assert_eq!(player, event["msg_data"]["entity_id"]);
+        assert_eq!(expected, event["msg_data"]["features"]);
+        assert_eq!("PLAYING", state(&mut remote, &player).await);
+        assert!(start.elapsed() >= CONNECTED_HOLD, "{:?}", start.elapsed());
+        stop(driver, [remote]).await;
+    }
+
     /// A wake and a standby before the link looks: the device is not wanted, so no connect.
     #[tokio::test]
     async fn a_fast_wake_and_standby_does_not_connect() {
@@ -945,9 +990,11 @@ mod tests {
         let wanted = device.wanted();
         let (tx, rx) = mpsc::unbounded_channel();
         let actor = DeviceAddr::new(tx.clone());
-        let entities = crate::driver::manager::add_entities(&device, cfg, &actor, press_and_hold)
-            .await
-            .expect("the entities");
+        // Only actors use the features cell, and these tests have none.
+        let (entities, _features) =
+            crate::driver::manager::add_entities(&device, cfg, &actor, press_and_hold)
+                .await
+                .expect("the entities");
         (device, wanted, entities, tx, rx)
     }
 

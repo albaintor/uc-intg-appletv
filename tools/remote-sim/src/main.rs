@@ -58,7 +58,7 @@ use std::time::{Duration, Instant};
 use ws::Client;
 
 /// All steps in the order of [`run`].
-const STEPS: [&str; 74] = [
+const STEPS: [&str; 75] = [
     "metadata",
     "setup_input",
     "setup",
@@ -84,6 +84,7 @@ const STEPS: [&str; 74] = [
     "screensaver_play",
     "speed",
     "unlisted",
+    "features",
     "home_playing",
     "wake_home",
     "sleep_clear",
@@ -1496,6 +1497,7 @@ async fn middle_steps(ctx: &mut Ctx) {
     ctx.step("screensaver_play", checks::screensaver_play).await;
     ctx.step("speed", checks::speed).await;
     ctx.step("unlisted", checks::unlisted).await;
+    ctx.step("features", checks::features).await;
     ctx.step("home_playing", checks::home_playing).await;
     ctx.step("wake_home", checks::wake_home).await;
     ctx.step("sleep_clear", checks::sleep_clear).await;

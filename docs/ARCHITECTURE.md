@@ -40,7 +40,7 @@ flowchart LR
     lnk -- "Panicked" --> mgr
     cmd -- "Command, Browse,<br/>StandbyEnded" --> dev
     vh -- "VoiceStart, VoiceAbort,<br/>audio (queue of the session)" --> dev
-    dev -- "DeviceEvent:<br/>Change, Status" --> lnk
+    dev -- "DeviceEvent:<br/>Change, Status, MediaPlayer" --> lnk
     lnk -- "Connect, Disconnect,<br/>StandbyEnded" --> dev
     lnk -- "updates, connection" --> lib
     dev -- "save cache" --> store
@@ -63,11 +63,13 @@ flowchart LR
   that has the stored values from before keeps the found values in memory, for example after a
   failed write. A setup keeps the values that an actor found and stored while the setup ran, where
   the setup did not change them (`DeviceSetup::merge`, see below); a restore does not merge and
-  undoes them until the device finds them again. The manager gives the entities the new name when
-  the device gets a new name.
+  undoes them until the device finds them again. When the device gets a new name, the manager
+  gives it to all entities but the media player. The actor gives it to the media player, see
+  [State changes](#state-changes).
 - The link (`driver/link.rs`) connects one actor to its device in the library. It turns the
   `Wanted` value of the library into `Connect`, `Disconnect` and `StandbyEnded`, the status of
-  the actor into the connection of the device, and the changes of the actor into entity updates.
+  the actor into the connection of the device, the changes of the actor into entity updates, and a
+  new media player definition of the actor into a new definition in the library.
   See [Connection in the library](#connection-in-the-library) and [State changes](#state-changes).
   While the status is `AuthError` because the device rejected the credentials (`rejected`), it
   marks the device in `LostPairings` (`driver/lost_pairing.rs`), a set of device keys that the
@@ -457,9 +459,14 @@ Each kind module has `entity`, which builds the entity for the library.
   gives a `Change`: an update of the library, or for the media player a `PlayerChange` for the
   position pre-filter.
 - `media_player.rs`: entity with features, simple commands and stable media ids, `state`,
-  `change`, and `parse`, which maps a command to an `Action`. `change` leaves out an unknown
-  volume or mute: the Remote keeps the last value. It also leaves out the mute while
-  `Snapshot::mute_key` is true, see `Planner` below. While the Apple TV is off, `change` clears
+  `change`, and `parse`, which maps a command to an `Action`. `entity` lists the features of
+  `FEATURES` that `MediaFeatures` turns on, in their order (ADR 0035). `MediaFeatures::next` reads
+  the `Snapshot`: the volume features follow the volume control and the volume capabilities
+  (`Snapshot::volume_capabilities`), `shuffle` and `repeat` follow the command list of the app. A
+  volume value that is not known keeps its features, and an empty command list keeps `shuffle` and
+  `repeat`. `change` leaves out an unknown volume or mute: the Remote keeps the last value. It also
+  leaves out the mute while `Snapshot::mute_key` is true, see `Planner` below. While the Apple TV
+  is off, `change` clears
   the media attributes (`PlayerChange::clear_media`): the Remote gets `null` for them. While it
   is on, a missing text is sent empty.
 - `remote.rs`: entity with buttons and UI page, `state`, and `parse`, which gives a `RemoteRun`
@@ -481,8 +488,10 @@ Each kind module has `entity`, which builds the entity for the library.
   `Action` into calls with the device state. A mute toggle is a press of the Mute key while the
   volume capabilities of the Apple TV are known and lack the mute flag (`Snapshot::mute_key`),
   for example with HDMI-CEC audio. The Apple TV does not report the mute then, so the media
-  player sends no `muted` (ADR 0032). `Snapshot::update_volume` sets the flag from each volume
-  update. It stays when the connection closes, like the volume values, and ends when MRP closes.
+  player sends no `muted` (ADR 0032). While the Apple TV reports that it can change the volume,
+  the media player then also does not list `mute` and `unmute` (ADR 0035).
+  `Snapshot::update_volume` sets the flag from each volume update. It stays when the connection
+  closes, like the volume values, and ends when MRP closes.
   A mute toggle without the flag, in the first second after the handle got its volume channel
   (`AppleTvActor::volume_due`), is a `Call::MuteToggle`: `Sender::exec` waits at most 1 s for
   the volume capabilities in the channel (`mute_key_after_wait`), logs the time, and then
@@ -726,7 +735,8 @@ sequenceDiagram
   the key down and the key up of a press together, over Companion and over MRP, so the Apple TV
   gets both or neither (`Call::unsent_when_closed` in `device/commands.rs`).
 - Shuffle and repeat that the app does not list, for example while a radio station plays, are
-  accepted. ratv does not send them, and the driver logs the reason at info level. When nothing
+  accepted. The media player does not list them then (ADR 0035), but an activity can still send
+  them. ratv does not send them, and the driver logs the reason at info level. When nothing
   plays after Home, there is no list: the command is accepted and the error is only logged.
 
 ## Siri voice
@@ -870,6 +880,19 @@ sequenceDiagram
 - ratv reports changes through watch channels and events. `AppleTvActor` updates its `Snapshot`
   and marks what changed with `Dirty` flags. `emit` builds the changes of the entities that the
   flags touch (`entities::change`) and sends one `DeviceEvent::Change` per entity, in a row.
+- At each call, also when no flag is set, `emit` first runs `MediaFeatures::next`. When the
+  features differ from the shown ones, it sends `DeviceEvent::MediaPlayer` with the new media
+  player definition before the changes of that update, and logs the features at info level. It
+  writes the shown features to a cell of the device (`Rc<Cell<MediaFeatures>>`), which the manager
+  makes in `add_entities` with all features and keeps in `Device`. The manager never reads it. A
+  new actor, for example after a panic, starts with the features of the cell.
+- After `add_entities`, the actor is the only sender of the media player definition. It sends one
+  at its start and one at each new name (`set_config`), with its configuration and the shown
+  features. The manager's `redefine` leaves out the media player.
+- The link gives `DeviceEvent::MediaPlayer` to `EntityHandle::redefine`. The library keeps the
+  attributes and the subscriptions, tells the Remotes that support it, and sends nothing for a
+  definition that is equal to the one the entity has. A definition does not end the
+  `CONNECTED_HOLD` wait.
 - After the power state at each new Companion connection, and then every 5 minutes
   (`POLL_INTERVAL`), the actor reads the accounts while Companion is open. It reads the apps only
   when the last read is 270 s old or older (`poll_due`). The AirPlay scan runs at each connect

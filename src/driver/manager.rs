@@ -50,6 +50,7 @@ use crate::driver::link::{DeviceLink, Entities, connection};
 use crate::driver::lost_pairing::LostPairings;
 use crate::driver::release_gate::ReleaseGate;
 use crate::driver::voice::SiriVoice;
+use crate::entities::media_player::MediaFeatures;
 use crate::entities::{
     EntityKind, SelectKind, SensorKind, media_player, remote, select, sensor, voice,
 };
@@ -59,9 +60,11 @@ use crate::panics::{
 use futures::future::LocalBoxFuture;
 use futures::{FutureExt, Stream, StreamExt};
 use log::{error, info, warn};
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::net::IpAddr;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 use strum::VariantArray;
@@ -219,6 +222,8 @@ struct Device {
     actor: DeviceAddr,
     handle: DeviceHandle,
     entities: Entities,
+    /// The features of the media player, for each new actor. Only the actors read and write it.
+    features: Rc<Cell<MediaFeatures>>,
     /// `None` after the device was given up, see [`crate::panics`]. Also `None` during a
     /// restart.
     run: Option<Run>,
@@ -599,6 +604,8 @@ impl Manager {
             self.store_learned(&key, &stored).await;
         }
         if renamed && let Some(device) = self.devices.get(key.as_str()) {
+            // The actor names the media player: the one it has, or the one `start_again` made.
+            debug_assert!(device.run.is_some(), "the device has an actor");
             let renamed = redefine(&device.entities, &device.cfg, self.ctx.press_and_hold).await;
             // The first error.
             result = result.and(renamed);
@@ -634,18 +641,20 @@ impl Manager {
         // Commands wait in the queue until the actor runs.
         let (tx, rx) = mpsc::unbounded_channel();
         let actor = DeviceAddr::new(tx);
-        let entities = match add_entities(&handle, &cfg, &actor, self.ctx.press_and_hold).await {
-            Ok(entities) => entities,
-            Err(e) => {
-                let _ = handle.remove().await;
-                return Err(e);
-            }
-        };
+        let (entities, features) =
+            match add_entities(&handle, &cfg, &actor, self.ctx.press_and_hold).await {
+                Ok(added) => added,
+                Err(e) => {
+                    let _ = handle.remove().await;
+                    return Err(e);
+                }
+            };
         let mut device = Device {
             cfg,
             actor,
             handle,
             entities,
+            features,
             run: None,
             restarts: Restarts::default(),
         };
@@ -695,6 +704,7 @@ impl Manager {
             cache,
             ctx: self.ctx.clone(),
             sink,
+            features: device.features.clone(),
         };
         let actor = (self.make_actor)(start, rx);
         self.panic_report(&key).spawn_local(Part::Actor, actor);
@@ -824,6 +834,8 @@ impl Manager {
         }
         device.cfg = learned;
         let result = if renamed {
+            // The actor that found the name has named the media player.
+            debug_assert!(device.run.is_some(), "the device has an actor");
             redefine(&device.entities, &device.cfg, self.ctx.press_and_hold).await
         } else {
             Ok(())
@@ -848,19 +860,20 @@ impl Manager {
 /// Add the entities of the device of `cfg`, one of each [`EntityKind`], with handlers that
 /// send to `actor`. `press_and_hold`: the media player and the remote entity have the
 /// press-and-hold feature. The handlers share a new [`ReleaseGate`], which [`Entities::gate`]
-/// keeps.
+/// keeps. The media player has all features. Also returns the cell of its features for the
+/// actors of the device, see [`ActorStart::features`].
 pub(super) async fn add_entities(
     device: &DeviceHandle,
     cfg: &DeviceConfig,
     actor: &DeviceAddr,
     press_and_hold: bool,
-) -> Result<Entities, Error> {
+) -> Result<(Entities, Rc<Cell<MediaFeatures>>), Error> {
     // Before the first entity: a Remote can start to use the device as soon as it has one.
     let gate = ReleaseGate::new(device);
     let addr = || actor.clone();
     let media_player = device
         .add_media_player(
-            media_player::entity(cfg, press_and_hold),
+            media_player::entity(cfg, press_and_hold, MediaFeatures::ALL),
             MediaPlayerHandler {
                 actor: addr(),
                 gate: gate.clone(),
@@ -905,28 +918,28 @@ pub(super) async fn add_entities(
     }
     // The lists have one entity of each kind.
     let count = || Error::InvalidEntity("the number of entity kinds changed".into());
-    Ok(Entities {
+    let entities = Entities {
         gate,
         media_player,
         remote,
         voice,
         selects: selects.try_into().map_err(|_| count())?,
         sensors: sensors.try_into().map_err(|_| count())?,
-    })
+    };
+    // After the last await: the cell is not `Send`.
+    let features = Rc::new(Cell::new(MediaFeatures::ALL));
+    Ok((entities, features))
 }
 
-/// Give the entities the names of `cfg`. The library keeps their attributes and subscriptions.
-/// `press_and_hold`: the media player and the remote entity have the press-and-hold feature, as
-/// in [`add_entities`].
+/// Give the entities the names of `cfg`, except the media player: the actor of the device sends
+/// its definition with the name and its features, see `AppleTvActor::set_config`. Call it only
+/// while the device has an actor. The library keeps the attributes and subscriptions.
+/// `press_and_hold`: the remote entity has the press-and-hold feature, as in [`add_entities`].
 async fn redefine(
     entities: &Entities,
     cfg: &DeviceConfig,
     press_and_hold: bool,
 ) -> Result<(), Error> {
-    entities
-        .media_player
-        .redefine(media_player::entity(cfg, press_and_hold))
-        .await?;
     entities
         .remote
         .redefine(remote::entity(cfg, press_and_hold))
@@ -946,7 +959,10 @@ pub(crate) mod tests {
     use super::*;
     use crate::config_store::tests::{device, test_dir, with_unknown};
     use crate::config_store::{FileStore, SiriMode, UnknownFields, device_key, open_devices};
-    use crate::device::{DEVICE_STOPPED, DeviceEvent, SiriEvent, local, panic_msg, save_cache_now};
+    use crate::device::{
+        DEVICE_STOPPED, DeviceEvent, SiriEvent, local, panic_msg, save_cache_now,
+        volume_control_msg,
+    };
     use crate::driver::host::{ManagerHost, host};
     use crate::entities::media_player::PlayerChange;
     use crate::entities::voice::VOICE_SAMPLE_RATE;
@@ -972,6 +988,8 @@ pub(crate) mod tests {
         rx: mpsc::UnboundedReceiver<DeviceMsg>,
         /// Sends to the link of the device and to the manager, as the actor does.
         pub(crate) sink: EventSink,
+        /// The features cell of the device, see [`ActorStart::features`].
+        pub(crate) features: Rc<Cell<MediaFeatures>>,
         /// Makes the task of the fake actor panic, see [`fake_panic`].
         trigger: Option<oneshot::Sender<()>>,
         /// Ends when the task of the fake actor has ended.
@@ -1021,6 +1039,7 @@ pub(crate) mod tests {
                 cfg: start.cfg,
                 rx,
                 sink: start.sink,
+                features: start.features,
                 trigger: Some(trigger),
                 ended: Some(ended),
             });
@@ -1292,7 +1311,8 @@ pub(crate) mod tests {
 
     /// The cache of each device is loaded at the start. A restore with the same pairing id
     /// keeps the actor and its cache: the actor gets the new configuration. A new name in the
-    /// backup changes the entity names.
+    /// backup changes the entity names, except the one of the media player: its actor names it.
+    /// The actor gets the features cell with all features.
     #[tokio::test]
     async fn startup_loads_the_cache_and_a_restore_keeps_the_actor() {
         local(async {
@@ -1302,6 +1322,7 @@ pub(crate) mod tests {
             let text = r#"{"apps":[{"bundle_id":"com.example.app","name":"Cached App"}],"airplay_devices":[]}"#;
             let running = Running::start("restore", &[&cfg], &[(&cache, text)], start).await;
             assert_eq!("Cached App", actors.borrow()[0].cache["apps"][0]["name"]);
+            assert_eq!(MediaFeatures::ALL, actors.borrow()[0].features.get());
             let mut remote = running.driver.remote().await;
             let player = EntityKind::MediaPlayer.entity_id(&cfg.key);
             subscribe(&mut remote, &[&player]).await;
@@ -1314,6 +1335,8 @@ pub(crate) mod tests {
                 name: "Bedroom".into(),
                 ..cfg.clone()
             };
+            let remote_id = EntityKind::Remote.entity_id(&cfg.key);
+            let remote_name = entity_name(&renamed.name, EntityKind::Remote);
             running
                 .devices
                 .replace(vec![renamed])
@@ -1321,10 +1344,13 @@ pub(crate) mod tests {
                 .expect("restored");
             until_async(
                 "the new name",
-                async || entity_name_of(&mut remote, &player).await,
-                |name| name.as_deref() == Some("Bedroom"),
+                async || entity_name_of(&mut remote, &remote_id).await,
+                |name| name.as_ref() == Some(&remote_name),
             )
             .await;
+            let player_name = entity_name_of(&mut remote, &player).await;
+            let old_name = entity_name(&cfg.name, EntityKind::MediaPlayer);
+            assert_eq!(Some(old_name), player_name, "no media player definition");
             assert_eq!(1, actors.borrow().len());
             assert_eq!(
                 vec!["UpdateConfig(Bedroom)"],
@@ -1357,7 +1383,8 @@ pub(crate) mod tests {
     }
 
     /// The remote entity and the media player have the press-and-hold feature only with the
-    /// switch on, the media player as its last feature. A new name of the device keeps it.
+    /// switch on, the media player as its last feature. A new name of the device keeps it. The
+    /// manager does not redefine the media player: its actor does.
     #[tokio::test]
     async fn a_new_name_keeps_the_press_and_hold_feature() {
         local(async {
@@ -1398,7 +1425,6 @@ pub(crate) mod tests {
                 };
                 let new_name = json!(entity_name(&renamed.name, EntityKind::Remote));
                 assert_ne!(new_name, first.0, "{name}");
-                let player_name = json!(entity_name(&renamed.name, EntityKind::MediaPlayer));
                 running
                     .devices
                     .replace(vec![renamed])
@@ -1412,8 +1438,7 @@ pub(crate) mod tests {
                 .await;
                 assert_eq!(features, after, "{name}");
                 let player_after = name_and_features(&mut remote, &player).await;
-                assert_eq!(player_name, player_after.0, "{name}");
-                assert_eq!(player_first.1, player_after.1, "{name}");
+                assert_eq!(player_first, player_after, "{name}");
                 running.stop([remote]).await;
             }
         })
@@ -1632,8 +1657,8 @@ pub(crate) mod tests {
 
     /// A configuration that the actor found before it handled the last `UpdateConfig`, or that
     /// the actor of a removed device with the same key found, is dropped. A new name changes
-    /// the entity names. The found values are stored, and their own change of the store
-    /// changes nothing.
+    /// the entity names, except the one of the media player: its actor names it. The found values
+    /// are stored, and their own change of the store changes nothing.
     #[tokio::test]
     async fn config_of_an_old_version_is_dropped() {
         local(async {
@@ -1653,9 +1678,13 @@ pub(crate) mod tests {
             })
             .await;
             let mut remote = running.driver.remote().await;
-            let player = EntityKind::MediaPlayer.entity_id(&cfg.key);
-            let name = entity_name_of(&mut remote, &player).await;
-            assert_eq!(Some("Kitchen".into()), name);
+            let remote_id = EntityKind::Remote.entity_id(&cfg.key);
+            until_async(
+                "the new name",
+                async || entity_name_of(&mut remote, &remote_id).await,
+                |name| name.as_ref() == Some(&entity_name("Kitchen", EntityKind::Remote)),
+            )
+            .await;
 
             let found = |name: &str, ids: &[&str]| {
                 let mut found = paired.clone();
@@ -1689,7 +1718,13 @@ pub(crate) mod tests {
             for kind in EntityKind::all() {
                 let id = kind.entity_id(&cfg.key);
                 let name = entities.iter().find(|(e, _)| *e == id).map(|(_, n)| n);
-                assert_eq!(Some(&entity_name("New", kind)), name, "{id}");
+                // The fake actor sends no media player definition.
+                let device = if kind == EntityKind::MediaPlayer {
+                    cfg.name.as_str()
+                } else {
+                    "New"
+                };
+                assert_eq!(Some(&entity_name(device, kind)), name, "{id}");
             }
 
             // Only a new address.
@@ -1704,6 +1739,229 @@ pub(crate) mod tests {
             let memory = running.device(&cfg.key).await.expect("device");
             assert_eq!(stored(), memory);
             assert_eq!(Vec::<String>::new(), actors.borrow_mut()[0].messages());
+            running.stop([remote]).await;
+        })
+        .await;
+    }
+
+    /// The features without volume control.
+    const NO_VOLUME: MediaFeatures = MediaFeatures {
+        slider: false,
+        keys: false,
+        mute: false,
+        ..MediaFeatures::ALL
+    };
+
+    /// The English name and the features of the media player of the device `name` with
+    /// `features`, as the Remote gets them.
+    fn player_definition(name: &str, features: MediaFeatures) -> (Value, Value) {
+        let cfg = DeviceConfig {
+            name: name.into(),
+            ..device()
+        };
+        let definition = media_player::entity(&cfg, false, features).definition();
+        (
+            definition["name"]["en"].clone(),
+            definition["features"].clone(),
+        )
+    }
+
+    /// Two requests in a row: the Remote has answered the question of the driver for its entity
+    /// types before the second one, so it gets each `entity_available` from then on.
+    async fn hear_definitions(remote: &mut TestRemote) {
+        for _ in 0..2 {
+            available(remote).await;
+        }
+    }
+
+    /// The English names and features of each `entity_available` of the entity `id` that the
+    /// Remote got so far, in order. The answer to a new request marks the end: the Remote reads
+    /// the messages in order.
+    async fn definitions_of(remote: &mut TestRemote, id: &str) -> Vec<(Value, Value)> {
+        let end = remote
+            .send_request("get_available_entities", None)
+            .await
+            .expect("send");
+        let mut definitions = Vec::new();
+        loop {
+            let message = remote
+                .expect("a definition or the answer", |m| {
+                    (m["msg"] == "entity_available" && m["msg_data"]["entity_id"] == id)
+                        || (m["kind"] == "resp" && m["req_id"] == end)
+                })
+                .await
+                .expect("a message");
+            if message["kind"] == "resp" {
+                return definitions;
+            }
+            let data = &message["msg_data"];
+            definitions.push((data["name"]["en"].clone(), data["features"].clone()));
+        }
+    }
+
+    /// A rename keeps the features of the media player. A setup rename: the actor sends the
+    /// definition with the new name and its features. A found name with fake actors: the manager
+    /// renames the other entities and sends no media player definition.
+    #[tokio::test]
+    async fn a_rename_keeps_the_features() {
+        local(async {
+            let (_made, start) = real_actors();
+            let cfg = device();
+            let running = Running::start("rename-features", &[&cfg], &[], start).await;
+            let mut remote = running.driver.remote().await;
+            hear_definitions(&mut remote).await;
+            let player = EntityKind::MediaPlayer.entity_id(&cfg.key);
+            let actor = running.reader.actor(&cfg.key).await.expect("the device");
+            actor
+                .send(volume_control_msg(false))
+                .await
+                .expect("handled");
+            let renamed = DeviceConfig {
+                name: "Bedroom".into(),
+                ..cfg.clone()
+            };
+            running
+                .devices
+                .replace(vec![renamed])
+                .await
+                .expect("restored");
+            let after = player_definition("Bedroom", NO_VOLUME);
+            until_async(
+                "the new name",
+                async || name_and_features(&mut remote, &player).await,
+                |now| *now == after,
+            )
+            .await;
+            assert_eq!(
+                vec![player_definition(&cfg.name, NO_VOLUME), after],
+                definitions_of(&mut remote, &player).await
+            );
+            running.stop([remote]).await;
+
+            let (actors, start) = fake_actors();
+            let running = Running::start("found-name-features", &[&cfg], &[], start).await;
+            let mut remote = running.driver.remote().await;
+            hear_definitions(&mut remote).await;
+            let found = DeviceConfig {
+                name: "Kitchen".into(),
+                ..cfg.clone()
+            };
+            let changed = ConfigChanged {
+                key: actors.borrow()[0].key.clone(),
+                cfg: found,
+                version: 0,
+            };
+            actors.borrow()[0].sink.send_config(changed);
+            let remote_id = EntityKind::Remote.entity_id(&cfg.key);
+            let remote_name = entity_name("Kitchen", EntityKind::Remote);
+            until_async(
+                "the found name",
+                async || entity_name_of(&mut remote, &remote_id).await,
+                |name| name.as_ref() == Some(&remote_name),
+            )
+            .await;
+            assert_eq!(
+                Vec::<(Value, Value)>::new(),
+                definitions_of(&mut remote, &player).await
+            );
+            running.stop([remote]).await;
+        })
+        .await;
+    }
+
+    /// A setup of a device that has no actor starts a new actor with the new name. Its start
+    /// definition gives the media player the new name, with the features of the cell. The
+    /// restarts before keep the features.
+    #[tokio::test]
+    async fn a_setup_of_a_device_without_an_actor_gets_the_new_name() {
+        local(async {
+            let (made, start) = real_actors();
+            let cfg = device();
+            let running = Running::start("setup-no-actor", &[&cfg], &[], start).await;
+            let mut remote = running.driver.remote().await;
+            hear_definitions(&mut remote).await;
+            let player = EntityKind::MediaPlayer.entity_id(&cfg.key);
+            let shared = running.reader.actor(&cfg.key).await.expect("the device");
+            shared
+                .send(volume_control_msg(false))
+                .await
+                .expect("handled");
+            for _ in 0..=RESTARTS {
+                let answer = shared.send(panic_msg()).await;
+                assert!(answer.is_err(), "the actor panicked");
+                // The manager handles the panic before this read.
+                running.reader.devices().await;
+            }
+            assert_eq!(RESTARTS + 1, made.get(), "no actor after the limit");
+            let renamed = DeviceConfig {
+                name: "Kitchen".into(),
+                ..cfg.clone()
+            };
+            running
+                .devices
+                .add_or_update(renamed)
+                .await
+                .expect("stored");
+            let after = player_definition("Kitchen", NO_VOLUME);
+            until_async(
+                "the new name",
+                async || name_and_features(&mut remote, &player).await,
+                |now| *now == after,
+            )
+            .await;
+            assert_eq!(RESTARTS + 2, made.get(), "the new actor");
+            assert_eq!(
+                vec![player_definition(&cfg.name, NO_VOLUME), after],
+                definitions_of(&mut remote, &player).await
+            );
+            running.stop([remote]).await;
+        })
+        .await;
+    }
+
+    /// A restart after a panic keeps the features: the new actor reads them from the cell, and
+    /// its start definition is the one that the entity has, so the Remote gets none. A feature
+    /// change of the new actor comes after its start and marks the end of the check.
+    #[tokio::test]
+    async fn a_restart_after_a_panic_keeps_the_features() {
+        local(async {
+            let (made, start) = real_actors();
+            let cfg = device();
+            let running = Running::start("restart-features", &[&cfg], &[], start).await;
+            let mut remote = running.driver.remote().await;
+            hear_definitions(&mut remote).await;
+            let player = EntityKind::MediaPlayer.entity_id(&cfg.key);
+            let shared = running.reader.actor(&cfg.key).await.expect("the device");
+            shared
+                .send(volume_control_msg(false))
+                .await
+                .expect("handled");
+            let set = player_definition(&cfg.name, NO_VOLUME);
+            until_async(
+                "the set features",
+                async || name_and_features(&mut remote, &player).await,
+                |now| *now == set,
+            )
+            .await;
+            shared.do_send(panic_msg());
+            until("the new actor", || made.get() == 2).await;
+            shared
+                .send(volume_control_msg(true))
+                .await
+                .expect("handled");
+            let cec = MediaFeatures {
+                slider: false,
+                mute: false,
+                ..MediaFeatures::ALL
+            };
+            let last = player_definition(&cfg.name, cec);
+            until_async(
+                "the features of the new actor",
+                async || name_and_features(&mut remote, &player).await,
+                |now| *now == last,
+            )
+            .await;
+            assert_eq!(vec![set, last], definitions_of(&mut remote, &player).await);
             running.stop([remote]).await;
         })
         .await;

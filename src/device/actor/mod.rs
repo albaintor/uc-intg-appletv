@@ -25,6 +25,7 @@ use crate::device::{
     ActorStart, DeviceContext, DeviceEvent, DeviceMsg, DeviceStatus, EventSink, browse, discovery,
     now,
 };
+use crate::entities::media_player::{self, MediaFeatures};
 use crate::entities::{self, EntityKind};
 use app_icons::AppIcons;
 use artwork::ArtworkFetchState;
@@ -42,8 +43,10 @@ use reconnect::Reconnect;
 use run::Stops;
 use serde::{Deserialize, Serialize};
 use siri::{SiriFlags, SiriSession, siri_available};
+use std::cell::Cell;
 use std::collections::VecDeque;
 use std::convert::Infallible;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::task::{Context, Poll};
@@ -245,9 +248,14 @@ pub struct AppleTvActor {
     cfg_version: u64,
     key: Arc<str>,
     ctx: Arc<DeviceContext>,
-    /// To the link of the device: changes and status. To the device manager: configurations to
-    /// save.
+    /// To the link of the device: changes, status and media player definitions. To the device
+    /// manager: configurations to save.
     sink: EventSink,
+    /// The features of the media player definition that the entity has, see
+    /// [`MediaFeatures::next`]. Only the actor sends the media player definition.
+    shown: MediaFeatures,
+    /// Shared with the next actor of the device. [`Self::emit`] writes [`Self::shown`] to it.
+    features: Rc<Cell<MediaFeatures>>,
     tv: Option<AppleTv>,
     s: Snapshot,
     /// The shown status, set with [`Self::set_status`]. It stays `Connecting` between the quick
@@ -401,6 +409,7 @@ impl AppleTvActor {
             cache,
             ctx,
             sink,
+            features,
         } = start;
         let mut s = Snapshot {
             name: cfg.name.clone(),
@@ -416,6 +425,8 @@ impl AppleTvActor {
             cfg_version: 0,
             ctx,
             sink,
+            shown: features.get(),
+            features,
             tv: None,
             s,
             status: DeviceStatus::Disconnected,
@@ -476,8 +487,28 @@ impl AppleTvActor {
         }
     }
 
-    /// Send the attributes of the dirty groups to the link.
+    /// Send the attributes of the dirty groups to the link. First, at each call, check the
+    /// features of the media player: when they change, the new definition goes out before the
+    /// changes. The check also runs without a dirty group, because a new command list sets none.
     fn emit(&mut self, mut dirty: Dirty) {
+        let next = self.shown.next(&self.s);
+        if next != self.shown {
+            self.shown = next;
+            let MediaFeatures {
+                slider,
+                keys,
+                mute,
+                shuffle,
+                repeat,
+            } = next;
+            info!(
+                "[{}] media player features: volume slider {slider}, volume keys {keys}, mute \
+                 and unmute {mute}, shuffle {shuffle}, repeat {repeat}",
+                self.cfg.name
+            );
+            self.send_media_player();
+        }
+        self.features.set(self.shown);
         let now = now();
         if dirty.any(
             Dirty::CONNECTION
@@ -495,7 +526,7 @@ impl AppleTvActor {
         if dirty.is_empty() {
             return;
         }
-        if dirty.any(entities::media_player::IMAGE_GROUPS)
+        if dirty.any(media_player::IMAGE_GROUPS)
             && self.s.power != Power::Off
             && self.s.shows_app_icon()
         {
@@ -508,6 +539,13 @@ impl AppleTvActor {
                 self.sink.send_event(DeviceEvent::Change(change));
             }
         }
+    }
+
+    /// Send the media player definition with the configuration and [`Self::shown`] to the link.
+    fn send_media_player(&self) {
+        let entity = media_player::entity(&self.cfg, self.ctx.press_and_hold, self.shown);
+        self.sink
+            .send_event(DeviceEvent::MediaPlayer(Box::new(entity)));
     }
 
     /// Current value of [`Self::disconnects`].
@@ -539,15 +577,16 @@ impl AppleTvActor {
         }
     }
 
-    /// Use a new configuration. A new name is shown in the output names. A new Siri mode is
-    /// logged and sets whether Siri can start.
+    /// Use a new configuration. A new name is shown in the output names and in a new media player
+    /// definition. A new Siri mode is logged and sets whether Siri can start.
     fn set_config(&mut self, cfg: DeviceConfig) {
         let mut dirty = Dirty::NONE;
         let siri_mode = cfg.siri_mode != self.cfg.siri_mode;
         if siri_mode {
             info!("[{}] Siri mode: {}", cfg.name, cfg.siri_mode.label());
         }
-        if cfg.name != self.cfg.name {
+        let renamed = cfg.name != self.cfg.name;
+        if renamed {
             dirty |= self.s.set_name(&cfg.name);
         }
         if cfg.global_volume != self.cfg.global_volume {
@@ -555,6 +594,9 @@ impl AppleTvActor {
             dirty |= Dirty::VOLUME;
         }
         self.cfg = cfg;
+        if renamed {
+            self.send_media_player();
+        }
         if siri_mode {
             dirty |= self.siri_mode_changed();
         }
@@ -769,7 +811,11 @@ impl AppleTvActor {
         }
     }
 
+    /// Send the media player definition and all attributes. The definition has the name and the
+    /// features of this actor, also after a restart: the library sends nothing for a definition
+    /// that the entity has.
     fn started(&mut self) {
+        self.send_media_player();
         self.emit(Dirty::ALL);
     }
 

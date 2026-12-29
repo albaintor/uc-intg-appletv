@@ -306,6 +306,8 @@ pub struct Snapshot {
     /// Apple TV does not report the mute, so [`Self::muted`] is not shown.
     pub mute_key: bool,
     pub volume_available: Option<bool>,
+    /// The volume capabilities of the last volume update. A change sets no dirty group.
+    pub volume_capabilities: Option<VolumeCapabilities>,
     pub outputs: Vec<OutputDevice>,
     /// Output uid of the Apple TV itself. Change it with [`Snapshot::set_own_output_uid`]: the
     /// output combinations leave this uid out.
@@ -849,13 +851,14 @@ impl Snapshot {
         self.artwork_change(shown)
     }
 
-    /// Copy the changed fields of a volume update, and set the Mute key rule
-    /// ([`Self::mute_key`]) from its capabilities.
+    /// Copy the changed fields of a volume update, keep its capabilities, and set the Mute key
+    /// rule ([`Self::mute_key`]) from them.
     pub fn update_volume(&mut self, v: &Volume) -> Dirty {
         let mut d = Dirty::NONE;
         update!(d, Dirty::VOLUME, self.volume_level, v.level);
         update!(d, Dirty::VOLUME, self.muted, v.muted);
         update!(d, Dirty::VOLUME, self.volume_available, v.available);
+        self.volume_capabilities = v.capabilities;
         let mute_key = v
             .capabilities
             .is_some_and(|c| !c.contains(VolumeCapabilities::MUTE));
@@ -2904,6 +2907,28 @@ mod tests {
             assert_eq!(Dirty::NONE, s.update_volume(&v), "{capabilities:?}");
             assert_eq!(Some(false), s.muted, "{capabilities:?}");
         }
+    }
+
+    /// The snapshot keeps the capabilities of the last volume update, also unknown ones. A change
+    /// of the capabilities alone sets no dirty group.
+    #[test]
+    fn the_volume_update_keeps_the_capabilities() {
+        let mut s = Snapshot::default();
+        let mut v = Volume::default();
+        let both = VolumeCapabilities::RELATIVE | VolumeCapabilities::MUTE;
+        for capabilities in [
+            Some(both),
+            Some(VolumeCapabilities::ABSOLUTE | both),
+            None,
+            Some(both),
+        ] {
+            v.capabilities = capabilities;
+            s.update_volume(&v);
+            assert_eq!(capabilities, s.volume_capabilities);
+        }
+        v.capabilities = Some(VolumeCapabilities::ABSOLUTE | both);
+        assert_eq!(Dirty::NONE, s.update_volume(&v));
+        assert_eq!(v.capabilities, s.volume_capabilities);
     }
 
     #[test]

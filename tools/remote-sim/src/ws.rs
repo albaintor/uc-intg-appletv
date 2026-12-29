@@ -21,7 +21,8 @@ const ANSWER_LIMIT: Duration = Duration::from_secs(15);
 /// What the WebSocket client reports to [`Client`].
 enum Inbound {
     Connected,
-    Text(String),
+    /// A text message and the time it came.
+    Text(String, Instant),
     Closed(DisconnectReason),
 }
 
@@ -30,7 +31,7 @@ struct Bridge(mpsc::UnboundedSender<Inbound>);
 
 impl WebSocketMessageHandler for Bridge {
     fn on_text(&mut self, text: String) -> Vec<HandlerAction> {
-        let _ = self.0.send(Inbound::Text(text));
+        let _ = self.0.send(Inbound::Text(text, Instant::now()));
         Vec::new()
     }
 
@@ -68,7 +69,23 @@ pub struct Client {
     watched: Option<(String, VecDeque<Change>)>,
     /// The `entity_change` events with `media_position_updated_at`, in the order they came.
     position_sends: Vec<PositionSend>,
+    /// The entity types that the client gives when the driver asks for them. `None`: the client
+    /// does not answer, so the driver sends it no `entity_available` events.
+    entity_types: Option<&'static [&'static str]>,
+    /// The receive time and data of the `entity_available` events that were not read yet.
+    definitions: Vec<(Instant, Value)>,
 }
+
+/// The entity types of the driver, and the type that tells the driver that the Remote takes
+/// `entity_available` events (`webview`, see `ENTITY_EVENTS_MARKER` in `ucr-integration`).
+pub const HEARING_TYPES: &[&str] = &[
+    "media_player",
+    "remote",
+    "select",
+    "sensor",
+    "voice_assistant",
+    "webview",
+];
 
 /// An `entity_change` event with `media_position_updated_at`. The values are those of the entity
 /// after the event.
@@ -105,6 +122,23 @@ fn command_data(entity_type: &str, entity_id: &str, cmd_id: &str, params: Value)
 
 impl Client {
     pub async fn connect(addr: SocketAddr) -> Result<Self, Fail> {
+        Self::open(addr, None).await
+    }
+
+    /// Connect a Remote that gives `types` when the driver asks for the entity types. With
+    /// [`HEARING_TYPES`], the driver sends it an `entity_available` event for each new definition,
+    /// see [`Self::take_definitions`].
+    pub async fn connect_with_types(
+        addr: SocketAddr,
+        types: &'static [&'static str],
+    ) -> Result<Self, Fail> {
+        Self::open(addr, Some(types)).await
+    }
+
+    async fn open(
+        addr: SocketAddr,
+        entity_types: Option<&'static [&'static str]>,
+    ) -> Result<Self, Fail> {
         let (tx, inbound) = mpsc::unbounded_channel();
         let ws = WsClient::builder("remote-sim", format!("ws://{addr}/"), no_reconnect())?
             .spawn(Bridge(tx));
@@ -121,6 +155,8 @@ impl Client {
             unavailable: Vec::new(),
             watched: None,
             position_sends: Vec::new(),
+            entity_types,
+            definitions: Vec::new(),
         };
         // The driver sends the authentication answer at once.
         client
@@ -145,10 +181,23 @@ impl Client {
                 None => self.closed = Some(DisconnectReason::ClosedLocally),
                 Some(Inbound::Closed(reason)) => self.closed = Some(reason),
                 Some(Inbound::Connected) => {}
-                Some(Inbound::Text(text)) => {
+                Some(Inbound::Text(text, at)) => {
                     let value: Value = serde_json::from_str(&text)
                         .map_err(|e| Fail::new(format!("invalid JSON from the driver: {e}")))?;
-                    self.record(&value);
+                    self.record(&value, at);
+                    if let Some(types) = self.entity_types
+                        && value["kind"] == "req"
+                        && value["msg"] == "get_supported_entity_types"
+                    {
+                        self.send(json!({
+                            "kind": "resp",
+                            "req_id": value["id"],
+                            "code": 200,
+                            "msg": "supported_entity_types",
+                            "msg_data": types,
+                        }))
+                        .await?;
+                    }
                     return Ok(Some(value));
                 }
             }
@@ -161,7 +210,8 @@ impl Client {
         self.ws.disconnect().await;
     }
 
-    fn record(&mut self, message: &Value) {
+    /// Keep what the checks read of an event that came at `at`.
+    fn record(&mut self, message: &Value, at: Instant) {
         if message["kind"] != "event" {
             return;
         }
@@ -200,6 +250,7 @@ impl Client {
                     }
                 }
             }
+            Some("entity_available") => self.definitions.push((at, data.clone())),
             Some("driver_setup_change") => self.setup.push_back(data.clone()),
             Some("assistant_event") => self.assistant.push_back(data.clone()),
             _ => {}
@@ -251,6 +302,12 @@ impl Client {
     /// that come while a request waits for its response. Ends the watch of another entity.
     pub fn watch(&mut self, entity: &str) {
         self.watched = Some((entity.to_owned(), VecDeque::new()));
+    }
+
+    /// The `entity_available` events that were read and not taken yet, with their receive times,
+    /// oldest first. Only a client of [`Self::connect_with_types`] gets them.
+    pub fn take_definitions(&mut self) -> Vec<(Instant, Value)> {
+        std::mem::take(&mut self.definitions)
     }
 
     /// End the watch of [`Self::watch`] and drop the kept events.

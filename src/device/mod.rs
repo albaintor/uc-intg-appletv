@@ -11,23 +11,28 @@ pub mod state;
 
 #[cfg(test)]
 pub(crate) use actor::tests::{
-    MAX_WAITING, TestFn, connecting_actor, local, panic_msg, save_cache_now, waiting_commands,
+    MAX_WAITING, TestFn, connecting_actor, local, panic_msg, save_cache_now, volume_control_msg,
+    waiting_commands,
 };
 pub use actor::{AppleTvActor, DeviceCache};
 pub use commands::Seek;
 
 use crate::config_store::{DeviceConfig, FileStore};
+use crate::entities::media_player::MediaFeatures;
 use crate::entities::remote::{PressAndHold, RemoteRun};
 use crate::entities::{Change, EntityKind};
 use crate::errors::ServiceError;
 use bytes::Bytes;
+use std::cell::Cell;
 use std::convert::Infallible;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
 use ucr_integration::artwork::ArtworkStore;
+use ucr_integration::entity::{Entity, MediaPlayer};
 use ucr_integration::media::{BrowseResult, Paging};
 use ucr_integration::voice::VoiceError;
 
@@ -91,6 +96,9 @@ pub enum DeviceEvent {
         /// [`DeviceStatus::AuthError`]. `false` when another device has the address.
         rejected: bool,
     },
+    /// A new definition of the media player: its features or its name changed, or the actor
+    /// started. The library sends nothing for a definition that the entity has.
+    MediaPlayer(Box<Entity<MediaPlayer>>),
     /// Makes the link panic.
     #[cfg(test)]
     Panic,
@@ -144,6 +152,9 @@ pub struct ActorStart {
     pub ctx: Arc<DeviceContext>,
     /// To the link of the device and to the device manager.
     pub sink: EventSink,
+    /// The features of the media player definition that the entity has. Shared by the actors of
+    /// the device: each new actor reads it, and the actor writes it at each update.
+    pub features: Rc<Cell<MediaFeatures>>,
 }
 
 /// Entity command with checked parameters. Answered when it started; most commands run later.

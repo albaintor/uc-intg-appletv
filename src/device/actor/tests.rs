@@ -9,7 +9,7 @@ use crate::config_store::{FileStore, SiriMode};
 use crate::device::{Command, DeviceAddr, Request, SiriEvent};
 use crate::panics::{PanicReport, Part};
 use crate::test_support::{WAIT_LIMIT, artwork_store, until, until_async_within};
-use ratv::mrp::PlaybackState;
+use ratv::mrp::{Command as MrpCommand, PlaybackState};
 use serde_json::Value;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize};
@@ -105,6 +105,315 @@ async fn alloc_position_emit() {
     .await;
 }
 
+/// [`idle_actor_with`] with the features cell `features`, and with `press_and_hold` in the
+/// context.
+fn features_actor(
+    name: &str,
+    link: mpsc::UnboundedSender<DeviceEvent>,
+    features: Rc<Cell<MediaFeatures>>,
+    press_and_hold: bool,
+) -> DeviceAddr {
+    let (tx, rx) = mpsc::unbounded_channel();
+    let actor = new_actor_with(name, link, features, press_and_hold);
+    tokio::task::spawn_local(actor.into_task(rx));
+    DeviceAddr::new(tx)
+}
+
+/// The media player definitions that are queued, as JSON. Other events are dropped.
+fn take_definitions(events: &mut mpsc::UnboundedReceiver<DeviceEvent>) -> Vec<Value> {
+    std::iter::from_fn(|| events.try_recv().ok())
+        .filter_map(|event| match event {
+            DeviceEvent::MediaPlayer(entity) => Some(entity.definition()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The definition of the media player of the test device with the name `name`.
+fn definition(name: &str, press_and_hold: bool, features: MediaFeatures) -> Value {
+    let mut cfg = crate::config_store::tests::device();
+    cfg.name = name.into();
+    media_player::entity(&cfg, press_and_hold, features).definition()
+}
+
+/// The name of the test device.
+fn device_name() -> String {
+    crate::config_store::tests::device().name
+}
+
+/// The features without volume control.
+const NO_VOLUME: MediaFeatures = MediaFeatures {
+    slider: false,
+    keys: false,
+    mute: false,
+    ..MediaFeatures::ALL
+};
+
+/// The features under HDMI-CEC: only the volume keys and the mute toggle.
+const CEC: MediaFeatures = MediaFeatures {
+    slider: false,
+    mute: false,
+    ..MediaFeatures::ALL
+};
+
+/// A volume update: volume control as `available` reports it, with the HDMI-CEC capabilities.
+fn volume_update(available: bool) -> Volume {
+    let mut v = Volume::default();
+    v.available = Some(available);
+    v.capabilities = Some(ratv::mrp::VolumeCapabilities::RELATIVE);
+    v
+}
+
+/// Apply a volume update with `available` and emit its changes, as the actor does for a
+/// volume event.
+fn report_volume(available: bool) -> Run<impl FnOnce(&mut AppleTvActor) + Send> {
+    Run(move |act: &mut AppleTvActor| {
+        let dirty = act.s.update_volume(&volume_update(available));
+        act.emit(dirty);
+    })
+}
+
+/// A message that makes the actor take a volume update with `available` and the HDMI-CEC
+/// capabilities, as from MRP, and emit its changes. For tests outside the actor.
+pub(crate) fn volume_control_msg(available: bool) -> DeviceMsg {
+    report_volume(available).into()
+}
+
+/// The value of the features cell of the actor.
+async fn cell(actor: &DeviceAddr) -> MediaFeatures {
+    let read = Run(|act: &mut AppleTvActor| act.features.get());
+    actor.send(read).await.expect("send")
+}
+
+/// A volume change sends one definition with the new features, and the same update again sends
+/// none. The actor writes the features to the cell.
+#[tokio::test]
+async fn a_volume_change_sends_one_definition() {
+    local(async {
+        let (tx, mut events) = mpsc::unbounded_channel();
+        let actor = idle_actor_with("features-volume", tx);
+        actor.send(Step::Nothing).await.expect("send");
+        let name = device_name();
+        assert_eq!(
+            vec![definition(&name, false, MediaFeatures::ALL)],
+            take_definitions(&mut events),
+            "the start definition"
+        );
+        actor.send(report_volume(true)).await.expect("send");
+        actor.send(report_volume(true)).await.expect("send");
+        assert_eq!(
+            vec![definition(&name, false, CEC)],
+            take_definitions(&mut events)
+        );
+        assert_eq!(CEC, cell(&actor).await);
+    })
+    .await;
+}
+
+/// The definition goes out before the changes of the update that changed the features.
+#[tokio::test]
+async fn the_definition_comes_before_the_changes_of_its_update() {
+    local(async {
+        let (tx, mut events) = mpsc::unbounded_channel();
+        let actor = idle_actor_with("features-order", tx);
+        actor.send(Step::Nothing).await.expect("send");
+        take_seen(&mut events);
+        actor.send(report_volume(false)).await.expect("send");
+        assert_eq!(
+            vec![Seen::MediaPlayer, Seen::Changes],
+            take_seen(&mut events)
+        );
+    })
+    .await;
+}
+
+/// A new item from Companion has no command list. Then MRP sends only the commands of the
+/// item, which sets no dirty group: the definition still goes out.
+#[tokio::test]
+async fn a_command_list_change_alone_sends_the_definition() {
+    local(async {
+        let (tx, mut events) = mpsc::unbounded_channel();
+        let actor = idle_actor_with("features-commands", tx);
+        actor.send(Step::Nothing).await.expect("send");
+        take_definitions(&mut events);
+        let station = Run(|act: &mut AppleTvActor| {
+            let mut np = NowPlaying::default();
+            np.title = Some("Station".into());
+            np.state = Some(PlaybackState::Playing);
+            let dirty = act.s.update_companion_now_playing(&np);
+            act.emit(dirty);
+            np.commands = vec![MrpCommand::Play, MrpCommand::Pause];
+            let dirty = act.s.update_now_playing(&np);
+            act.emit(dirty);
+            dirty
+        });
+        assert_eq!(Dirty::NONE, actor.send(station).await.expect("send"));
+        let features = MediaFeatures {
+            shuffle: false,
+            repeat: false,
+            ..MediaFeatures::ALL
+        };
+        assert_eq!(
+            vec![definition(&device_name(), false, features)],
+            take_definitions(&mut events)
+        );
+    })
+    .await;
+}
+
+/// A connect without MRP clears the volume values and the command list: the features keep,
+/// and no definition goes out.
+#[tokio::test]
+async fn a_connect_without_mrp_sends_no_definition() {
+    local(async {
+        let (tx, mut events) = mpsc::unbounded_channel();
+        let actor = idle_actor_with("features-no-mrp", tx);
+        actor.send(report_volume(false)).await.expect("send");
+        take_definitions(&mut events);
+        let no_mrp = Run(|act: &mut AppleTvActor| {
+            let dirty = act.clear_protocol_state(Protocol::Mrp);
+            act.emit(dirty);
+        });
+        actor.send(no_mrp).await.expect("send");
+        assert_eq!(Vec::<Value>::new(), take_definitions(&mut events));
+        assert_eq!(NO_VOLUME, cell(&actor).await);
+    })
+    .await;
+}
+
+/// A lost connection keeps the features, also `shuffle` and `repeat` that a station turned off,
+/// and sends no definition.
+#[tokio::test]
+async fn a_disconnect_keeps_the_features() {
+    local(async {
+        let (tx, mut events) = mpsc::unbounded_channel();
+        let actor = idle_actor_with("features-disconnect", tx);
+        let connected = Run(|act: &mut AppleTvActor| {
+            act.want = true;
+            act.set_status(DeviceStatus::Connected);
+        });
+        actor.send(connected).await.expect("send");
+        actor.send(report_volume(false)).await.expect("send");
+        let station = Run(|act: &mut AppleTvActor| {
+            let mut np = NowPlaying::default();
+            np.title = Some("Station".into());
+            np.commands = vec![MrpCommand::Play, MrpCommand::Pause];
+            let dirty = act.s.update_now_playing(&np);
+            act.emit(dirty);
+        });
+        actor.send(station).await.expect("send");
+        let features = MediaFeatures {
+            shuffle: false,
+            repeat: false,
+            ..NO_VOLUME
+        };
+        assert_eq!(features, cell(&actor).await);
+        take_definitions(&mut events);
+        step(&actor, Step::LostConnection).await;
+        // The reconnect timer must not start a connect in the test.
+        actor.send(Step::CancelTimers).await.expect("send");
+        assert_eq!(Vec::<Value>::new(), take_definitions(&mut events));
+        assert_eq!(features, cell(&actor).await);
+    })
+    .await;
+}
+
+/// A new actor reads the features of the cell, and sends them in its start definition.
+#[tokio::test]
+async fn a_new_actor_sends_the_features_of_the_cell() {
+    local(async {
+        let (tx, mut events) = mpsc::unbounded_channel();
+        let features = Rc::new(Cell::new(NO_VOLUME));
+        let actor = features_actor("features-new-actor", tx, features, false);
+        actor.send(Step::Nothing).await.expect("send");
+        assert_eq!(
+            vec![definition(&device_name(), false, NO_VOLUME)],
+            take_definitions(&mut events)
+        );
+        assert_eq!(NO_VOLUME, cell(&actor).await);
+    })
+    .await;
+}
+
+/// A name found on the network sends the definition with the new name and the features that
+/// the media player has.
+#[tokio::test]
+async fn a_found_name_sends_the_definition_with_the_new_name() {
+    local(async {
+        let (tx, mut events) = mpsc::unbounded_channel();
+        let actor = idle_actor_with("features-found-name", tx);
+        actor.send(report_volume(false)).await.expect("send");
+        take_definitions(&mut events);
+        let found = Run(|act: &mut AppleTvActor| {
+            let mut cfg = act.cfg.clone();
+            cfg.name = "Kitchen".into();
+            act.set_config(cfg);
+        });
+        actor.send(found).await.expect("send");
+        assert_eq!(
+            vec![definition("Kitchen", false, NO_VOLUME)],
+            take_definitions(&mut events)
+        );
+    })
+    .await;
+}
+
+/// With press-and-hold on, the start definition, a feature change and a rename keep
+/// `press_and_hold` as the last feature.
+#[tokio::test]
+async fn start_and_rename_keep_press_and_hold() {
+    local(async {
+        let (tx, mut events) = mpsc::unbounded_channel();
+        let features = Rc::new(Cell::new(MediaFeatures::ALL));
+        let actor = features_actor("features-hold", tx, features, true);
+        actor.send(report_volume(false)).await.expect("send");
+        let rename = Run(|act: &mut AppleTvActor| {
+            let mut cfg = act.cfg.clone();
+            cfg.name = "Kitchen".into();
+            act.set_config(cfg);
+        });
+        actor.send(rename).await.expect("send");
+        let name = device_name();
+        let definitions = take_definitions(&mut events);
+        assert_eq!(
+            vec![
+                definition(&name, true, MediaFeatures::ALL),
+                definition(&name, true, NO_VOLUME),
+                definition("Kitchen", true, NO_VOLUME),
+            ],
+            definitions
+        );
+        for d in &definitions {
+            assert_eq!(
+                Some(&Value::from("press_and_hold")),
+                d["features"].as_array().and_then(|f| f.last())
+            );
+        }
+    })
+    .await;
+}
+
+/// The feature check runs at each emit, also without a dirty group. Without a change of the
+/// features it sends nothing and allocates nothing.
+#[tokio::test]
+async fn alloc_emit_without_a_feature_change() {
+    local(async {
+        let (tx, mut events) = mpsc::unbounded_channel();
+        let actor = idle_actor_with("alloc-features", tx);
+        actor.send(report_volume(true)).await.expect("send");
+        take_seen(&mut events);
+        let allocs = actor
+            .send(Run(|act: &mut AppleTvActor| {
+                crate::util::alloc_count::measure(|| act.emit(Dirty::NONE)).1
+            }))
+            .await
+            .expect("send");
+        assert_eq!(0, allocs.blocks, "{allocs:?}");
+        assert_eq!(Vec::<Seen>::new(), take_seen(&mut events));
+    })
+    .await;
+}
+
 /// Makes the actor panic, see [`Run`].
 fn panic_now(_: &mut AppleTvActor) {
     panic!("test panic of the actor");
@@ -149,15 +458,17 @@ fn no_link() -> mpsc::UnboundedSender<DeviceEvent> {
 pub(super) enum Seen {
     Status(DeviceStatus, bool),
     Changes,
+    MediaPlayer,
 }
 
-/// The status and change events that are queued, without their data. Changes in a row count
-/// once.
+/// The status, change and definition events that are queued, without their data. Changes in a
+/// row count once.
 pub(super) fn take_seen(events: &mut mpsc::UnboundedReceiver<DeviceEvent>) -> Vec<Seen> {
     let mut seen: Vec<_> = std::iter::from_fn(|| events.try_recv().ok())
         .filter_map(|msg| match msg {
             DeviceEvent::Status { status, wanted, .. } => Some(Seen::Status(status, wanted)),
             DeviceEvent::Change(_) => Some(Seen::Changes),
+            DeviceEvent::MediaPlayer(_) => Some(Seen::MediaPlayer),
             // An actor does not send it: only tests send it to a link.
             DeviceEvent::Panic => None,
         })
@@ -203,7 +514,7 @@ async fn status_tells_whether_the_connection_is_wanted() {
         let statuses: Vec<_> = std::iter::from_fn(|| events.try_recv().ok())
             .filter_map(|msg| match msg {
                 DeviceEvent::Status { status, wanted, .. } => Some((status, wanted)),
-                DeviceEvent::Change(_) | DeviceEvent::Panic => None,
+                DeviceEvent::Change(_) | DeviceEvent::MediaPlayer(_) | DeviceEvent::Panic => None,
             })
             .collect();
         assert_eq!(
@@ -244,7 +555,9 @@ async fn pairing_error_tells_whether_the_credentials_were_rejected() {
                         wanted,
                         rejected,
                     } => Some((status, wanted, rejected)),
-                    DeviceEvent::Change(_) | DeviceEvent::Panic => None,
+                    DeviceEvent::Change(_) | DeviceEvent::MediaPlayer(_) | DeviceEvent::Panic => {
+                        None
+                    }
                 })
                 .collect();
             let last = statuses.pop();
@@ -381,6 +694,17 @@ pub(super) fn idle_actor_with(name: &str, link: mpsc::UnboundedSender<DeviceEven
 
 /// An actor that is not started.
 fn new_actor(name: &str, link: mpsc::UnboundedSender<DeviceEvent>) -> AppleTvActor {
+    let features = Rc::new(Cell::new(MediaFeatures::ALL));
+    new_actor_with(name, link, features, false)
+}
+
+/// [`new_actor`] with the features cell `features`, and with `press_and_hold` in the context.
+fn new_actor_with(
+    name: &str,
+    link: mpsc::UnboundedSender<DeviceEvent>,
+    features: Rc<Cell<MediaFeatures>>,
+    press_and_hold: bool,
+) -> AppleTvActor {
     let dir = std::env::temp_dir().join(format!(
         "uc-intg-appletv-actor-{name}-{}",
         std::process::id()
@@ -389,7 +713,7 @@ fn new_actor(name: &str, link: mpsc::UnboundedSender<DeviceEvent>) -> AppleTvAct
         client_name: "test".into(),
         store: FileStore::new(&dir),
         artwork: artwork_store(),
-        press_and_hold: false,
+        press_and_hold,
     });
     let cfg = crate::config_store::tests::device();
     AppleTvActor::new(ActorStart {
@@ -401,6 +725,7 @@ fn new_actor(name: &str, link: mpsc::UnboundedSender<DeviceEvent>) -> AppleTvAct
             events: link,
             configs: mpsc::unbounded_channel().0,
         },
+        features,
     })
 }
 

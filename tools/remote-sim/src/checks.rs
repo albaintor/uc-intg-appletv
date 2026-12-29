@@ -10,7 +10,7 @@
 use crate::driver::log::{DriverLog, LogTail, RawLog, driver_log, has_any};
 use crate::driver::{Driver, LogMark, RustLog};
 use crate::oracle::{Content, Modes, MrpView, NO_ORACLE_MRP, Oracle, plays};
-use crate::ws::{Client, field_ids, field_value};
+use crate::ws::{Client, HEARING_TYPES, field_ids, field_value};
 use crate::{Check, Ctx, Fail};
 use ratv::companion::AttentionState;
 use ratv::mrp::{Command, PlaybackState, VolumeCapabilities, same_rate};
@@ -3671,7 +3671,7 @@ fn volume_text(ctx: &Ctx) -> String {
 
 /// Log of [`skip_ways`], [`open_url`], [`captions_toggle`], [`app_icons`], [`launch_unlisted`],
 /// [`now_playing_fields`], [`channel_fields`], [`wake_image`], [`play_pause_ways`],
-/// [`play_pause_home`], [`play_pause_reconnect`] and [`mute_key`].
+/// [`play_pause_home`], [`play_pause_reconnect`], [`mute_key`] and [`features`].
 struct Probe {
     /// Step name at the start of each printed line.
     name: &'static str,
@@ -3682,7 +3682,13 @@ struct Probe {
 impl Probe {
     /// Print `text` with the time since the start and keep it for the note.
     fn note(&mut self, text: String) {
-        let line = format!("{} ms {text}", self.start.elapsed().as_millis());
+        self.note_at(Instant::now(), text);
+    }
+
+    /// [`Self::note`] with the time of `at`, for example the receive time of an event.
+    fn note_at(&mut self, at: Instant, text: String) {
+        let ms = at.saturating_duration_since(self.start).as_millis();
+        let line = format!("{ms} ms {text}");
         crate::say(format_args!("  {} {line}", self.name));
         self.lines.push(line);
     }
@@ -6321,6 +6327,297 @@ async fn unlisted_rate(ctx: &mut Ctx, paused: bool) -> Result<String, Fail> {
         }
     }
     outcome
+}
+
+/// Driver log text when the features of the media player change.
+const FEATURES_LINE: &str = "] media player features: ";
+
+/// Longest wait in seconds until the media player lists the features that the second connection
+/// shows.
+const FEATURES_SECS: u64 = 5;
+
+/// [`FEATURES_SECS`] after a wake: the driver connects again first.
+const FEATURES_WAKE_SECS: u64 = 20;
+
+/// The media player features that follow the Apple TV (ADR 0035).
+const FOLLOWED: [&str; 7] = [
+    "volume",
+    "volume_up_down",
+    "mute_toggle",
+    "mute",
+    "unmute",
+    "shuffle",
+    "repeat",
+];
+
+/// Whether the media player must list each of [`FOLLOWED`], in that order, from the values of
+/// the second connection: the volume control `available`, the volume capabilities `caps`, and
+/// whether the app lists shuffle and repeat (`None` without a command list). `None` for a feature
+/// whose value is not known: the driver then keeps the feature as it was.
+fn expected_features(
+    available: Option<bool>,
+    caps: Option<VolumeCapabilities>,
+    shuffle: Option<bool>,
+    repeat: Option<bool>,
+) -> [Option<bool>; 7] {
+    let with = |flag: VolumeCapabilities| match available {
+        Some(true) => caps.map(|c| c.contains(flag)),
+        other => other,
+    };
+    let mute = with(VolumeCapabilities::MUTE);
+    [
+        with(VolumeCapabilities::ABSOLUTE),
+        available,
+        available,
+        mute,
+        mute,
+        shuffle,
+        repeat,
+    ]
+}
+
+/// The features of [`FOLLOWED`] that `listed` has or lacks against `expected`, and the features
+/// that are not compared because their value is not known.
+fn feature_mismatches(
+    expected: &[Option<bool>; 7],
+    listed: &[String],
+) -> (Vec<String>, Vec<&'static str>) {
+    let mut wrong = Vec::new();
+    let mut unknown = Vec::new();
+    for (name, want) in FOLLOWED.into_iter().zip(expected) {
+        let has = listed.iter().any(|f| f == name);
+        match *want {
+            None => unknown.push(name),
+            Some(want) if want != has => {
+                let how = if has { "listed" } else { "missing" };
+                wrong.push(format!("{name} {how}"));
+            }
+            Some(_) => {}
+        }
+    }
+    (wrong, unknown)
+}
+
+/// The features of [`FOLLOWED`] that `listed` has.
+fn followed(listed: &[String]) -> Vec<&'static str> {
+    FOLLOWED
+        .into_iter()
+        .filter(|name| listed.iter().any(|f| f == name))
+        .collect()
+}
+
+/// The features of the media player in the entity list of the driver.
+async fn mp_features(ctx: &mut Ctx) -> Result<Vec<String>, Fail> {
+    let mp = ctx.mp();
+    let list = entity_list(ctx).await?;
+    let entity = list.iter().find(|e| e["entity_id"] == mp.as_str());
+    let entity = entity.ok_or_else(|| Fail::new("no media player entity"))?;
+    Ok(strings(&entity["features"]))
+}
+
+/// What [`features`] keeps while it runs.
+struct FeatureWatch {
+    p: Probe,
+    /// A second Remote connection that gets the `entity_available` events.
+    hear: Client,
+    /// The features of [`FOLLOWED`] in the last definition.
+    last: Vec<&'static str>,
+    /// The number of media player definitions per item, by the title that the driver showed
+    /// when the definition was read.
+    per_item: Vec<(String, usize)>,
+}
+
+impl FeatureWatch {
+    /// Read the media player definitions that came, log each change of the features with its
+    /// receive time, and count it for the item that the driver shows.
+    async fn read(&mut self, ctx: &Ctx) -> Result<(), Fail> {
+        self.hear.listen_ms(50).await?;
+        let mp = ctx.mp();
+        let title = ctx.client.text(&mp, "media_title");
+        for (at, def) in self.hear.take_definitions() {
+            if def["entity_id"] != mp.as_str() {
+                continue;
+            }
+            let now = followed(&strings(&def["features"]));
+            let added: Vec<_> = now.iter().filter(|f| !self.last.contains(f)).collect();
+            let removed: Vec<_> = self.last.iter().filter(|f| !now.contains(f)).collect();
+            self.p.note_at(
+                at,
+                format!("definition for {title:?}: added {added:?}, removed {removed:?}"),
+            );
+            self.last = now;
+            match self.per_item.last_mut() {
+                Some((t, n)) if *t == title => *n += 1,
+                _ => self.per_item.push((title.clone(), 1)),
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Wait up to `secs` until the media player lists the features that the second connection
+/// shows, see [`expected_features`]. Returns a note. Without MRP of the second connection
+/// nothing is compared.
+async fn features_match(
+    ctx: &mut Ctx,
+    w: &mut FeatureWatch,
+    label: &str,
+    secs: u64,
+) -> Result<String, Fail> {
+    let deadline = Instant::now() + Duration::from_secs(secs);
+    loop {
+        w.read(ctx).await?;
+        let listed = mp_features(ctx).await?;
+        let Some(o) = compare_oracle(ctx) else {
+            return Ok(format!("{label}: not compared, {NO_ORACLE_MRP}"));
+        };
+        let volume = o.volume();
+        let expected = expected_features(
+            volume.as_ref().and_then(|v| v.available),
+            volume.as_ref().and_then(|v| v.capabilities),
+            o.listed(Command::ChangeShuffleMode),
+            o.listed(Command::ChangeRepeatMode),
+        );
+        let (wrong, unknown) = feature_mismatches(&expected, &listed);
+        let unknown = if unknown.is_empty() {
+            String::new()
+        } else {
+            format!(", not compared (value not known): {}", unknown.join(", "))
+        };
+        if wrong.is_empty() {
+            w.p.note(format!(
+                "{label}: the media player lists {:?}{unknown}",
+                followed(&listed)
+            ));
+            return Ok(format!("{label}: features match{unknown}"));
+        }
+        if Instant::now() >= deadline {
+            return Err(Fail::new(format!(
+                "{label}: {} after {secs} s{unknown}; the media player lists {:?}; second \
+                 connection: {}, shuffle listed {:?}, repeat listed {:?}",
+                wrong.join(", "),
+                followed(&listed),
+                volume_text(ctx),
+                expected[5],
+                expected[6]
+            )));
+        }
+        ctx.client.listen_ms(500).await?;
+    }
+}
+
+/// The volume, mute, shuffle and repeat features of the media player follow what the Apple TV
+/// reports (ADR 0035). The step compares them with the volume state and the command list of the
+/// second connection at the start, after a `next` and, without `--no-power`, after a sleep and a
+/// wake that it sends. A second Remote connection gets the new definitions: the step logs each
+/// one with its time and counts them per item.
+pub async fn features(ctx: &mut Ctx) -> Check {
+    // The command list and the volume come over MRP.
+    reopen_oracle(ctx).await?;
+    need_content(ctx, Content::Playing, PlaybackSeen::Driver).await?;
+    need_next(ctx).await?;
+    let before = driver_log(&ctx.driver, ctx.driver.log_start()).count(&[FEATURES_LINE]);
+    let mark = ctx.driver.log_len();
+    let p = Probe {
+        name: "features",
+        start: Instant::now(),
+        lines: Vec::new(),
+    };
+    let hear = Client::connect_with_types(ctx.driver.addr(), HEARING_TYPES).await?;
+    let last = followed(&mp_features(ctx).await?);
+    let mut w = FeatureWatch {
+        p,
+        hear,
+        last,
+        per_item: Vec::new(),
+    };
+    let result = features_steps(ctx, &mut w).await;
+    let read = w.read(ctx).await;
+    w.hear.close().await;
+    let in_step = driver_log(&ctx.driver, mark).count(&[FEATURES_LINE]);
+    let counts: Vec<String> = w
+        .per_item
+        .iter()
+        .map(|(title, n)| format!("{title:?} {n}"))
+        .collect();
+    ctx.notes.push(format!(
+        "media player definitions per item: [{}]; driver feature lines: {before} before the \
+         step, {in_step} in it; {}",
+        counts.join(", "),
+        w.p.lines.join("; ")
+    ));
+    let note = result?;
+    read?;
+    Ok(note)
+}
+
+/// The part of [`features`] after the second Remote connection is open.
+async fn features_steps(ctx: &mut Ctx, w: &mut FeatureWatch) -> Check {
+    let mut notes = Vec::with_capacity(3);
+    notes.push(features_match(ctx, w, "start", FEATURES_SECS).await?);
+    let mp = ctx.mp();
+    let title = ctx.client.text(&mp, "media_title");
+    // The app name is the title without a media title.
+    let app = ctx.client.text(&mp, "source");
+    w.p.note("next sent".to_owned());
+    mp_command(ctx, "next", json!({})).await?;
+    w.p.note("next answered".to_owned());
+    let new_title = |v: &Value| {
+        v.as_str()
+            .is_some_and(|t| !t.is_empty() && t != title && t != app)
+    };
+    if ctx
+        .client
+        .wait_attr(&mp, "media_title", NEXT_ITEM_SECS, new_title)
+        .await
+        .is_err()
+    {
+        return Err(Fail::skip(format!(
+            "no new title {NEXT_ITEM_SECS} s after next, title {title:?}: the app may have no \
+             next item"
+        )));
+    }
+    w.p.note(format!(
+        "new title {:?}",
+        ctx.client.text(&mp, "media_title")
+    ));
+    notes.push(features_match(ctx, w, "after next", FEATURES_SECS).await?);
+    if ctx.opt.no_power {
+        notes.push("sleep and wake not tested: --no-power".to_owned());
+        return Ok(notes.join(", "));
+    }
+    if !oracle(ctx)?.has_companion() {
+        notes.push(
+            "sleep and wake not tested: the second connection has no Companion, so the sleep \
+             is not seen"
+                .to_owned(),
+        );
+        return Ok(notes.join(", "));
+    }
+    w.p.note("off sent".to_owned());
+    mp_command(ctx, "off", json!({})).await?;
+    ctx.client.wait_text(&mp, "state", 15, "OFF").await?;
+    let asleep = wait_asleep(ctx).await?;
+    w.read(ctx).await?;
+    // Asleep, the driver can have no MRP, so its features keep: only logged.
+    let listed = followed(&mp_features(ctx).await?);
+    w.p.note(format!(
+        "asleep {asleep} ms after off, the media player lists {listed:?}"
+    ));
+    w.p.note("on sent".to_owned());
+    mp_command(ctx, "on", json!({})).await?;
+    ctx.client
+        .wait_attr(&mp, "state", ON_STATE_SECS, is_on_state)
+        .await?;
+    w.p.note("the driver shows the Apple TV on".to_owned());
+    if let Err(e) = reopen_oracle(ctx).await {
+        if !e.skip {
+            return Err(e);
+        }
+        notes.push(format!("after the wake: {e}"));
+    }
+    notes.push(features_match(ctx, w, "after the wake", FEATURES_WAKE_SECS).await?);
+    Ok(notes.join(", "))
 }
 
 /// Driver log line when the Apple TV reports a new screen.
@@ -10211,6 +10508,41 @@ mod tests {
     }
 
     #[test]
+    fn expected_features_follow_the_values() {
+        let both = Some(VolumeCapabilities::ABSOLUTE | VolumeCapabilities::MUTE);
+        let s = Some(true);
+        let n = None;
+        assert_eq!([n, n, n, n, n, n, n], expected_features(n, both, n, n));
+        let f = Some(false);
+        assert_eq!([f, f, f, f, f, s, f], expected_features(f, both, s, f));
+        assert_eq!([s, s, s, s, s, n, n], expected_features(s, both, n, n));
+        // HDMI-CEC: the keys, no slider and no mute.
+        let cec = Some(VolumeCapabilities::RELATIVE);
+        assert_eq!([f, s, s, f, f, n, n], expected_features(s, cec, n, n));
+        // Capabilities not known: only the keys are known.
+        assert_eq!([n, s, s, n, n, n, n], expected_features(s, None, n, n));
+    }
+
+    #[test]
+    fn feature_mismatches_skip_unknown_values() {
+        let listed: Vec<String> = ["volume_up_down", "mute_toggle", "shuffle", "play_pause"]
+            .map(str::to_owned)
+            .into();
+        let s = Some(true);
+        let f = Some(false);
+        let (wrong, unknown) = feature_mismatches(&[f, s, s, f, f, s, f], &listed);
+        assert!(wrong.is_empty(), "{wrong:?}");
+        assert!(unknown.is_empty());
+        let (wrong, unknown) = feature_mismatches(&[s, s, s, None, None, f, None], &listed);
+        assert_eq!(vec!["volume missing", "shuffle listed"], wrong);
+        assert_eq!(vec!["mute", "unmute", "repeat"], unknown);
+        assert_eq!(
+            vec!["volume_up_down", "mute_toggle", "shuffle"],
+            followed(&listed)
+        );
+    }
+
+    #[test]
     fn mode_params_change_and_restore() {
         use ratv::mrp::{RepeatMode, ShuffleMode};
         assert_eq!(
@@ -10464,6 +10796,11 @@ mod tests {
             (
                 "PLAY_PAUSE_FAILED_ERROR",
                 format!("] {} {{e}}", play_pause(PLAY_PAUSE_FAILED_ERROR)),
+                actor,
+            ),
+            (
+                "FEATURES_LINE",
+                format!("\"[{{}}{FEATURES_LINE}volume slider"),
                 actor,
             ),
             (

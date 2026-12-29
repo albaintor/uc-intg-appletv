@@ -9,16 +9,16 @@ TV and comes last.
 
 ## 1. Feature rules
 
-- [ ] 1.1 `src/device/state.rs`: `Snapshot` keeps the volume capabilities of the last volume
+- [x] 1.1 `src/device/state.rs`: `Snapshot` keeps the volume capabilities of the last volume
   update
-- [ ] 1.2 `src/entities/media_player.rs`: `MediaFeatures` (`ALL`, `next`) and `entity` with a
+- [x] 1.2 `src/entities/media_player.rs`: `MediaFeatures` (`ALL`, `next`) and `entity` with a
   `MediaFeatures` argument that filters `FEATURES` in its order (Decision 1 and 2 of design.md).
   `shuffle` is on when the list has `ChangeShuffleMode`, `repeat` is on when it has
   `ChangeRepeatMode`. Every caller of `media_player::entity` passes `MediaFeatures::ALL`:
   `add_entities` (`src/driver/manager.rs:863`) and `redefine` (`:928`), `src/driver/handlers.rs`
   (`:335`), `src/driver/link.rs` (`:355`), `src/entities/mod.rs` (`:242`), and the
   press-and-hold test in `src/entities/media_player.rs` (`:1196`-`:1197`)
-- [ ] 1.3 Tests in `src/entities/media_player.rs`: `features_filter_the_list_in_order` (each
+- [x] 1.3 Tests in `src/entities/media_player.rs`: `features_filter_the_list_in_order` (each
   switch removes exactly its features; with press-and-hold on, `press_and_hold` stays last, also
   without the volume features), `volume_features_follow_the_volume_control` (the three
   rows of the table in ADR 0035, and `mute` from `MUTE`), `unknown_volume_values_keep_the_features`
@@ -27,13 +27,13 @@ TV and comes last.
   `ChangeRepeatMode`: repeat on and shuffle off),
   `an_empty_command_list_keeps_shuffle_and_repeat` (after a station and after an album, with and
   without a playing item), `alloc_features_next` (no allocation)
-- [ ] 1.4 Test in `src/device/state.rs`: `the_volume_update_keeps_the_capabilities`
+- [x] 1.4 Test in `src/device/state.rs`: `the_volume_update_keeps_the_capabilities`
 
 ## 2. Actor, link and manager (depends on 1)
 
-- [ ] 2.1 `src/device/mod.rs`: `DeviceEvent::MediaPlayer(Box<Entity<MediaPlayer>>)`; the shared
+- [x] 2.1 `src/device/mod.rs`: `DeviceEvent::MediaPlayer(Box<Entity<MediaPlayer>>)`; the shared
   features cell (`Rc<Cell<MediaFeatures>>`) in `ActorStart`
-- [ ] 2.2 `src/device/actor/mod.rs`: `shown` from the cell, and one definition at the start of
+- [x] 2.2 `src/device/actor/mod.rs`: `shown` from the cell, and one definition at the start of
   the actor; `emit` runs the check at every call, before its early return on no dirty group,
   writes `shown` to the cell, and sends the definition before the changes when
   `MediaFeatures::next` differs, with one info line; check that each caller of
@@ -42,16 +42,16 @@ TV and comes last.
   sends the definition with the new name when the name changes; each definition is
   `media_player::entity(&self.cfg, self.ctx.press_and_hold, shown)` (Decision 2 and 3 of
   design.md)
-- [ ] 2.3 `src/driver/link.rs`: `DeviceEvent::MediaPlayer` goes to `redefine`; the module docs
+- [x] 2.3 `src/driver/link.rs`: `DeviceEvent::MediaPlayer` goes to `redefine`; the module docs
   (`:1`-`:25`), which list each `DeviceEvent`, name it
-- [ ] 2.4 `src/driver/manager.rs`: `add_entities` makes the cell with `MediaFeatures::ALL` and
+- [x] 2.4 `src/driver/manager.rs`: `add_entities` makes the cell with `MediaFeatures::ALL` and
   builds the media player with it; the cell is kept in `Device`, not in `Entities`, and passed to
   `ActorStart`; the manager never reads it. Its callers get the cell: `Manager::add` (`:637`) and
   the link test helper `handled_device` (`src/driver/link.rs:948`). `redefine` always leaves out
   the media player, with a `debug_assert!` on `run` at its calls
-- [ ] 2.5 Tests in `src/device/actor/tests.rs`. Actor tests have no fake Apple TV and cannot
+- [x] 2.5 Tests in `src/device/actor/tests.rs`. Actor tests have no fake Apple TV and cannot
   drive the real connect paths (`connect_device` runs mDNS discovery). The tests drive the actor
-  with `DeviceMsg::Run` closures (the `Run` and `RunCtx` helpers, `src/device/actor/tests.rs:606`)
+  with `DeviceMsg::Run` closures (the `Run` and `RunCtx` helpers, `src/device/actor/tests.rs:577`, `:606`)
   that do the Snapshot updates (`update_volume`, `update_now_playing` with a `NowPlaying` value),
   `clear_protocol_state(Protocol::Mrp)`, `set_config` and `emit`, as the artwork tests do
   (`src/device/actor/artwork.rs:1206`-`:1213`, the `NoMrp` event):
@@ -68,7 +68,7 @@ TV and comes last.
   `alloc_emit_without_a_feature_change` (`emit(Dirty::NONE)` with no feature change: no event
   goes out, so 0 allocations; `alloc_position_emit` at `:75` already covers the check in a
   position emit)
-- [ ] 2.6 Tests in `src/driver/manager.rs`, with features that differ from `MediaFeatures::ALL`
+- [x] 2.6 Tests in `src/driver/manager.rs`, with features that differ from `MediaFeatures::ALL`
   before the rename; each test checks every `entity_available` that the Remote gets, not only the
   end state: `a_rename_keeps_the_features` (a setup rename with `real_actors`: the media player
   gets the new name and keeps its features; a found name with fake actors and `send_config`, as
@@ -83,15 +83,15 @@ TV and comes last.
   tests reach the actor through `#[cfg(test)] pub(crate) fn ... -> DeviceMsg` helpers next to the
   actor, as `save_cache_now` (`src/device/actor/playing.rs:804`) and `panic_msg`
   (`src/device/actor/tests.rs:114`) do; the fields of the actor stay private
-- [ ] 2.7 Test in `src/driver/link.rs`: `a_media_player_event_redefines_the_entity` (the link
+- [x] 2.7 Test in `src/driver/link.rs`: `a_media_player_event_redefines_the_entity` (the link
   gives `DeviceEvent::MediaPlayer` to the library, and the Remote gets the new features; a
   definition during `CONNECTED_HOLD` does not end the hold). It does not test again that the
   library keeps the attributes and the subscriptions
-- [ ] 2.8 Update the matches on `DeviceEvent` and all actor tests that read every event in
+- [x] 2.8 Update the matches on `DeviceEvent` and all actor tests that read every event in
   `src/device/actor/tests.rs` (for example `take_seen` at `:156`: the start definition is a new
   event), the `ActorStart` built in `src/device/actor/tests.rs:395`, and the fake `Started` in
   `src/driver/manager.rs:1018`, so that tests can reach the cell
-- [ ] 2.9 Change the manager tests that expect the manager to rename the media player, with fake
+- [x] 2.9 Change the manager tests that expect the manager to rename the media player, with fake
   actors: `startup_loads_the_cache_and_a_restore_keeps_the_actor` (`src/driver/manager.rs:1297`),
   `a_new_name_keeps_the_press_and_hold_feature` (`:1362`) and `config_of_an_old_version_is_dropped`
   (`:1638`). They check the new name of the other entities and that the manager sends no media
@@ -102,7 +102,7 @@ TV and comes last.
 
 - [x] 3.1 ADR 0035 and its row in `docs/adr/README.md`; the rows of ADR 0032 and ADR 0033 name
   the parts superseded by 0035 (written with the plan, after the row of ADR 0034)
-- [ ] 3.2 `README.md`: replace the Known limits items at `:291`-`:299` (the controls that stay
+- [x] 3.2 `README.md`: replace the Known limits items at `:291`-`:299` (the controls that stay
   on the Remote, mute and unmute under HDMI-CEC, the slider with speakers under HDMI-CEC): the
   volume controls are hidden without volume control; under HDMI-CEC only the volume keys and
   mute toggle are shown; under HDMI-CEC the Remote does not show whether the sound is muted, and
@@ -115,22 +115,22 @@ TV and comes last.
   the volume, mute, shuffle and repeat features change while the driver runs. Update the compare
   item at `:60`-`:61` ("Mute and unmute as separate commands, and the mute state is shown"):
   under HDMI-CEC they are hidden
-- [ ] 3.3 `docs/ARCHITECTURE.md`: update the `media_player.rs` item (`:459`-`:462`, the
+- [x] 3.3 `docs/ARCHITECTURE.md`: update the `media_player.rs` item (`:459`-`:462`, the
   features), the Mute key item (`:481`-`:485`), the shuffle and repeat item (`:728`-`:730`), the
   link items and the diagram at `:43` (the new event), the rename text at `:66`-`:67` (the actor
   names the media player), and the "State changes" text about `emit` (`:870`-`:872`: the feature
   check at each call and the definition before the changes)
-- [ ] 3.4 `CHANGELOG.md`, `## [Unreleased]`, `### Changed`: the media player shows only the
+- [x] 3.4 `CHANGELOG.md`, `## [Unreleased]`, `### Changed`: the media player shows only the
   volume, mute, shuffle and repeat controls that the Apple TV supports at the moment
 
 ## 4. Test tool and checks (depends on 1, 2 and 3)
 
-- [ ] 4.1 `tools/remote-sim`: step `features` that reads the available entities and compares the
+- [x] 4.1 `tools/remote-sim`: step `features` that reads the available entities and compares the
   features of the media player with the volume control, the volume capabilities and the command
   list that the oracle reads; again after a next track; it logs each change of the features with
   its time and counts the definitions per item; add its item to `tools/remote-sim/README.md`, next
   to `unlisted` and `volume`
-- [ ] 4.2 Break checks in one run, each as its own break: a `next` that changes on an unknown
+- [x] 4.2 Break checks in one run, each as its own break: a `next` that changes on an unknown
   `available` (`unknown_volume_values_keep_the_features` fails); an empty command list that turns
   `shuffle` and `repeat` on (`an_empty_command_list_keeps_shuffle_and_repeat` fails); `shuffle`
   and `repeat` both on when either command is listed (`shuffle_and_repeat_follow_the_commands`
@@ -143,8 +143,8 @@ TV and comes last.
   of `emit` (`a_command_list_change_alone_sends_the_definition` fails); no definition at the start
   of an actor (`a_setup_of_a_device_without_an_actor_gets_the_new_name` fails); an
   `emit` that does not write the cell (`a_restart_after_a_panic_keeps_the_features` fails)
-- [ ] 4.3 `tools/fmt-comments.sh --check` and `OPENSPEC_TELEMETRY=0 npx --yes --ignore-scripts @fission-ai/openspec@2.4.1 validate --changes --strict --no-interactive`
-- [ ] 4.4 Run the full check set of README.md, Development, once, with the checks of
+- [x] 4.3 `tools/fmt-comments.sh --check` and `OPENSPEC_TELEMETRY=0 npx --yes --ignore-scripts @fission-ai/openspec@2.4.1 validate --changes --strict --no-interactive`
+- [x] 4.4 Run the full check set of README.md, Development, once, with the checks of
   tools/remote-sim
 
 ## 5. Device tests (depends on 4)

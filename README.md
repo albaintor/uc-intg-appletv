@@ -58,7 +58,8 @@ One pairing with one PIN covers all features.
 - Repeat, shuffle, audio track, subtitles, browse and play media on the media player. The built-in
   integration has repeat and shuffle turned off.
 - Mute and unmute as separate commands, and the mute state is shown. The built-in integration has
-  only mute toggle and does not report the mute state.
+  only mute toggle and does not report the mute state. With HDMI CEC, mute and unmute are hidden
+  and the mute state is not shown.
 - More selects and sensors. The built-in integration has only the app and the audio output.
 - A hold time and a delay for remote commands. The built-in integration has only repeat.
 - Playback updates come when the Apple TV sends them. The driver asks for playback data only when
@@ -124,15 +125,17 @@ Install the new version the same way: _Install custom_ with the new file. Or use
 The configuration and the entities stay.
 
 After an update, add the media player and remote entities again to get new features, UI pages and
-simple commands. The Remote keeps the lists that it got when the entity was added.
+simple commands. The Remote keeps the lists that it got when the entity was added. Only the
+volume, mute, shuffle and repeat features of the media player change while the driver runs. See
+[Known limits](#known-limits).
 
 ## Setup options
 
 For each Apple TV, on the page after the PIN and in _Configure a device_:
 
-- _Change volume on all connected devices_ is on by default. The volume slider then changes all
-  AirPlay outputs that play with the Apple TV, and the volume shows their average. Turn it off to
-  change only the Apple TV.
+- _Change volume on all connected devices_ is on by default. While the media player shows the
+  volume slider, the slider then changes all AirPlay outputs that play with the Apple TV, and the
+  volume shows their average. Turn it off to change only the Apple TV.
 
 With _Advanced setup_ ticked on the first page, the page also has:
 
@@ -289,14 +292,20 @@ docker run -d --name uc-intg-appletv --network host \
 ## Known limits
 
 - Volume control works only if the Apple TV can change the volume of the TV or receiver (HDMI CEC).
-  Otherwise the volume controls stay on the Remote, but they do nothing. For set volume and set
-  mute, the driver writes a log line. The _Volume control_ sensor shows off.
-- With HDMI CEC, only mute toggle changes the mute: it presses the Mute key. Mute and unmute as
-  separate commands do nothing, and the driver writes no log line for them. The Apple TV does
-  not report the mute then, so the Remote does not show whether the sound is muted.
-- With HDMI CEC, the Apple TV reports no volume level. The Remote then shows no current volume, or
-  the last one it got. With _Change volume on all connected devices_ and speakers in the group, it
-  shows the average volume of the speakers. Volume up and down work.
+  Otherwise the media player does not show the volume controls. The volume buttons and simple
+  commands of the remote entity stay, but they do nothing. A volume command from an activity
+  still comes to the driver: for set volume and set mute, the driver writes a log line.
+  The _Volume control_ sensor shows off.
+- With HDMI CEC, the Apple TV reports no volume level and cannot set the mute. The media player
+  then shows only the volume up and down keys and mute toggle. Mute toggle presses the Mute key.
+- With HDMI CEC, the Apple TV does not report the mute, so the Remote does not show whether the
+  sound is muted. Mute and unmute from an activity or the remote entity do nothing, and the
+  driver writes no log line for them.
+- The media player shows shuffle and repeat only while the app has them. For example, a radio
+  station in the Music app has neither. While nothing plays, they stay as they were for the last
+  item.
+- When the volume, mute, shuffle or repeat controls change, an open media player screen shows the
+  change only after it is opened again.
 - The Apple TV does not report the app in front. The app select shows the app opened through the
   driver or the app that plays media.
 - Play/pause goes to the app that plays or has a paused item, also when another app is on the
@@ -350,7 +359,8 @@ docker run -d --name uc-intg-appletv --network host \
 - **Siri does nothing**: Siri must be on in Settings > General > Siri on the Apple TV. Keep
   _Siri protocol_ of the Apple TV at _Auto_ (_Configure a device_ in the setup, with
   _Advanced setup_).
-- **Volume does nothing**: the Apple TV must control the TV or receiver with HDMI CEC. See
+- **No volume controls, or volume does nothing**: the Apple TV must control the TV or receiver
+  with HDMI CEC. Without it, the media player does not show the volume controls. See
   [Known limits](#known-limits).
 - **Other errors**: turn on the [debug log](#debug-log) and add the log to a
   [bug report](https://github.com/henrikwidlund/uc-intg-appletv/issues/new/choose).

@@ -56,6 +56,8 @@ their notes only on GitHub.
 - A version without release notes gets no Docker image.
 - A version whose checks did not pass gets no release and no Docker image.
 - The voice button wakes a sleeping Apple TV and then starts Siri.
+- The media player shows only the volume, mute, shuffle and repeat controls that the Apple TV
+  supports at the moment.
 
 ### Fixed
 
