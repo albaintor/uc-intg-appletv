@@ -965,6 +965,9 @@ mod tests {
         // Time for a second `StandbyEnded` of the link that must not come.
         tokio::time::sleep(QUIET).await;
         assert!(link.actor.idle());
+        // The `Connect` of the link stays open: the next standby disconnects.
+        event(&mut remote, "enter_standby").await;
+        assert_eq!("Disconnect", link.actor.next().await);
         stop(driver, [remote]).await;
     }
 

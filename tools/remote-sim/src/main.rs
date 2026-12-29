@@ -243,6 +243,7 @@ async fn build_driver(release: bool) -> Result<PathBuf, String> {
             .arg(MESSAGE_ARG)
             .arg("--manifest-path")
             .arg(&manifest)
+            .current_dir(repo_root())
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::piped())
             .spawn()?;
@@ -349,7 +350,7 @@ pub enum Build {
     Cargo,
     /// `--no-build`: [`repo_bin`] as it is.
     Repo,
-    /// `--driver <path>`: that binary as it is. It wins over `--no-build`.
+    /// `--driver <path>`: that binary as it is. It wins over `--no-build` and `--release`.
     Custom(PathBuf),
 }
 

@@ -36,7 +36,8 @@ Please do not:
 
 ## Breaking Changes
 
-Describe breaking changes in the PR and explain why they are needed.
+Ask in an issue before you make a breaking change. Describe breaking changes in the PR and explain
+why they are needed.
 
 ## Suggested Workflow
 

@@ -1181,7 +1181,7 @@ struct ExecEnd {
     /// `Ok(false)` after a stop before all calls ran. A stop of the repeat or of the held key
     /// of a run is `Ok(true)`, see [`exec_run`].
     result: Result<bool, ServiceError>,
-    /// Nothing was sent.
+    /// Nothing was sent. `false` for a run that a stop ended, also before its first call.
     unsent: bool,
     /// The handle has no client for the protocol of the call.
     missing: bool,
@@ -1413,6 +1413,8 @@ impl AppleTvActor {
     /// A run ended that counted `keys` channel keys at its plan. If nothing of it was sent
     /// (`unsent`), the keys leave the count: no item change can come from them, and a second
     /// try of the run counts them at its own plan.
+    /// A run that a stop ended is not `unsent`, also when the stop came before its first call:
+    /// its keys stay in the count.
     fn channel_keys_after_run(&mut self, keys: usize, unsent: bool) {
         if unsent && keys > 0 {
             self.s.channel_keys_unsent(keys);
@@ -1443,8 +1445,8 @@ impl AppleTvActor {
     /// [`Self::stop_runs`]. The run starts here: it reads [`Stops::sends`] now, so a run with
     /// `start.epoch` and the phase in `start.until_stop` also end at [`Self::stop_sends`] after
     /// this. The run of a hold counts as started, see [`HoldBook::run_started`].
-    /// A run of which nothing was sent takes its channel keys out of the count, see
-    /// [`Self::channel_keys_after_run`].
+    /// A run of which nothing was sent takes its channel keys out of the count, but not a run
+    /// that a stop ended, see [`Self::channel_keys_after_run`].
     /// Sets [`RunEnd::first_error`] if nothing of a first try was sent (no connection, or see
     /// [`exec_all`]), a new connection can help and there is time left. That error is then
     /// logged at info, not warn.

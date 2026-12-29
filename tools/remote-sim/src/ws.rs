@@ -224,7 +224,7 @@ impl Client {
                     if let Some((watched, kept)) = &mut self.watched
                         && watched == id
                     {
-                        kept.push_back((Instant::now(), attrs.clone()));
+                        kept.push_back((at, attrs.clone()));
                     }
                     if attrs.get("state").and_then(Value::as_str) == Some("UNAVAILABLE")
                         && !self.unavailable.iter().any(|u| u == id)
@@ -237,7 +237,7 @@ impl Client {
                         let number = |name| merged.get(name).and_then(Value::as_f64);
                         self.position_sends.push(PositionSend {
                             entity: id.to_owned(),
-                            at: Instant::now(),
+                            at,
                             position: number("media_position"),
                             updated_at: updated_at.as_str().unwrap_or_default().to_owned(),
                             state: merged

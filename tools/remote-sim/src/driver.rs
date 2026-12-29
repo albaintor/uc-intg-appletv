@@ -449,7 +449,10 @@ mod tests {
         wait_stopped(pid, true).await;
         assert!(driver.resume().await);
         wait_stopped(pid, false).await;
-        driver.stop().await;
+        // A stopped child ends at the stop by itself.
+        assert!(driver.pause().await);
+        wait_stopped(pid, true).await;
+        assert!(driver.stop().await.is_some(), "the child was killed");
     }
 
     /// A `stop` that is dropped while it waits keeps the child, and the next `stop` ends it.

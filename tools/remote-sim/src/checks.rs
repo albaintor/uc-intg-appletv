@@ -1559,6 +1559,9 @@ const RUN_FAILED: [&str; 2] = [" failed: ", " not run: "];
 /// Part of the driver line of a press that is not sent.
 const NOT_SENT: &str = " not sent: ";
 
+/// Error text of the driver for a command that the app does not list, before the command name.
+const APP_LACKS: &str = "Not supported: The app does not support ";
+
 /// Debug line of the driver when a connect finds the connection open and keeps it.
 const CONNECT_KEPT: &str = "connect asked: reading the state again";
 /// Driver log text when a connect is asked while connected and a read of the state runs.
@@ -1638,10 +1641,11 @@ async fn suspended_run(ctx: &mut Ctx, begin: Instant) -> Result<String, Fail> {
             "remote",
             &remote,
             "send_cmd",
-            json!({ "command": "CURSOR_RIGHT", "repeat": 20, "delay": 500 }),
+            json!({ "command": "CURSOR_RIGHT", "repeat": 20, "delay": 1000 }),
         )
         .await?;
-    ctx.client.listen_ms(1000).await?;
+    // The stop comes between two presses.
+    ctx.client.listen_ms(1500).await?;
     step_line(begin, "the driver is stopped, enter_standby is sent");
     suspended(ctx, async |_: &mut Ctx| Ok(())).await?;
     step_line(begin, "exit_standby is sent, the driver runs again");
@@ -1666,7 +1670,7 @@ async fn suspended_run(ctx: &mut Ctx, begin: Instant) -> Result<String, Fail> {
 
 /// The Remote stops the driver in its standby and wakes with a button press: the driver reads
 /// the standby, the wake and a `send_cmd` with `repeat` at once. The answer must be OK, the run
-/// must not stop, and the driver must release the connection and keep it (see
+/// must start and not stop, and the driver must release the connection and keep it (see
 /// [`after_suspended`]). Then [`suspended_run`]: a run from before the standby must stop when
 /// the driver found the standby with its end. Unix only.
 pub async fn suspended_wake(ctx: &mut Ctx) -> Check {
@@ -1674,12 +1678,19 @@ pub async fn suspended_wake(ctx: &mut Ctx) -> Check {
         return Err(Fail::skip("SIGSTOP needs unix"));
     }
     turn_on(ctx).await?;
+    let begin = Instant::now();
+    step_line(begin, "send_cmd HOME is sent");
     press(ctx, "HOME").await?;
     ctx.client.listen(SETTLE_BEFORE_SUSPEND_SECS).await?;
     let remote = ctx.remote();
     let mark = ctx.driver.log_len();
     ctx.client.clear_events();
+    step_line(begin, "the driver is stopped, enter_standby is sent");
     let id = suspended(ctx, async |ctx: &mut Ctx| {
+        step_line(
+            begin,
+            "exit_standby is sent, send_cmd CURSOR_RIGHT with repeat 5 is sent",
+        );
         ctx.client
             .send_command(
                 "remote",
@@ -1690,6 +1701,7 @@ pub async fn suspended_wake(ctx: &mut Ctx) -> Check {
             .await
     })
     .await?;
+    step_line(begin, "the driver runs again");
     let response = ctx.client.response(id, "entity_command").await?;
     ensure!(
         response["code"] == 200,
@@ -1697,6 +1709,8 @@ pub async fn suspended_wake(ctx: &mut Ctx) -> Check {
         response["code"],
         response["msg_data"]
     );
+    // A run that never starts has no cut line either.
+    planned(ctx, mark, "send_cmd").await?;
     // Time for the run to end, and for a late close.
     ctx.client.listen(3).await?;
     let log = driver_log(&ctx.driver, mark);
@@ -6225,7 +6239,7 @@ async fn refused_mode(ctx: &mut Ctx, name: &'static str) -> Result<String, Fail>
             .command("media_player", &mp, name, params)
             .await?;
         let ms = accepted(name, &response, took)?;
-        let line = format!("not run: Not supported: The app does not support {name}");
+        let line = format!("not run: {APP_LACKS}{name}");
         wait_log(ctx, mark, &line, 3).await?;
         // Time for a mode change to show on the second connection.
         ctx.client.listen(1).await?;
@@ -8025,6 +8039,7 @@ pub async fn siri_suspended(ctx: &mut Ctx) -> Check {
     let pcm = siri_speech(ctx).await?;
     in_auto_mode(ctx, async |ctx: &mut Ctx| {
         turn_on(ctx).await?;
+        let begin = Instant::now();
         ctx.client.listen(SETTLE_BEFORE_SUSPEND_SECS).await?;
         let voice = ctx.voice();
         let mark = ctx.driver.log_len();
@@ -8033,7 +8048,9 @@ pub async fn siri_suspended(ctx: &mut Ctx) -> Check {
         // The `voice_start` can reach the driver also after a stop of the checks: then
         // [`after_stop`] ends the session.
         ctx.voice_session = Some(session);
+        step_line(begin, "the driver is stopped, enter_standby is sent");
         let id = suspended(ctx, async |ctx: &mut Ctx| {
+            step_line(begin, "exit_standby is sent, voice_start is sent");
             ctx.client
                 .send_command(
                     "voice_assistant",
@@ -8044,6 +8061,7 @@ pub async fn siri_suspended(ctx: &mut Ctx) -> Check {
                 .await
         })
         .await?;
+        step_line(begin, "the driver runs again");
         let start = Instant::now();
         let note = voice_session(ctx, &pcm, session, mark, start, None, Some(id)).await?;
         let seen = after_suspended(&driver_log(&ctx.driver, mark))?;
@@ -10703,6 +10721,7 @@ mod tests {
         let screen = SCREEN_READ.strip_suffix(read_again).unwrap();
         let screen = screen.strip_suffix(": ").unwrap();
         let (not_done, not_connected) = NOT_CONNECTED.split_once(": ").unwrap();
+        let app_lacks = APP_LACKS.split_once(": ").unwrap();
         let mut texts = vec![
             ("PAIRING_INVALID", format!("] {PAIRING_INVALID}, "), actor),
             ("PAIRING_ERROR", format!("\"{PAIRING_ERROR}\""), actor),
@@ -10889,6 +10908,16 @@ mod tests {
                 actor,
             ),
             ("NOT_SENT", format!("] {{}}{NOT_SENT}{{"), actor),
+            (
+                "APP_LACKS",
+                format!("#[error(\"{}: {{}}\"", app_lacks.0),
+                ("src/errors.rs", include_str!("../../../src/errors.rs")),
+            ),
+            (
+                "APP_LACKS",
+                format!("\"{}{{}}\",", app_lacks.1),
+                ("src/errors.rs", include_str!("../../../src/errors.rs")),
+            ),
             (
                 "NETWORK_SCAN",
                 format!("{{ip}}, {NETWORK_SCAN}\""),

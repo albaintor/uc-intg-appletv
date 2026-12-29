@@ -135,8 +135,9 @@ Some checks in detail:
   failed or partial connect logs at WARN.
 - `suspended_wake` stops the driver with SIGSTOP, like a Remote in standby, and sends
   standby, wake and a `send_cmd` with `repeat` while it is stopped. After SIGCONT the answer must
-  be OK and the run must not stop or fail. The driver must log that it found the standby with its
-  end (`standby ended before it was seen, ending the runs that send`), or that it disconnects when
+  be OK and the run must start and must not stop or fail. The driver must log that it found the
+  standby with its end
+  (`standby ended before it was seen, ending the runs that send`), or that it disconnects when
   it read the standby before the wake. Then it must keep the connection for the wake
   (`connect asked: reading the state again`, or `connect asked: a read of the state runs`), with
   no closed connection, no new connect and no line at level WARN or ERROR. The pass text says
@@ -145,9 +146,9 @@ Some checks in detail:
   stop it waits 6 s after its last request, longer than the 5 s request timeout of ratv: a
   request that is open at the stop would end with a timeout when the driver runs again. The short
   stop keeps the connection to the Apple TV open; a long standby needs a real Remote. Then it
-  starts a `send_cmd` with `repeat` of Right, stops the driver 1 s later and sends standby and
-  wake with no command, because each new command stops a run. When the driver found the standby
-  with its end, it must log `send_cmd stopped`. Unix only.
+  starts a `send_cmd` with `repeat` of Right, stops the driver 1.5 s later, between two presses,
+  and sends standby and wake with no command, because each new command stops a run. When the
+  driver found the standby with its end, it must log `send_cmd stopped`. Unix only.
 - `siri_suspended` is `suspended_wake` with a `voice_start` in place of the command, in the
   _Auto_ mode. The Siri session must go on to the end.
 - `debug_log` starts the driver without `RUST_LOG`. The driver never gets `UC_LOG_LEVEL` of the
