@@ -296,7 +296,9 @@ docker run -d --name uc-intg-appletv --network host \
 - Volume control works only if the Apple TV can change the volume of the TV or receiver (HDMI CEC).
   Otherwise the media player does not show the volume controls. The volume buttons and simple
   commands of the remote entity stay, but they do nothing. A volume command from an activity
-  still comes to the driver: for set volume and set mute, the driver writes a log line.
+  still comes to the driver: for set volume and set mute, the driver writes a log line. With
+  _Change volume on all connected devices_ on, set volume still changes the AirPlay speakers that
+  play with the Apple TV.
   The _Volume control_ sensor shows off.
 - With HDMI CEC, the Apple TV reports no volume level and cannot set the mute. The media player
   then shows only the volume up and down keys and mute toggle. Mute toggle presses the Mute key.

@@ -529,11 +529,15 @@ impl Sender {
             Call::ContextMenu => tv.context_menu().await,
             Call::ControlCenter => tv.control_center().await,
             Call::Volume(level, others) => {
-                tv.set_volume(level).await?;
-                if let Some(mrp) = tv.mrp().filter(|m| m.is_connected()) {
-                    for uid in &others {
-                        mrp.set_output_volume(uid, level).await?;
-                    }
+                let own = tv.set_volume(level).await;
+                let Some(mrp) = tv
+                    .mrp()
+                    .filter(|m| m.is_connected() && sets_others(&own, &others))
+                else {
+                    return own;
+                };
+                for uid in &others {
+                    mrp.set_output_volume(uid, level).await?;
                 }
                 Ok(())
             }
@@ -589,6 +593,12 @@ impl Sender {
             }
         }
     }
+}
+
+/// `true` if a [`Call::Volume`] goes on with the other outputs `others`, after the result `own` for
+/// the Apple TV. A speaker of the group has its own volume, also when the Apple TV has none.
+const fn sets_others(own: &Result<(), ratv::Error>, others: &[String]) -> bool {
+    !others.is_empty() && matches!(own, Ok(()) | Err(ratv::Error::VolumeNotAvailable))
 }
 
 /// The choice of a [`Call::MuteToggle`]. Waits at most `limit` until `volume` has the volume
@@ -1440,6 +1450,19 @@ mod tests {
             vec![Call::Volume(0.5, vec!["K".into()])],
             plan(&s, &mut None, &[Action::Volume(50)])
         );
+    }
+
+    /// The speakers of the group get the volume also when the Apple TV has no volume control.
+    /// Without speakers, or after another error, the result of the Apple TV counts.
+    #[test]
+    fn other_outputs_get_the_volume_without_volume_control() {
+        use ratv::Error::{Closed, VolumeNotAvailable};
+        let speakers = ["K".to_owned()];
+        assert!(sets_others(&Ok(()), &speakers));
+        assert!(sets_others(&Err(VolumeNotAvailable), &speakers));
+        assert!(!sets_others(&Err(Closed), &speakers));
+        assert!(!sets_others(&Ok(()), &[]));
+        assert!(!sets_others(&Err(VolumeNotAvailable), &[]));
     }
 
     #[allow(
