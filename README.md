@@ -306,6 +306,10 @@ docker run -d --name uc-intg-appletv --network host \
   item.
 - When the volume, mute, shuffle or repeat controls change, an open media player screen shows the
   change only after it is opened again.
+- A newly added Apple TV shows all media player controls until it reports what it supports. While
+  the Apple TV is not connected, the media player keeps the controls it had last.
+- A control on an activity page that uses a hidden media player feature, for example the volume
+  slider without HDMI CEC, is not shown until the Apple TV reports the feature again.
 - The Apple TV does not report the app in front. The app select shows the app opened through the
   driver or the app that plays media.
 - Play/pause goes to the app that plays or has a paused item, also when another app is on the
