@@ -225,7 +225,9 @@ kept in the cache is sent in the message, and is not shown when it is too large 
 The level in `RUST_LOG` is used before `UC_LOG_LEVEL`. A `RUST_LOG` with a part that is not
 valid is ignored with a warning in the log. A log level that was chosen in the setup overrides
 both variables, see [Debug log](#debug-log). mDNS lines below info level are logged only when
-`RUST_LOG` has a level for `mdns_sd`.
+`RUST_LOG` has a level for `mdns_sd`. Lines of the WebSocket crates `tungstenite` and
+`tokio_tungstenite` below info level are logged only for the crate that `RUST_LOG` has a level
+for.
 
 The messages of `UC_API_MSG_TRACING` are debug lines with the target `ucr_integration::msg`. They
 are logged when the log level has them: with a debug level from the setup or from `UC_LOG_LEVEL`,
@@ -383,11 +385,10 @@ The list also has the levels _error_, _warn_, _info_, _debug_ and _trace_ for th
 _Trace for this driver only_. A chosen level overrides `UC_LOG_LEVEL` and `RUST_LOG`. Levels that
 `RUST_LOG` sets for other targets stay.
 
-At the level _trace_ for the whole log, the WebSocket library (`tungstenite`) logs every message
-between the Remote and the driver in full. This is also the case with `UC_LOG_LEVEL=trace`, and
-with a `RUST_LOG` that has the trace level for `tungstenite`. Such a log holds the values of a
-setup, the PIN and the data of a backup: do not share it. _Trace for this driver only_ does not
-log these messages.
+With a `RUST_LOG` that has the trace level for `tungstenite`, for example
+`RUST_LOG=info,tungstenite=trace`, the WebSocket library logs every message between the Remote
+and the driver in full. Such a log holds the values of a setup, the PIN and the data of a backup:
+do not share it. No level of the list and no `UC_LOG_LEVEL` logs these messages.
 
 [Log format](#log-format) explains the log lines.
 
@@ -403,8 +404,8 @@ list removes all devices. The options of each Apple TV are in the backup, the lo
 not. A backup of an earlier version cannot be restored: make a new backup after the update.
 
 The backup contains the pairing keys of the Apple TV devices. Do not share it. The driver never
-writes the backup data to the log, but the level _trace_ for the whole log does, see
-[Debug log](#debug-log). The messages of `UC_API_MSG_TRACING` show the backup data and the PIN
+writes the backup data to the log, but a `RUST_LOG` with the trace level for `tungstenite` does,
+see [Debug log](#debug-log). The messages of `UC_API_MSG_TRACING` show the backup data and the PIN
 as `***`.
 
 ## Details

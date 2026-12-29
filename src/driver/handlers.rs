@@ -556,7 +556,7 @@ mod tests {
     /// With press-and-hold, a held button reaches the actor as one hold and one release, a
     /// `stop_send` while nothing is held as a stop, and a tap as a command.
     ///
-    /// The library ends a hold itself 300 ms after the last request of the button. The actor
+    /// The library ends a hold itself 500 ms after the last request of the button. The actor
     /// then got the release before the `stop_send`, which is a stop: the test takes both
     /// orders.
     #[tokio::test]
@@ -640,7 +640,7 @@ mod tests {
     /// with the name and the action of its tap, and one release. A `stop_send` while nothing is
     /// held is answered OK by the library, and the actor gets nothing.
     ///
-    /// The library ends a hold itself 300 ms after the last request of the button: the actor
+    /// The library ends a hold itself 500 ms after the last request of the button: the actor
     /// then got the release before the `stop_send`.
     #[tokio::test]
     async fn media_player_holds_go_to_the_actor() {

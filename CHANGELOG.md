@@ -58,9 +58,13 @@ their notes only on GitHub.
 - The voice button wakes a sleeping Apple TV and then starts Siri.
 - The media player shows only the volume, mute, shuffle and repeat controls that the Apple TV
   supports at the moment.
+- A held button (`UC_PRESS_AND_HOLD`) whose release got lost ends 500 ms after the last request
+  of the Remote. It was 300 ms.
 
 ### Fixed
 
+- A log at the level trace no longer holds the full messages between the Remote and the driver,
+  with the PIN and the backup data in them.
 - Shuffle and repeat show no error on the Remote when the app or the item that plays does not
   have them, for example a radio station.
 - Siri hears what you say while a sleeping Apple TV wakes up.

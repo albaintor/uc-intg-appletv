@@ -1061,8 +1061,8 @@ mod tests {
         assert_eq!(["StandbyEnded", "Hold"], [first, link.actor.next().await]);
         // Time for a second `StandbyEnded` of the link that must not come.
         tokio::time::sleep(QUIET).await;
-        // The library ends the hold after its keep-alive time, as no repeat comes, so the release
-        // of the hold (a `Hold` message) can be queued here.
+        // The library ends the hold after its hold timeout of 500 ms, as no repeat comes, so on a
+        // slow machine the release of the hold (a `Hold` message) can be queued here.
         let queued = link.actor.queued();
         assert!(matches!(queued.as_slice(), [] | ["Hold"]), "{queued:?}");
         stop(driver, [remote]).await;

@@ -1969,7 +1969,7 @@ async fn press_and_hold(ctx: &mut Ctx) -> Result<bool, Fail> {
 async fn held_key(ctx: &mut Ctx) -> Result<(), Fail> {
     let remote = ctx.remote();
     let mark = ctx.driver.log_len();
-    // The Remote sends a held button again and again, with less than 300 ms between two.
+    // The Remote sends a held button again and again, with less than 500 ms between two.
     for _ in 0..5 {
         ctx.client
             .command_ok(
@@ -2003,8 +2003,8 @@ async fn held_key(ctx: &mut Ctx) -> Result<(), Fail> {
     Ok(())
 }
 
-/// Time between two requests of a held button. The Remote sends them with less than 300 ms
-/// between two; after 300 ms without one the library ends the hold.
+/// Time between two requests of a held button. The Remote sends them with less than 500 ms
+/// between two; after 500 ms without one the library ends the hold.
 const HOLD_EVERY_MS: u64 = 150;
 
 /// Send `command` as a held button for about `ms`: requests with `press: true`, like the
