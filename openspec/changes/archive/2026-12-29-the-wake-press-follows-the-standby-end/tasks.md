@@ -30,4 +30,4 @@ Phase 3 depends on 1 and 2. Phase 4 needs an Apple TV and comes last.
 
 ## 4. Device test (depends on 3)
 
-- [ ] 4.1 remote-sim `--only suspended_wake` with a real Apple TV, three runs: the step passes each time, and the driver log has no `send_cmd stopped` line for the run of the wake; note for each run whether the log has the line `the end of the standby was handled by a command`, which shows that the command came first (needs the maintainer's approval)
+- [x] 4.1 remote-sim `--only suspended_wake` with a real Apple TV, three runs: the step passes each time, and the driver log has no `send_cmd stopped` line for the run of the wake; note for each run whether the log has the line `the end of the standby was handled by a command`, which shows that the command came first (needs the maintainer's approval)

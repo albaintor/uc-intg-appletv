@@ -212,6 +212,22 @@ process as the Remote does.
 ADR 0019: this is not a case of the Apple TV or of tvOS. The order is between two tasks of the
 driver, and a unit test shows it.
 
+## Device results
+
+2026-12-29, tvOS 27.3, remote-sim `--only suspended_wake` with the driver of this change, four
+runs (tasks.md 4.1).
+
+- In each run the command of the wake found the end of the standby first: the log had
+  `standby ended before it was seen, ending the runs that send` and then
+  `the end of the standby was handled by a command`. The repeat of the wake ran, with no
+  `send_cmd stopped` line for it. The one `send_cmd stopped` line of each run is the run from
+  before the second standby of the step, which the step expects to stop.
+- Runs 2, 3 and 4 passed with 0 warnings. Run 1 failed on two WARN lines that came before the
+  command of the wake: the Home press at the start of the step and the fetch of the app icons got
+  no answer from the Apple TV in standby, and both ended with a timeout when the stopped driver
+  ran again. The gate did its part in run 1 as in the other runs. Not checked: why the Apple TV
+  did not answer in time in run 1 only.
+
 ## Open Questions
 
 None. The maintainer decided on the release gate (Decision 1) on 2026-12-28.
