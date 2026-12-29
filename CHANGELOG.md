@@ -97,6 +97,8 @@ their notes only on GitHub.
 - The voice button and held buttons (press-and-hold on) work when the Remote wakes while the
   driver connects, a try to connect fails and the next one works.
 - After Home, the Remote no longer keeps a paused item that the Apple TV has dropped (tvOS 27.3).
+- AirPlay speakers no longer drop out of the audio output list for some minutes.
+- A new AirPlay speaker stays in the audio output list after it stops playing with the Apple TV.
 - A repeat, a button sequence or a held button that wakes the Remote is sent in full. Before, it
   could stop after the first press.
 

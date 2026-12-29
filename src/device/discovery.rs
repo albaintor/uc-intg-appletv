@@ -13,6 +13,9 @@ use std::time::Duration;
 
 /// Time for a multicast scan.
 const SCAN_TIMEOUT: Duration = Duration::from_secs(3);
+/// Time for a scan for AirPlay outputs. Nothing ends it early, and a speaker in power save can
+/// miss the first queries. pyatv uses the same time.
+const OUTPUT_SCAN_TIMEOUT: Duration = Duration::from_secs(5);
 /// Time for a unicast scan to the last known address of a configured device.
 const UNICAST_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -202,7 +205,7 @@ pub async fn scan_airplay_outputs(
     own_uid: Option<&str>,
 ) -> Result<Vec<(String, String)>, ratv::Error> {
     let mut options = ScanOptions::default();
-    options.timeout = SCAN_TIMEOUT;
+    options.timeout = OUTPUT_SCAN_TIMEOUT;
     options.services = vec![ServiceKind::AirPlay];
     let devices = scan(&options).await?;
     Ok(devices

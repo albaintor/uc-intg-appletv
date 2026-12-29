@@ -37,7 +37,7 @@ use ctx::SpawnHandle;
 use futures::Stream;
 use holds::{HoldBook, HoldExit};
 use log::{debug, info};
-use playing::HomeClear;
+use playing::{HomeClear, MissedOutputs};
 use ratv::companion::{AttentionState, Event};
 use ratv::mrp::{NowPlaying, Volume};
 use ratv::{AppleTv, Endpoints, Protocol};
@@ -148,6 +148,8 @@ struct Timers {
     screen: Option<SpawnHandle>,
     /// Running AirPlay scan.
     scan: Option<SpawnHandle>,
+    /// Next AirPlay scan while a known AirPlay device did not answer the last one.
+    scan_retry: Option<SpawnHandle>,
     /// Streams of now playing, volume and Companion events.
     now_playing: Option<SpawnHandle>,
     volume: Option<SpawnHandle>,
@@ -169,6 +171,7 @@ enum Timer {
     FirstState,
     Screen,
     Scan,
+    ScanRetry,
     NowPlaying,
     Volume,
     Companion,
@@ -189,6 +192,7 @@ impl Timers {
             first_state,
             screen,
             scan,
+            scan_retry,
             now_playing,
             volume,
             companion,
@@ -204,6 +208,7 @@ impl Timers {
             (Timer::FirstState, first_state),
             (Timer::Screen, screen),
             (Timer::Scan, scan),
+            (Timer::ScanRetry, scan_retry),
             (Timer::NowPlaying, now_playing),
             (Timer::Volume, volume),
             (Timer::Companion, companion),
@@ -381,7 +386,10 @@ pub struct AppleTvActor {
     app_missing: bool,
     /// Start of the last read of the app list for such an app.
     missing_app_read: Option<Instant>,
+    /// End of the last AirPlay scan that found all known AirPlay devices.
     outputs_scanned: Option<Instant>,
+    /// Known AirPlay devices that did not answer the last scans.
+    missed_outputs: MissedOutputs,
     /// Last sent current chapter.
     chapter: Option<usize>,
     /// Incremented on each artwork update. Results of older fetches and loads are ignored.
@@ -516,6 +524,7 @@ impl AppleTvActor {
             app_missing: false,
             missing_app_read: None,
             outputs_scanned: None,
+            missed_outputs: MissedOutputs::default(),
             chapter: None,
         }
     }
@@ -895,7 +904,7 @@ impl AppleTvActor {
             WatchChanged::NowPlaying(g) if g == self.generation => self.update_now_playing(ctx),
             WatchChanged::Volume(g) if g == self.generation => {
                 self.expected_mute = None;
-                self.update_volume()
+                self.update_volume(ctx)
             }
             _ => return,
         };

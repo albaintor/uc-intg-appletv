@@ -4,7 +4,7 @@
 //! Device state: power, now playing, Home Screen, volume, chapters, polls, the AirPlay scan and
 //! the list cache.
 
-use super::{AppleTvActor, Ctx, DeviceCache, IntoSpan};
+use super::{AppleTvActor, Ctx, DeviceCache, IntoSpan, replace_handle};
 use crate::device::state::{AccountInfo, AppInfo, Dirty};
 use crate::device::{DeviceStatus, discovery, now};
 use log::{Level, debug, log_enabled, warn};
@@ -18,6 +18,11 @@ use tokio::time::Instant;
 pub(super) const POLL_INTERVAL: Duration = Duration::from_secs(300);
 /// The list time is taken at the reply, so the next poll comes a bit early.
 const POLL_MARGIN: Duration = Duration::from_secs(30);
+/// Time until the next AirPlay scan while a known AirPlay device did not answer, and shortest time
+/// between a scan and the scan for a new speaker in the group.
+const SCAN_RETRY: Duration = Duration::from_secs(15);
+/// A known AirPlay device that did not answer this many scans in a row leaves the list.
+const MAX_MISSED_SCANS: u8 = 3;
 /// Shortest time between two reads of the app list for an app that is not in it.
 const MISSING_APP_INTERVAL: Duration = Duration::from_secs(10);
 /// Waits before asking again when a request fails. Right after wake the device is not ready
@@ -522,7 +527,7 @@ impl AppleTvActor {
         }
     }
 
-    pub(super) fn update_volume(&mut self) -> Dirty {
+    pub(super) fn update_volume(&mut self, ctx: &mut Ctx<Self>) -> Dirty {
         let Some(rx) = &self.volume else {
             return Dirty::NONE;
         };
@@ -538,6 +543,9 @@ impl AppleTvActor {
                 "[{}] outputs: {outputs:?}, own uid: {:?}",
                 self.cfg.name, self.s.own_output_uid
             );
+        }
+        if dirty.any(Dirty::OUTPUTS) {
+            self.group_changed(ctx);
         }
         dirty
     }
@@ -695,11 +703,29 @@ impl AppleTvActor {
         });
     }
 
+    /// The AirPlay group of the Apple TV changed. When it has a speaker that is not in the list of
+    /// AirPlay devices, find the devices again: the speaker may be new on the network.
+    fn group_changed(&mut self, ctx: &mut Ctx<Self>) {
+        let listed = |uid: &str| self.s.airplay_devices.iter().any(|(u, _)| u == uid);
+        let new_speaker = self.s.grouped_uids().any(|uid| !listed(uid));
+        if new_speaker
+            && self
+                .outputs_scanned
+                .is_some_and(|t| t.elapsed() >= SCAN_RETRY)
+        {
+            self.outputs_scanned = None;
+            self.scan_outputs(ctx);
+        }
+    }
+
     /// Find the AirPlay devices that can join the group, if the last scan is too old.
     pub(super) fn scan_outputs(&mut self, ctx: &mut Ctx<Self>) {
         let Some(tv) = self.tv.as_ref() else { return };
         if self.timers.scan.is_some() || !poll_due(self.outputs_scanned) {
             return;
+        }
+        if let Some(retry) = self.timers.scan_retry.take() {
+            ctx.cancel(retry);
         }
         let generation = self.generation;
         if tv.is_open(Protocol::Mrp) {
@@ -708,16 +734,11 @@ impl AppleTvActor {
                 ctx.spawn(
                     async move { discovery::scan_airplay_outputs(own_uid.as_deref()).await }
                         .into_span(self),
-                    move |result, act, _| {
+                    move |result, act, ctx| {
                         act.timers.scan = None;
                         match result {
                             Ok(devices) if act.generation == generation => {
-                                act.outputs_scanned = Some(Instant::now());
-                                let dirty = act.s.set_airplay_devices(devices);
-                                if !dirty.is_empty() {
-                                    act.save_cache();
-                                    act.emit(dirty);
-                                }
+                                act.outputs_found(ctx, devices);
                             }
                             Ok(_) => {}
                             Err(e) => warn!("[{}] AirPlay scan failed: {e}", act.cfg.name),
@@ -725,6 +746,34 @@ impl AppleTvActor {
                     },
                 ),
             );
+        }
+    }
+
+    /// Use the AirPlay devices of a scan. A known device that did not answer stays in the list
+    /// until it missed [`MAX_MISSED_SCANS`] scans: mDNS uses UDP, and an answer can get lost, most
+    /// of all right after the Remote woke. Until then, the next scan comes after [`SCAN_RETRY`],
+    /// or at the next connect.
+    fn outputs_found(&mut self, ctx: &mut Ctx<Self>, found: Vec<(String, String)>) {
+        debug!("[{}] AirPlay devices: {found:?}", self.cfg.name);
+        let devices = self.missed_outputs.keep(&self.s.airplay_devices, found);
+        if self.missed_outputs.is_empty() {
+            self.outputs_scanned = Some(Instant::now());
+        } else {
+            debug!(
+                "[{}] no answer from {:?}",
+                self.cfg.name, self.missed_outputs
+            );
+            self.outputs_scanned = None;
+            let retry = ctx.run_later(SCAN_RETRY, |act, ctx| {
+                act.timers.scan_retry = None;
+                act.scan_outputs(ctx);
+            });
+            replace_handle(ctx, &mut self.timers.scan_retry, retry);
+        }
+        let dirty = self.s.set_airplay_devices(devices);
+        if !dirty.is_empty() {
+            self.save_cache();
+            self.emit(dirty);
         }
     }
 
@@ -771,6 +820,39 @@ impl AppleTvActor {
             airplay_devices: self.s.airplay_devices.clone(),
         };
         self.ctx.store.save_cache(self.key.clone(), cache);
+    }
+}
+
+/// Known AirPlay devices that did not answer the last scans: the uid and the number of scans.
+#[derive(Debug, Default)]
+pub(super) struct MissedOutputs(Vec<(String, u8)>);
+
+impl MissedOutputs {
+    /// `true` if all known devices answered the last scan.
+    const fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Count the devices of `known` that are not in `found`, the result of a new scan. Returns
+    /// `found` with those of them that stay, because they missed fewer than [`MAX_MISSED_SCANS`]
+    /// scans in a row.
+    fn keep(
+        &mut self,
+        known: &[(String, String)],
+        mut found: Vec<(String, String)>,
+    ) -> Vec<(String, String)> {
+        let before = std::mem::take(&mut self.0);
+        for (uid, name) in known {
+            if found.iter().any(|(u, _)| u == uid) {
+                continue;
+            }
+            let scans = before.iter().find(|(u, _)| u == uid).map_or(0, |(_, n)| *n) + 1;
+            if scans < MAX_MISSED_SCANS {
+                self.0.push((uid.clone(), scans));
+                found.push((uid.clone(), name.clone()));
+            }
+        }
+        found
     }
 }
 
@@ -823,6 +905,107 @@ mod tests {
         assert!(!missing_app_read_due(Some(read)));
         tokio::time::advance(MISSING_APP_INTERVAL / 2).await;
         assert!(missing_app_read_due(Some(read)));
+    }
+
+    fn outputs(uids: &[&str]) -> Vec<(String, String)> {
+        (uids.iter())
+            .map(|&uid| (uid.to_owned(), uid.to_lowercase()))
+            .collect()
+    }
+
+    /// A device that misses a scan stays. It leaves after [`MAX_MISSED_SCANS`] scans in a row, and
+    /// an answer starts the count again.
+    #[test]
+    fn an_output_leaves_after_missed_scans_in_a_row() {
+        let mut missed = MissedOutputs::default();
+        let known = outputs(&["A", "B"]);
+        assert_eq!(known, missed.keep(&known, known.clone()));
+        assert!(missed.is_empty());
+
+        for _ in 1..MAX_MISSED_SCANS {
+            assert_eq!(known, missed.keep(&known, outputs(&["A"])));
+            assert!(!missed.is_empty());
+        }
+        assert_eq!(known, missed.keep(&known, known.clone()), "B answered");
+        assert!(missed.is_empty());
+
+        for _ in 1..MAX_MISSED_SCANS {
+            assert_eq!(known, missed.keep(&known, outputs(&["A"])));
+        }
+        assert_eq!(outputs(&["A"]), missed.keep(&known, outputs(&["A"])));
+        assert!(missed.is_empty(), "B is not known anymore");
+    }
+
+    /// A new device and a new name are used at once.
+    #[test]
+    fn a_new_output_and_a_new_name_are_used_at_once() {
+        let mut missed = MissedOutputs::default();
+        let found = vec![
+            ("A".to_owned(), "new name".to_owned()),
+            ("C".to_owned(), "c".to_owned()),
+        ];
+        let kept = missed.keep(&outputs(&["A"]), found.clone());
+        assert_eq!(found, kept);
+        assert!(missed.is_empty());
+    }
+
+    /// The list stays after an empty scan, and the next scan comes after [`SCAN_RETRY`] or at the
+    /// next connect. After [`MAX_MISSED_SCANS`] empty scans in a row, the list is empty.
+    #[tokio::test]
+    async fn an_empty_scan_keeps_the_outputs_and_scans_again() {
+        local(async {
+            let actor = idle_actor("outputs-empty-scan");
+            actor
+                .send(RunCtx(
+                    |act: &mut AppleTvActor, ctx: &mut Ctx<AppleTvActor>| {
+                        let known = outputs(&["A", "B"]);
+                        act.outputs_found(ctx, known.clone());
+                        assert_eq!(known, act.s.airplay_devices);
+                        assert!(act.outputs_scanned.is_some());
+                        assert!(act.timers.scan_retry.is_none());
+
+                        for _ in 1..MAX_MISSED_SCANS {
+                            act.outputs_found(ctx, Vec::new());
+                            assert_eq!(known, act.s.airplay_devices);
+                            assert!(poll_due(act.outputs_scanned), "scan at the next connect");
+                            assert!(act.timers.scan_retry.is_some());
+                        }
+                        act.outputs_found(ctx, Vec::new());
+                        assert_eq!(outputs(&[]), act.s.airplay_devices);
+                        assert!(act.outputs_scanned.is_some());
+                    },
+                ))
+                .await
+                .expect("send");
+        })
+        .await;
+    }
+
+    /// A speaker in the group that is not in the list makes the list old, but not right after a
+    /// scan. A speaker of the list does not.
+    #[tokio::test(start_paused = true)]
+    async fn a_new_speaker_in_the_group_makes_the_outputs_due() {
+        local(async {
+            let actor = idle_actor("outputs-group-change");
+            let changed = |uid: &'static str| {
+                RunCtx(move |act: &mut AppleTvActor, ctx: &mut Ctx<AppleTvActor>| {
+                    let mut speaker = ratv::mrp::OutputDevice::default();
+                    speaker.uid = uid.to_owned();
+                    act.s.outputs = vec![speaker];
+                    act.group_changed(ctx);
+                    poll_due(act.outputs_scanned)
+                })
+            };
+            let scanned = RunCtx(|act: &mut AppleTvActor, ctx: &mut Ctx<AppleTvActor>| {
+                act.outputs_found(ctx, outputs(&["A"]));
+            });
+            actor.send(scanned).await.expect("send");
+            assert!(!actor.send(changed("B")).await.expect("send"), "just now");
+            tokio::time::advance(SCAN_RETRY).await;
+            assert!(!actor.send(changed("A")).await.expect("send"), "listed");
+            assert!(actor.send(changed("B")).await.expect("send"), "new");
+        })
+        .await;
     }
 
     /// The apps that left the app list: the icons of these apps are removed.
