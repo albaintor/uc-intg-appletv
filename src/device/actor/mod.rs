@@ -3,8 +3,10 @@
 
 //! Actor for one Apple TV: connection, state updates and commands.
 
-// The actor runs as a local task and holds values that are not `Send`.
-#![allow(clippy::future_not_send)]
+#![allow(
+    clippy::future_not_send,
+    reason = "the actor runs as a local task and holds values that are not `Send`"
+)]
 
 mod app_icons;
 mod artwork;
@@ -240,7 +242,10 @@ fn replace_handle(ctx: &mut Ctx<AppleTvActor>, slot: &mut Option<SpawnHandle>, n
     }
 }
 
-#[allow(clippy::struct_excessive_bools)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each bool is a fact of its own"
+)]
 pub struct AppleTvActor {
     cfg: DeviceConfig,
     /// Incremented by each [`DeviceMsg::UpdateConfig`]. Device values that a connect or scan

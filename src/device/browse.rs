@@ -241,8 +241,10 @@ mod tests {
         );
     }
 
-    // The `#[proptest]` macro writes full paths that the lint finds not needed.
-    #[allow(unused_qualifications)]
+    #[allow(
+        unused_qualifications,
+        reason = "the `#[proptest]` macro writes full paths that the lint finds not needed"
+    )]
     mod props {
         use super::super::{APPS, ROOT, UP_NEXT, page};
         use crate::device::state::{AppInfo, Snapshot};

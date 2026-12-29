@@ -191,8 +191,10 @@ mod tests {
         assert_eq!("", one_line("\n\u{2029}", 255));
     }
 
-    // The `#[proptest]` macro writes full paths that the lint finds not needed.
-    #[allow(unused_qualifications)]
+    #[allow(
+        unused_qualifications,
+        reason = "the `#[proptest]` macro writes full paths that the lint finds not needed"
+    )]
     mod props {
         use super::super::{
             ERROR_TEXT_CHARS, REMOTE_TEXT_CHARS, RemoteError, RemoteText, error_text, is_one_line,

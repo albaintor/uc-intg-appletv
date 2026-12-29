@@ -43,8 +43,10 @@ pub(crate) fn typed(kind: EntityKind, cmd_id: &str, params: Value) -> Parsed<Rem
     EntityCommand::of(kind, cmd_id, params).parse()
 }
 
-// The `#[proptest]` macro writes full paths that the lint finds not needed.
-#[allow(unused_qualifications)]
+#[allow(
+    unused_qualifications,
+    reason = "the `#[proptest]` macro writes full paths that the lint finds not needed"
+)]
 mod props {
     use super::EntityCommand;
     use crate::entities::media_player::SimpleCommand;

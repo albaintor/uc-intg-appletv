@@ -458,8 +458,10 @@ mod tests {
         assert_eq!(opts(&["A (2)", "A", "A (3)"]), all);
     }
 
-    // The `#[proptest]` macro writes full paths that the lint finds not needed.
-    #[allow(unused_qualifications)]
+    #[allow(
+        unused_qualifications,
+        reason = "the `#[proptest]` macro writes full paths that the lint finds not needed"
+    )]
     mod props {
         use super::super::{nth_unique, unique};
         use proptest::prelude::*;

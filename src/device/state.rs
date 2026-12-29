@@ -215,7 +215,10 @@ impl From<Artwork> for ShownArtwork {
 
 /// Last known state of one Apple TV.
 #[derive(Debug, Default)]
-#[allow(clippy::struct_excessive_bools)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each bool is a fact of its own"
+)]
 pub struct Snapshot {
     pub connected: bool,
     /// Siri can be used with the connected protocols and the Siri mode. In MRP mode also true
@@ -332,7 +335,10 @@ pub struct Snapshot {
 
 /// The artist of the item. An empty artist has a stand-in: the album artist, then the composer.
 /// A video and an item with a series name have no stand-in. Empty counts as not set.
-#[allow(clippy::ref_option)]
+#[allow(
+    clippy::ref_option,
+    reason = "the caller compares the result with an `Option<String>` field"
+)]
 fn item_artist(np: &NowPlaying) -> &Option<String> {
     let set = |v: &Option<String>| v.as_deref().is_some_and(|t| !t.is_empty());
     if set(&np.artist) || np.media_type == Some(MediaType::Video) || set(&np.series_name) {
@@ -2943,8 +2949,10 @@ mod tests {
         assert_eq!(Some(0.7), s.outputs[1].volume);
     }
 
-    // The `#[proptest]` macro writes full paths that the lint finds not needed.
-    #[allow(unused_qualifications)]
+    #[allow(
+        unused_qualifications,
+        reason = "the `#[proptest]` macro writes full paths that the lint finds not needed"
+    )]
     mod props {
         use super::super::{ArtworkHold, Dirty, ShownArtwork, Snapshot};
         use proptest::prelude::*;

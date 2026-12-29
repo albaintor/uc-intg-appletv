@@ -730,8 +730,10 @@ pub(super) mod tests {
     ///
     /// The slot without an entry in `poll_pass` is not reached: only the polled entry has
     /// none, and passes do not nest.
-    // The `#[proptest]` macro writes full paths that the lint finds not needed.
-    #[allow(unused_qualifications)]
+    #[allow(
+        unused_qualifications,
+        reason = "the `#[proptest]` macro writes full paths that the lint finds not needed"
+    )]
     mod model {
         use super::*;
         use proptest::prelude::*;

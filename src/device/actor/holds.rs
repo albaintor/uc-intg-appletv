@@ -1172,8 +1172,10 @@ pub(super) mod tests {
         assert_eq!(None, LostEnds::bit(LostEnd::Key(Key::VolumeUp)));
     }
 
-    // The `#[proptest]` macro writes full paths that the lint finds not needed.
-    #[allow(unused_qualifications)]
+    #[allow(
+        unused_qualifications,
+        reason = "the `#[proptest]` macro writes full paths that the lint finds not needed"
+    )]
     mod props {
         use super::super::*;
         use proptest::prelude::*;

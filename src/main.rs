@@ -47,8 +47,10 @@ async fn main() -> io::Result<()> {
     tokio::task::LocalSet::new().run_until(run()).await
 }
 
-// Holds the manager, which is not `Send`.
-#[allow(clippy::future_not_send)]
+#[allow(
+    clippy::future_not_send,
+    reason = "holds the manager, which is not `Send`"
+)]
 async fn run() -> io::Result<()> {
     // The log level page of the setup offers debug and trace for these targets only. A name
     // matches each target that starts with it, so `ratv` also covers the other ratv crates.

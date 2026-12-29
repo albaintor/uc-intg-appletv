@@ -779,8 +779,10 @@ fn only_the_exact_text_true_is_true() {
     }
 }
 
-// The `#[proptest]` macro writes full paths that the lint finds not needed.
-#[allow(unused_qualifications)]
+#[allow(
+    unused_qualifications,
+    reason = "the `#[proptest]` macro writes full paths that the lint finds not needed"
+)]
 mod props {
     use super::super::{AddressField, Found, Seen, device_address, parse_address};
     use proptest::prelude::*;
@@ -1017,8 +1019,7 @@ struct Setup {
     actors: Actors,
 }
 
-// The fake actors are in an `Rc`.
-#[allow(clippy::future_not_send)]
+#[allow(clippy::future_not_send, reason = "the fake actors are in an `Rc`")]
 impl Setup {
     /// A driver with `devices` in the configuration directory of the test `name`. A scan finds
     /// `found`.

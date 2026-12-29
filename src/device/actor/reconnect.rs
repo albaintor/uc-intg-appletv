@@ -253,8 +253,10 @@ mod tests {
         );
     }
 
-    // The `#[proptest]` macro writes full paths that the lint finds not needed.
-    #[allow(unused_qualifications)]
+    #[allow(
+        unused_qualifications,
+        reason = "the `#[proptest]` macro writes full paths that the lint finds not needed"
+    )]
     mod props {
         use super::super::{
             NETWORK_RETRY_INTERVAL, NETWORK_RETRY_TIMEOUT, Phase, Reconnect, reconnect_wait,

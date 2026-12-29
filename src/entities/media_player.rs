@@ -108,7 +108,10 @@ const FEATURES: &[lib::MediaPlayerFeature] = {
 /// The features of the media player that follow what the Apple TV reports (ADR 0035). Each
 /// switch is on while the media player lists its features.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(clippy::struct_excessive_bools)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each bool is a fact of its own"
+)]
 pub struct MediaFeatures {
     /// `volume`: the volume can be changed, with the `ABSOLUTE` capability.
     pub slider: bool,
@@ -2004,8 +2007,10 @@ mod tests {
         assert_eq!(0, allocs.blocks, "{allocs:?}");
     }
 
-    // The `#[proptest]` macro writes full paths that the lint finds not needed.
-    #[allow(unused_qualifications)]
+    #[allow(
+        unused_qualifications,
+        reason = "the `#[proptest]` macro writes full paths that the lint finds not needed"
+    )]
     mod props {
         use super::super::*;
         use proptest::prelude::*;

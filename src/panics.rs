@@ -46,8 +46,10 @@
 //! - A panic while a device is removed can leave its cache file. A new device with the same key
 //!   writes over it.
 
-// The tasks run on the one thread of the driver, and their futures are not `Send`.
-#![allow(clippy::future_not_send)]
+#![allow(
+    clippy::future_not_send,
+    reason = "the tasks run on the one thread of the driver, and their futures are not `Send`"
+)]
 
 use futures::FutureExt;
 use log::error;

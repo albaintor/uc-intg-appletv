@@ -415,8 +415,10 @@ pub struct Manager {
     lost: LostPairings,
 }
 
-// The manager runs as a local task: `MakeActor` is not `Send`.
-#[allow(clippy::future_not_send)]
+#[allow(
+    clippy::future_not_send,
+    reason = "the manager runs as a local task: `MakeActor` is not `Send`"
+)]
 impl Manager {
     /// A manager with the devices of `store`, each with its saved cache. `make_actor` makes
     /// each device actor, see [`make_apple_tv`]. The links mark the devices that rejected the
@@ -1130,7 +1132,7 @@ pub(crate) mod tests {
     impl Running {
         /// Like [`Self::start_with`], with the setup flow on the network of ratv. The name gets
         /// the prefix `manager-`.
-        #[allow(clippy::future_not_send)]
+        #[allow(clippy::future_not_send, reason = "`MakeActor` is not `Send`")]
         async fn start(
             name: &str,
             devices: &[&DeviceConfig],
@@ -1147,7 +1149,7 @@ pub(crate) mod tests {
         /// Writes `devices` to `config.json` in a new directory for `name`, then starts a
         /// driver with the setup flow on `network`, and a manager that loads the devices. Run
         /// it on a `LocalSet`.
-        #[allow(clippy::future_not_send)]
+        #[allow(clippy::future_not_send, reason = "`MakeActor` is not `Send`")]
         pub(crate) async fn start_with(
             name: &str,
             devices: &[&DeviceConfig],
@@ -1171,7 +1173,7 @@ pub(crate) mod tests {
         /// [`Self::start_with`] that runs `hook` after the manager loaded the devices and
         /// before it runs. `press_and_hold`: the value of the switch, see
         /// [`DeviceContext::press_and_hold`].
-        #[allow(clippy::future_not_send)]
+        #[allow(clippy::future_not_send, reason = "`MakeActor` is not `Send`")]
         async fn start_hooked(
             name: &str,
             devices: &[&DeviceConfig],
@@ -2452,8 +2454,7 @@ pub(crate) mod tests {
 
     /// Makes the fake actors from `first` on panic until the device is past the restart limit:
     /// it has no actor.
-    // The fake actors are in an `Rc`.
-    #[allow(clippy::future_not_send)]
+    #[allow(clippy::future_not_send, reason = "the fake actors are in an `Rc`")]
     pub(crate) async fn past_the_limit(actors: &Actors, running: &Running, first: usize) {
         for index in first..=first + RESTARTS {
             fake_panic(actors, index).await;

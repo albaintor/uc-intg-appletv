@@ -104,7 +104,10 @@ pub struct Planner<'a> {
 
 impl Planner<'_> {
     /// Add the calls of an action.
-    #[allow(clippy::too_many_lines)]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one `match` with an arm for each action"
+    )]
     pub fn plan(&mut self, action: &Action, out: &mut Vec<Call>) -> Result<(), ServiceError> {
         if action.needs_power() && self.power == Power::Off {
             out.push(Call::TurnOn);
@@ -1437,8 +1440,10 @@ mod tests {
         );
     }
 
-    // The `#[proptest]` macro writes full paths that the lint finds not needed.
-    #[allow(unused_qualifications)]
+    #[allow(
+        unused_qualifications,
+        reason = "the `#[proptest]` macro writes full paths that the lint finds not needed"
+    )]
     mod props {
         use super::super::{Call, Planner};
         use crate::device::state::{AccountInfo, AppInfo, Power, Snapshot};

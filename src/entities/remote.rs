@@ -998,8 +998,10 @@ mod tests {
         assert_eq!(lib::RemoteState::Off, state(&s));
     }
 
-    // The `#[proptest]` macro writes full paths that the lint finds not needed.
-    #[allow(unused_qualifications)]
+    #[allow(
+        unused_qualifications,
+        reason = "the `#[proptest]` macro writes full paths that the lint finds not needed"
+    )]
     mod props {
         use super::super::{MAX_DELAY, MAX_REPEAT, PressAndHold, parse, parse_held};
         use super::{library, params};

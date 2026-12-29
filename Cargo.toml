@@ -83,6 +83,8 @@ unimplemented = "warn"
 unreachable = "warn"
 exit = "warn"
 unwrap_used = "warn"
+# Each `#[allow]` says why.
+allow_attributes_without_reason = "warn"
 # `pub(crate)` in private modules is allowed.
 redundant_pub_crate = "allow"
 # `mul_add` is slow on CPUs without FMA.
