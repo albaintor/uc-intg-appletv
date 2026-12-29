@@ -1,2 +1,5 @@
 doc-valid-idents = ["AirPlay", "HomePod", "tvOS", "WebSocket", ".."]
 allow-unwrap-in-tests = true
+await-holding-invalid-types = [
+    { path = "uc_intg_appletv::driver::release_gate::Locked", reason = "the gate stays locked for the link and the other command handlers; unlock it before the `.await`" },
+]
