@@ -326,9 +326,11 @@ impl Planner<'_> {
     }
 }
 
-/// Fail fast when nothing plays, with a text that says why. Runs when the call is planned,
-/// after the answer to the Remote, so its error is only logged. The snapshot list can lag the
-/// live list for a short time.
+/// Fail fast when the snapshot has no command list, with a text that says so. The list is empty
+/// while nothing plays, for a short time after Companion reported a new item, for an app that
+/// sends no list, and while MRP has sent no list. Runs when the call is planned, after the answer
+/// to the Remote, so its error is only logged. The snapshot list can lag the live list for a
+/// short time.
 ///
 /// ratv sends shuffle and repeat without a command list, and refuses a rate without one with
 /// the same error as an app that does not list it. With a list, ratv checks all three, see
@@ -344,7 +346,7 @@ fn check_support(s: &Snapshot, call: &Call) -> Result<(), ServiceError> {
         _ => return Ok(()),
     };
     Err(ServiceError::NotSupported(format!(
-        "Nothing is playing: {name} is not available"
+        "No command list from the Apple TV: {name} is not available"
     )))
 }
 
@@ -1263,14 +1265,14 @@ mod tests {
         let mut out = Vec::new();
         assert_eq!(
             Err(ServiceError::NotSupported(
-                "Nothing is playing: playback speed is not available".into()
+                "No command list from the Apple TV: playback speed is not available".into()
             )),
             p.plan(&speed, &mut out)
         );
         // With a command list, ratv checks the rate.
         s.commands = vec![Command::Play];
         assert_eq!(vec![Call::PlaybackRate(2.0)], plan(&s, &mut None, &[speed]));
-        // Nothing plays: shuffle and repeat are refused here.
+        // No command list: shuffle and repeat are refused here.
         s.commands.clear();
         let mut p = Planner {
             s: &s,
@@ -1286,7 +1288,7 @@ mod tests {
         ] {
             assert_eq!(
                 Err(ServiceError::NotSupported(format!(
-                    "Nothing is playing: {name} is not available"
+                    "No command list from the Apple TV: {name} is not available"
                 ))),
                 p.plan(&action, &mut out)
             );
