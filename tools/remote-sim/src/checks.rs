@@ -1545,6 +1545,11 @@ pub async fn quick_wake(ctx: &mut Ctx) -> Check {
 /// library closes a WebSocket connection with no data.
 const SUSPEND_SECS: u64 = 8;
 
+/// Time in s that a step waits after its last request before [`suspended`] stops the driver.
+/// Above the 5 s request timeout of ratv: a request that gets no answer before the stop then
+/// fails before the step looks at the log, not as a timeout when the driver runs again.
+const SETTLE_BEFORE_SUSPEND_SECS: u64 = 6;
+
 /// Parts of the driver lines of a run that stops, or of a press of it that is not sent.
 const RUN_CUT: [&str; 2] = [SEND_STOPPED, NOT_SENT];
 
@@ -1670,7 +1675,7 @@ pub async fn suspended_wake(ctx: &mut Ctx) -> Check {
     }
     turn_on(ctx).await?;
     press(ctx, "HOME").await?;
-    ctx.client.listen_ms(1000).await?;
+    ctx.client.listen(SETTLE_BEFORE_SUSPEND_SECS).await?;
     let remote = ctx.remote();
     let mark = ctx.driver.log_len();
     ctx.client.clear_events();
@@ -7723,6 +7728,7 @@ pub async fn siri_suspended(ctx: &mut Ctx) -> Check {
     let pcm = siri_speech(ctx).await?;
     in_auto_mode(ctx, async |ctx: &mut Ctx| {
         turn_on(ctx).await?;
+        ctx.client.listen(SETTLE_BEFORE_SUSPEND_SECS).await?;
         let voice = ctx.voice();
         let mark = ctx.driver.log_len();
         ctx.client.clear_events();

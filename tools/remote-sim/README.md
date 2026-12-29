@@ -141,7 +141,9 @@ Some checks in detail:
   (`connect asked: reading the state again`, or `connect asked: a read of the state runs`), with
   no closed connection, no new connect and no line at level WARN or ERROR. The pass text says
   which of the two lines came. The driver stays
-  stopped for 8 s: the library closes a WebSocket connection after 40 s without data. The short
+  stopped for 8 s: the library closes a WebSocket connection after 40 s without data. Before the
+  stop it waits 6 s after its last request, longer than the 5 s request timeout of ratv: a
+  request that is open at the stop would end with a timeout when the driver runs again. The short
   stop keeps the connection to the Apple TV open; a long standby needs a real Remote. Then it
   starts a `send_cmd` with `repeat` of Right, stops the driver 1 s later and sends standby and
   wake with no command, because each new command stops a run. When the driver found the standby
