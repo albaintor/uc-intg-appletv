@@ -434,7 +434,7 @@ another password in the environment variable, each run of remote-sim sends up to
 passwords more before it stops, and its `pair` sends 1 (task 6.1). The Apple TV locks its
 password check after 7. The approval of a repeated run names the count so far.
 
-- [ ] 7.1 With a real Apple TV and `Require Password` on. Precondition: remote-sim has a valid
+- [x] 7.1 With a real Apple TV and `Require Password` on. Precondition: remote-sim has a valid
   pairing of its own; if not, run remote-sim `pair` first, which ends the pairing with the
   password of the environment variable (task 6.1) and adds a paired device on the Apple TV.
   Then: remote-sim `pair-driver` (the password
@@ -442,7 +442,26 @@ password check after 7. The approval of a repeated run names the count so far.
   `--only airplay_password`, then again with `--wrong-password` (1 or 2 wrong passwords), then
   `pair-driver --wrong-password` (1 wrong password; note the error of the wrong password, which
   ratv checked only with its fake device). Each check passes. Write the results here
-- [ ] 7.2 remote-sim `--only airplay_password_setting`, on its cues, in this order ("a Remote
+  - Run by the maintainer on 2026-12-30 on one Apple TV 4K with `Require Password` on. Each run
+    passed, and `password_search` passed in each. The runs sent 2 or 3 wrong passwords in all
+  - remote-sim `pair` was not needed: the pairing of remote-sim was still valid
+  - `pair-driver`: the password page showed in place of the PIN page, so the found Apple TV has
+    the flag (the line of `Found::new`). The pairing was saved. It added a paired device
+  - `--only airplay_password`: MRP connected with the stored password, 203 ms after the driver
+    start. The log had 0 warnings
+  - `--only airplay_password --wrong-password`: one connect logged one password error, as the
+    warning of the failed MRP join (`MRP did not connect: the device did not accept the AirPlay
+    password`) and one info line. The status stayed connected, and the remove page marked the
+    device. After a standby and a wake the driver was connected without MRP, with no new
+    password line, and the device was still marked. The driver sent 1 or 2 wrong passwords; the
+    run does not show which
+  - `pair-driver --wrong-password`: the error of a wrong password in a pairing on a real device
+    is `device error: authentication failed`, so `is_auth` is true as with the fake device of
+    ratv. The log had `wrong AirPlay password 1 of 3, pairing again: device error:
+    authentication failed`, the password page showed again with its text, and the pairing with
+    the right password then worked. So one wrong password in a pairing does not stop the next
+    pairing. It sent 1 wrong password and added a paired device
+- [x] 7.2 remote-sim `--only airplay_password_setting`, on its cues, in this order ("a Remote
   asks" is a standby and a wake that remote-sim sends): start with the setting off and a device
   without a stored password, MRP open; the setting turned on, with a password that has `å`,
   `ö`, a space and special characters (note whether the open MRP connection stays); a Remote
@@ -453,7 +472,34 @@ password check after 7. The approval of a repeated run names the count so far.
   whether the open MRP connection stays); a Remote asks: MRP connects again with the password
   set.
   Write each result here
-- [ ] 7.3 On the Remote, after the maintainer's approval (each pairing adds a paired device on
+  - Run by the maintainer on 2026-12-30 on the same Apple TV. The last run passed, with
+    `password_search`. It sent no wrong password
+  - 1. Setting off, no stored password: MRP open 204 ms after the driver start, no mark
+  - 2. Setting turned on: the open MRP connection stayed
+  - 3. A Remote asks: the warning of the failed MRP join and one info line of a needed
+    password, connected without MRP, marked
+  - 4. Setting off, a Remote asks: MRP open after 102 ms, the mark ended
+  - 5. Setting on again, a Remote asks: the same lines as in 3, marked
+  - 6. The password stored with `Configure a device`: MRP open after 104 ms, the mark ended
+  - 7. Setting turned off: the open MRP connection stayed
+  - 8. Setting off, a Remote asks: MRP open after 101 ms with the password stored
+  - The password of that run had only ASCII letters and digits. A run of
+    `--only airplay_password` after it covered the other kind: the maintainer set a password
+    with `å`, `ö`, a space and special characters on the Apple TV (the maintainer states the
+    kinds; this check does not report them), and MRP connected with it, 101 ms after the driver
+    start. The on and off steps were not run again with that password
+  - Six runs before it failed, each by a mistake in the test setup, not by the driver. In three,
+    the Apple TV had another password than `AIRPLAY_PASSWORD` when step 6 stored it: the driver
+    logged `AirPlay password not accepted`, marked the device and made no other try. In three,
+    the setting was on at the start with a new password, and the start steps of remote-sim ran
+    the driver with the old password that `pair-driver` had stored in `config.json`; the stored
+    password was then removed from that file. These runs sent 6 wrong passwords or more. The
+    Apple TV answered each as not accepted and never as locked; the setting was turned off and
+    on between most of them. The maintainer thinks that each turn from off to on sets the count
+    of the Apple TV back; that is not proven
+  - Seen in these runs: the Apple TV offers a password of its own each time the setting is
+    turned on, and the person can type another one
+- [x] 7.3 On the Remote, after the maintainer's approval (each pairing adds a paired device on
   the Apple TV): a new setup with the setting on shows the password page in place of the PIN
   page and hides the typed text, and the media info shows after it; `Configure a device` shows
   the password field and hides the typed text; `Pair a device again` of the connected device
@@ -462,6 +508,18 @@ password check after 7. The approval of a repeated run names the count so far.
   of the Apple TV has `å`, `ö`, a space and special characters and is typed on the Remote; a
   password that the Apple TV does not accept there counts toward the total above (at most 3 in
   one setup). Write the result here
+  - Run by the maintainer on 2026-12-30 on a Remote 3 with the new driver installed, and the
+    same Apple TV. Each step passed, as the maintainer reports. The password had `å`, `ö`, a
+    space and special characters and was typed on the Remote. No wrong password was sent
+  - A new setup with the setting on: the password page showed and no PIN page, the typed text
+    was hidden, one password was enough, and the media info showed after it
+  - `Configure a device`: the page showed the password field and hid the typed text
+  - `Pair a device again` of the connected device: the password page showed again, the pairing
+    worked, and the media info showed after it
+  - A new setup with the setting off: the PIN page showed with the text for an Apple TV that
+    shows no PIN, the Apple TV showed the PIN, and one PIN was enough
+  - Not seen: whether the Remote shows the typed password again when the password page shows
+    again after a wrong password. No wrong password was typed
 
 ## Workflow follow-up
 
