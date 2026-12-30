@@ -16,17 +16,30 @@ Contents:
   - [AirPlay password](#airplay-password)
   - [Update](#update)
 - [Setup options](#setup-options)
+- [Simple commands](#simple-commands)
+  - [Buttons of the remote entity](#buttons-of-the-remote-entity)
 - [Run on a computer](#run-on-a-computer)
   - [Docker](#docker)
 - [Known limits](#known-limits)
+  - [Volume](#volume)
+  - [Media player controls](#media-player-controls)
+  - [Playback](#playback)
+  - [Apps and accounts](#apps-and-accounts)
+  - [Remote commands](#remote-commands)
+  - [Audio outputs](#audio-outputs)
+  - [Siri](#siri)
 - [Troubleshooting](#troubleshooting)
 - [Debug log](#debug-log)
 - [Backup and restore](#backup-and-restore)
 - [Details](#details): how the driver works inside
   - [Network and wake-up](#network-and-wake-up)
+  - [Files](#files)
+  - [Press-and-hold](#press-and-hold)
   - [Log format](#log-format)
   - [systemd journal](#systemd-journal)
 - [Build](#build)
+  - [Release](#release)
+  - [Version string](#version-string)
   - [Development](#development)
   - [Device tests](#device-tests)
 - [Links](#links)
@@ -39,8 +52,9 @@ Contents:
   repeat and shuffle, audio track and subtitles, captions on and off, navigation, swipes, channel
   up and down, Guide, Context Menu, Play/Pause hold, App Switcher, Control Center, Screensaver,
   like and dislike, app list, audio outputs, browse (apps and Up Next) and play media.
-  It shows title, artist, album, artwork, position, duration and media type. The simple command
-  `CLEAR_IMAGE_CACHE` makes the driver forget the images that it remembers for items.
+  It shows title, artist, album, artwork, position, duration and media type. When an item has no
+  image, it shows the icon of the app that plays it. The simple command `CLEAR_IMAGE_CACHE` makes
+  the driver forget the images that it remembers for items.
 - **Remote**: on, off and toggle, buttons, hold, repeat and button sequences. It has a UI page
   with App Switcher, Screensaver, Control Center and Guide.
 - **Selects**: app, audio output, audio language, subtitles, account, chapter, Up Next, playback
@@ -86,7 +100,7 @@ from one integration to the other.
 - Apple TV HD (4th generation) or Apple TV 4K (all generations). Older models, and devices that do
   not report a model, are not shown in the setup.
   Tested with an Apple TV 4K (1st generation) on tvOS 26.6.1 and an Apple TV from 2026 (AppleTV18,1)
-  on tvOS 27.2.1.
+  on tvOS 27.3.
 - The Apple TV and the Remote (or the computer that runs the driver) are on the same network or
   use an mDNS reflector.
   Multicast DNS (mDNS) must not be blocked.
@@ -205,6 +219,48 @@ For the driver, with _Change the log level_ when you run the setup again with _A
 
 - _Log level_ sets how much the driver writes to the log. See [Debug log](#debug-log).
 
+## Simple commands
+
+An activity or a macro sends a simple command by its name. The media player has these simple
+commands:
+
+| Simple command                                                         | What it does                                                                      |
+|------------------------------------------------------------------------|-----------------------------------------------------------------------------------|
+| `APP_SWITCHER`, `SCREENSAVER`, `CONTROL_CENTER`                        | Open the App Switcher, the screensaver or Control Center.                         |
+| `SKIP_FORWARD`, `SKIP_BACKWARD`                                        | Skip forward or backward by the interval of the app.                              |
+| `FAST_FORWARD_BEGIN`, `FAST_FORWARD_END`, `REWIND_BEGIN`, `REWIND_END` | Start or end fast forward or rewind.                                              |
+| `SWIPE_LEFT`, `SWIPE_RIGHT`, `SWIPE_UP`, `SWIPE_DOWN`                  | Swipe on the touch surface.                                                       |
+| `PLAY`, `PAUSE`                                                        | Play or pause.                                                                    |
+| `PLAY_PAUSE_KEY`                                                       | Press the Play/Pause key.                                                         |
+| `PLAY_PAUSE_HOLD`                                                      | Hold the Play/Pause key for 1 second. Some apps open a menu for the focused item. |
+| `LIKE`, `DISLIKE`                                                      | Like or dislike the item.                                                         |
+| `NEXT_CHAPTER`, `PREVIOUS_CHAPTER`                                     | Go to the next or the previous chapter.                                           |
+| `CAPTIONS_TOGGLE`                                                      | Turn the captions of the playing item on or off.                                  |
+| `CLEAR_IMAGE_CACHE`                                                    | Forget the images that the driver remembers for items.                            |
+
+The remote entity has the same simple commands, and these: `BACK`, `HOME`, `MENU`,
+`CONTEXT_MENU`, `GUIDE`, `CURSOR_UP`, `CURSOR_DOWN`, `CURSOR_LEFT`, `CURSOR_RIGHT`,
+`CURSOR_ENTER`, `CHANNEL_UP`, `CHANNEL_DOWN`, `VOLUME_UP`, `VOLUME_DOWN`, `MUTE`, `UNMUTE`,
+`MUTE_TOGGLE`, `PREVIOUS`, `PLAY_PAUSE`, `NEXT` and `STOP`. `MENU` opens Control Center.
+
+### Buttons of the remote entity
+
+The remote entity maps the buttons of the Remote to these commands by default:
+
+| Button                              | Command                                                                   |
+|-------------------------------------|---------------------------------------------------------------------------|
+| Back, Home                          | `BACK`, `HOME`                                                            |
+| D-pad up, down, left, right, middle | `CURSOR_UP`, `CURSOR_DOWN`, `CURSOR_LEFT`, `CURSOR_RIGHT`, `CURSOR_ENTER` |
+| Volume up, volume down, Mute        | `VOLUME_UP`, `VOLUME_DOWN`, `MUTE_TOGGLE`                                 |
+| Channel up, channel down            | `CHANNEL_UP`, `CHANNEL_DOWN`                                              |
+| Prev, Play, Next, Stop              | `REWIND_BEGIN`, `PLAY_PAUSE`, `FAST_FORWARD_BEGIN`, `STOP`                |
+| Menu                                | `CONTEXT_MENU`                                                            |
+| Power                               | The `toggle` command of the entity.                                       |
+
+Prev starts rewind and Next starts fast forward. They do not go to the previous or the next
+item: `PREVIOUS` and `NEXT` do that. A rewind or fast forward runs until `REWIND_END` or
+`FAST_FORWARD_END`, or until a playback command such as play/pause ends it.
+
 ## Run on a computer
 
 The driver can also run on a computer as an external integration. The Remote finds it with mDNS.
@@ -224,11 +280,17 @@ After the driver starts, add it on the Remote:
 2. Wait until _Apple TV (Rust)_ shows up in the dialog, and choose it.
 3. The setup starts. Do it as in [Install on the Remote](#install-on-the-remote), from step 3.
 
+Without `UC_INTEGRATION_WEBSOCKET_TOKEN`, the driver does not check who connects. Each client that
+can reach the WebSocket port can send commands, run the setup and read the backup with the pairing
+keys and the AirPlay passwords. Set the token, and still run the driver only on a network that
+you trust: the connection is not encrypted, so others on the network can read the token, the
+commands, the backup and an AirPlay password that is entered in the setup.
+
 The driver reads these environment variables:
 
 | Variable                         | Default             | Description                                                                 |
 |----------------------------------|---------------------|-----------------------------------------------------------------------------|
-| `UC_CONFIG_HOME`                 | working directory   | Folder for the configuration files.                                         |
+| `UC_CONFIG_HOME`                 | working directory   | Folder for the configuration files. See [Files](#files).                    |
 | `UC_DATA_HOME`                   | `UC_CONFIG_HOME`    | Folder for the cache files, and the image cache in its folder `artwork`.    |
 | `UC_INTEGRATION_INTERFACE`       | all IPv4 addresses  | IP address to listen on.                                                    |
 | `UC_INTEGRATION_HTTP_PORT`       | `9090`              | WebSocket port. Also the port of the images, see below.                     |
@@ -239,7 +301,7 @@ The driver reads these environment variables:
 | `UC_MDNS_LOCAL_HOSTNAME`         | `appletv-rs.local.` | Host name in the mDNS announcement.                                         |
 | `UC_SETUP_TIMEOUT`               | none                | Setup timeout in seconds. `0` or not set: no limit.                         |
 | `UC_CLIENT_NAME`                 | host name           | Name shown on the Apple TV for the pairing. Control characters are removed. |
-| `UC_PRESS_AND_HOLD`              | off                 | `1` or `true`: press-and-hold, for tests. See below.                        |
+| `UC_PRESS_AND_HOLD`              | off                 | `1` or `true`: press-and-hold, for tests. See [details](#press-and-hold).   |
 | `UC_API_MSG_TRACING`             | off                 | Log the WebSocket messages at debug level: `all`, `in` or `out`.            |
 | `UC_LOG_LEVEL`                   | `info`              | Log level: `trace`, `debug`, `info`, `warn` or `error`.                     |
 | `RUST_LOG`                       | none                | Log level and levels per target, for example `info,uc_intg_appletv=debug`.  |
@@ -272,45 +334,6 @@ The messages of `UC_API_MSG_TRACING` are debug lines with the target `ucr_integr
 are logged when the log level has them: with a debug level from the setup or from `UC_LOG_LEVEL`,
 or with `RUST_LOG=info,ucr_integration::msg=debug`.
 
-`UC_PRESS_AND_HOLD` is for tests. With `1` or `true`, the remote entity and the media player take
-a held button as one hold. The cursor keys, Select, Back, Home and the key of `PLAY_PAUSE_KEY`
-stay down until the button is released, as a long press on the Apple TV remote. Fast forward and
-rewind run until then. Volume up, volume down, skip forward and skip backward repeat until then.
-Each other command runs once. It is off by default: the Remote sends a tap at the press of a
-physical button, before the hold. A held command that runs once can therefore run twice: a held
-`play_pause` then changes nothing, and a held `next` skips two tracks. A hold of one entity ends
-a hold of the other entity of the same Apple TV. It needs a Remote firmware newer than 2.15.0
-(Integration API 0.22): firmware 2.15.0 and older does not know the feature `press_and_hold` and
-sends a held button as repeated commands. It is not checked yet that a Remote sends a hold for a
-button of the media player. A value other than `1`, `true`, `0`, `false` or an empty value keeps
-press-and-hold off, and the driver logs a warning.
-
-`config.json` contains the pairing keys and the AirPlay passwords, as plain text. On Linux and
-macOS, only the owner can read it.
-The folder also holds `log_level.json` (a log level that was chosen in the setup). The cache files
-of the devices are in `UC_DATA_HOME`, and the images in its folder `artwork`. At the start, the
-driver moves cache files of earlier versions from `UC_CONFIG_HOME` to `UC_DATA_HOME`. The images
-that were not used for the longest time are removed at the size limit. The app icons are in
-`artwork/kept` and take at most 10 MB more, on disk also when `UC_ARTWORK_CACHE_SIZE_MB` is `0`.
-A `config.json` that cannot be read, or that has a device without a valid identifier, key or
-pairing key (for example a key that does not belong to its identifier), is moved to
-`config.json.bad-<time>` with an error in the log.
-The time is in UTC, for example `20261219T101500Z`. Only the newest 3 of these files are kept. The
-driver then starts without devices. A device whose key an earlier device has is skipped. Another
-value of a device that cannot be used, for example an unknown _Siri protocol_ from a newer version,
-takes its default with a warning in the log. A name that cannot be used is replaced by the
-identifier. A known identifier that cannot be used is dropped. An AirPlay password that cannot be
-used (not a text, empty, or longer than 255 characters) is dropped with a warning in the log.
-Fields that the driver does not know are kept.
-A `log_level.json` that cannot be read is ignored with a warning in the log. A `settings.json`
-from an earlier version is not used and can be deleted.
-
-Without `UC_INTEGRATION_WEBSOCKET_TOKEN`, the driver does not check who connects. Each client that
-can reach the WebSocket port can send commands, run the setup and read the backup with the pairing
-keys and the AirPlay passwords. Set the token, and still run the driver only on a network that
-you trust: the connection is not encrypted, so others on the network can read the token, the
-commands, the backup and an AirPlay password that is entered in the setup.
-
 ### Docker
 
 Tags publish the image `henrikwidlund/uc-intg-appletv` on Docker Hub, for amd64 and arm64.
@@ -319,10 +342,15 @@ the newest stable release.
 
 ```shell
 docker run -d --name uc-intg-appletv --network host \
+  -e UC_INTEGRATION_WEBSOCKET_TOKEN='<token>' \
   -v uc-intg-appletv:/data henrikwidlund/uc-intg-appletv:latest
 ```
 
 - The configuration is in `/data`. Keep `UC_CONFIG_HOME` at `/data`.
+- `-e UC_INTEGRATION_WEBSOCKET_TOKEN='<token>'` sets the token that a Remote must send to connect.
+  Replace `<token>` with your own secret text.
+  Without the variable, the driver does not check who connects. See the note about the token in
+  [Run on a computer](#run-on-a-computer).
 - The WebSocket port is 9090. Set `UC_INTEGRATION_HTTP_PORT` to change it.
 - The image runs as user `65532`. A named volume works as it is. For a folder on the host, give
   that user write access.
@@ -335,6 +363,19 @@ docker run -d --name uc-intg-appletv --network host \
 
 ## Known limits
 
+### Volume
+
+The media player shows the volume controls that the Apple TV reports:
+
+| The Apple TV reports                                                    | The media player shows                       |
+|-------------------------------------------------------------------------|----------------------------------------------|
+| It cannot change the volume.                                            | No volume controls.                          |
+| It can change the volume, without the `ABSOLUTE` capability (HDMI CEC). | The volume up and down keys and mute toggle. |
+| It can change the volume, with the `ABSOLUTE` capability.               | The keys, mute toggle and the volume slider. |
+
+Mute and unmute show only when the Apple TV can change the volume and reports the `MUTE`
+capability.
+
 - Volume control works only if the Apple TV can change the volume of the TV or receiver (HDMI CEC).
   Otherwise the media player does not show the volume controls. The volume buttons and simple
   commands of the remote entity stay, but they do nothing. A volume command from an activity
@@ -346,6 +387,9 @@ docker run -d --name uc-intg-appletv --network host \
 - With HDMI CEC, the Apple TV does not report the mute, so the Remote does not show whether the
   sound is muted. Mute and unmute from an activity or the remote entity do nothing, and the
   driver writes no log line for them.
+
+### Media player controls
+
 - The media player shows shuffle and repeat only while the app has them. For example, a radio
   station in the Music app has neither. While nothing plays, they stay as they were for the last
   item.
@@ -355,15 +399,14 @@ docker run -d --name uc-intg-appletv --network host \
   the Apple TV is not connected, the media player keeps the controls it had last.
 - A control on an activity page that uses a hidden media player feature, for example the volume
   slider without HDMI CEC, is not shown until the Apple TV reports the feature again.
-- The Apple TV does not report the app in front. The app select shows the app opened through the
-  driver or the app that plays media.
+
+### Playback
+
 - Play/pause goes to the app that plays or has a paused item, also when another app is on the
   screen. When nothing plays, it presses the Play/Pause key, which goes to the app on the screen.
   On the Home Screen it then does nothing. With the setup option off, the Apple TV decides: it
   can start music in the background, and an app that was just opened can need several presses.
   `PLAY_PAUSE_KEY` always presses the key.
-- The Apple TV does not report the current account. The account select shows the last account chosen
-  through the driver.
 - Metadata, artwork and playback speeds depend on the app. Many apps send only some of them.
   For example, the Apple TV app sends genre and content rating, and season and episode for shows.
   The Music app sends the genre.
@@ -371,6 +414,16 @@ docker run -d --name uc-intg-appletv --network host \
   a speed change. Only speeds up to 2x are listed.
 - Fast-forward and rewind depend on the app. In Disney+ they skip forward and back instead.
   HBO Max and Netflix do not support them. Skip works in all three.
+
+### Apps and accounts
+
+- The Apple TV does not report the app in front. The app select shows the app opened through the
+  driver or the app that plays media.
+- The Apple TV does not report the current account. The account select shows the last account chosen
+  through the driver.
+
+### Remote commands
+
 - For remote commands, `repeat` is at most 20, `hold` at most 10 seconds and `delay` at most
   5 seconds. A higher value is lowered to the limit. A `repeat` of 4 runs once: the Remote sends
   4 for a held button.
@@ -384,10 +437,16 @@ docker run -d --name uc-intg-appletv --network host \
   new command then runs. The Remote going to standby ends it too. `stop_send` is not supported
   without `UC_PRESS_AND_HOLD`. In a macro or an activity, add a delay after a sequence, so that
   the next command for the same Apple TV does not end it.
+
+### Audio outputs
+
 - The audio output list starts with the Apple TV alone. Then come the groups of the Apple TV with
   1, 2, 3 and 4 other devices. A group size is in the list only if all groups of that size fit in
   64 entries in total; the first size that does not fit ends the list. The current group is
   always in the list: if it is missing, it is added as the last entry.
+
+### Siri
+
 - When the Apple TV sleeps, ask Siri right after you press the voice button. The Apple TV gets
   what you say after it woke up. Siri stops listening after about 5 seconds of silence, so a
   question that you ask only when Siri shows on the TV can be lost. Press the voice button again
@@ -437,9 +496,18 @@ docker run -d --name uc-intg-appletv --network host \
 - **Siri does nothing**: Siri must be on in Settings > General > Siri on the Apple TV. Keep
   _Siri protocol_ of the Apple TV at _Auto_ (_Configure a device_ in the setup, with
   _Advanced setup_).
-- **No volume controls, or volume does nothing**: the Apple TV must control the TV or receiver
-  with HDMI CEC. Without it, the media player does not show the volume controls. See
-  [Known limits](#known-limits).
+- **No volume controls, or volume does nothing**: the media player shows only the volume
+  controls that the Apple TV reports. When the Apple TV cannot change the volume of the TV or
+  receiver (no HDMI CEC), the media player shows no volume controls. With HDMI CEC, it shows the
+  volume up and down keys and mute toggle; the volume slider of the Remote 3 then does nothing.
+  For volume control, the Apple TV must control the TV or receiver with HDMI CEC.
+  See [Volume](#volume).
+- **The Apple TV stays unavailable after an error in the driver**: after such an error, the driver
+  starts the Apple TV again, at most 3 times in 10 minutes. After the next error it stays
+  unavailable. To start it again, run the setup again and finish _Configure a device_ for the
+  Apple TV, or restart the driver. Then add the log to a
+  [bug report](https://github.com/henrikwidlund/uc-intg-appletv/issues/new/choose): it has
+  the error lines.
 - **Other errors**: turn on the [debug log](#debug-log) and add the log to a
   [bug report](https://github.com/henrikwidlund/uc-intg-appletv/issues/new/choose).
 
@@ -510,6 +578,53 @@ MRP (Media Remote Protocol) gives most of the playback data.
   that connect fails.
   After that, the wait between tries grows from 0.5 to 5 seconds.
 
+### Files
+
+The driver keeps its files in two folders. `UC_CONFIG_HOME` sets the folder of the configuration
+files and `UC_DATA_HOME` the folder of the cache files, see
+[Run on a computer](#run-on-a-computer).
+
+- `config.json` contains the pairing keys and the AirPlay passwords, as plain text. On Linux and
+  macOS, only the owner can read it.
+- The folder of `config.json` also holds `log_level.json` (a log level that was chosen in the
+  setup).
+- The cache files of the devices are in `UC_DATA_HOME`, and the images in its folder `artwork`.
+  At the start, the driver moves cache files of earlier versions from `UC_CONFIG_HOME` to
+  `UC_DATA_HOME`.
+- The images that were not used for the longest time are removed at the size limit. The app icons
+  are in `artwork/kept` and take at most 10 MB more, on disk also when
+  `UC_ARTWORK_CACHE_SIZE_MB` is `0`.
+- A `config.json` that cannot be read, or that has a device without a valid identifier, key or
+  pairing key (for example a key that does not belong to its identifier), is moved to
+  `config.json.bad-<time>` with an error in the log. The time is in UTC, for example
+  `20261219T101500Z`. Only the newest 3 of these files are kept. The driver then starts without
+  devices.
+- A device whose key an earlier device has is skipped.
+- Another value of a device that cannot be used, for example an unknown _Siri protocol_ from a
+  newer version, takes its default with a warning in the log.
+- A name that cannot be used is replaced by the identifier. A known identifier that cannot be
+  used is dropped.
+- An AirPlay password that cannot be used (not a text, empty, or longer than 255 characters) is
+  dropped with a warning in the log.
+- Fields that the driver does not know are kept.
+- A `log_level.json` that cannot be read is ignored with a warning in the log.
+- A `settings.json` from an earlier version is not used and can be deleted.
+
+### Press-and-hold
+
+`UC_PRESS_AND_HOLD` is for tests. With `1` or `true`, the remote entity and the media player take
+a held button as one hold. The cursor keys, Select, Back, Home and the key of `PLAY_PAUSE_KEY`
+stay down until the button is released, as a long press on the Apple TV remote. Fast forward and
+rewind run until then. Volume up, volume down, skip forward and skip backward repeat until then.
+Each other command runs once. It is off by default: the Remote sends a tap at the press of a
+physical button, before the hold. A held command that runs once can therefore run twice: a held
+`play_pause` then changes nothing, and a held `next` skips two tracks. A hold of one entity ends
+a hold of the other entity of the same Apple TV. It needs a Remote firmware newer than 2.15.0
+(Integration API 0.22): firmware 2.15.0 and older does not know the feature `press_and_hold` and
+sends a held button as repeated commands. It is not checked yet that a Remote sends a hold for a
+button of the media player. A value other than `1`, `true`, `0`, `false` or an empty value keeps
+press-and-hold off, and the driver logs a warning.
+
 ### Log format
 
 The log goes to the standard output. Log line layout:
@@ -571,34 +686,43 @@ cargo build --release
 The default feature `mdns` announces the driver with mDNS. A build with `--no-default-features`
 does not announce it.
 
+### Release
+
 The release build for the Remote is a static binary for `aarch64-unknown-linux-musl`, built on
 an arm64 Linux host with `RUSTFLAGS="-C target-cpu=cortex-a55"`, the CPU of the Remote. It needs
 no toolchain download. It is built with `--no-default-features`, which leaves out the mDNS
 announcement of the driver: the Remote turns the announcement off for a driver that it runs. The
 search for Apple TVs with mDNS is not part of that feature and stays. See
 `.github/workflows/build.yml`.
+
 A tag like `v1.2.3` creates a GitHub release with the archive
 for the Remote and binaries for Linux and Windows, for amd64 and arm64.
 A tag with `-`, like `v1.2.3-beta.1`, creates a pre-release.
 Push the tag with git and let the workflow create the release. Do not publish the release in
 the GitHub release page: a published release takes no new files, so the workflow cannot add them.
-The tag needs a section for its version, without the `v`, in `CHANGELOG.md`, and the section needs
-text. Without it, the build, the GitHub release and the Docker images stop. Both workflows check
-it with `tools/release.sh --check-notes <tag>`.
-A tag that is not a version like `v1.2.0` or `v1.2.0-pre01`, or that is too long (see below),
-stops the build, the GitHub release and the Docker images. Both workflows check it with
-`tools/release.sh --check-tag <tag>`. Delete such a tag: while it exists, builds of later commits
-on `main` can fail.
-The commit of the tag must be on `main`. If it is not, nothing is released and no Docker image is
-pushed.
-The CI run on `main` for the commit of the tag must pass. Both workflows wait for it, at most 20
-minutes. Without a passed run, no release is published and the Docker image gets no tag.
+
+A release needs all of these:
+
+- **Tag format**: a tag that is not a version like `v1.2.0` or `v1.2.0-pre01`, or that is too
+  long (see below), stops the build, the GitHub release and the Docker images. Both workflows
+  check it with `tools/release.sh --check-tag <tag>`. Delete such a tag: while it exists, builds
+  of later commits on `main` can fail.
+- **Release notes**: the tag needs a section for its version, without the `v`, in
+  `CHANGELOG.md`, and the section needs text. Without it, the build, the GitHub release and the
+  Docker images stop. Both workflows check it with `tools/release.sh --check-notes <tag>`.
+- **Tag on `main`**: the commit of the tag must be on `main`. If it is not, nothing is released
+  and no Docker image is pushed.
+- **CI passes**: the CI run on `main` for the commit of the tag must pass. Both workflows wait
+  for it, at most 20 minutes. Without a passed run, no release is published and the Docker image
+  gets no tag.
 
 `tools/release.sh [--dry-run] <version>` does these steps: it moves `[Unreleased]` in
 `CHANGELOG.md` to a section for the version, opens the editor, commits, adds the tag, and after a
 yes pushes `main` and the tag. `--dry-run` shows the change to `CHANGELOG.md` and changes no file.
 It stops when the version is longer than 15 characters (pre-release) or 14 characters (stable), so
 that dev builds after the tag fit in 20 characters.
+
+### Version string
 
 The `driver.json` of an install archive allows a version of at most 20 characters, and all builds
 use this rule. `build.rs` counts bytes: a version tag is ASCII, so each character is one byte. A
@@ -631,6 +755,8 @@ the code and wraps the comments with nightly rustfmt of a fixed date. CI checks 
 hook in `.githooks` checks it before each commit, once it is turned on with
 `git config core.hooksPath .githooks`.
 
+Install once:
+
 ```shell
 rustup toolchain install
 rustup component add rustfmt clippy llvm-tools-preview
@@ -638,6 +764,11 @@ rustup toolchain install "$(tools/fmt-comments.sh --toolchain)" --profile minima
 cargo install cargo-llvm-cov cargo-audit cargo-deny
 cargo install --locked --features cli "cargo-about@$(tools/third-party-licenses.sh --version)"
 git config core.hooksPath .githooks
+```
+
+Checks:
+
+```shell
 test "$(sed -nE 's/^FROM rust:([0-9.]+)-.*/\1/p' Dockerfile)" = "$(sed -nE 's/^channel = "(.*)"/\1/p' rust-toolchain.toml)"
 cargo fmt --all --check
 tools/fmt-comments.sh --check
@@ -676,12 +807,6 @@ The `sensitive-logs` feature adds trace logs with the full Apple TV messages, an
 the fields of MRP messages during Siri. They can hold text input and account names: use it only
 for tests, never in a release.
 
-The allocation tests (`alloc_…`) run with the other tests. They count only the allocations of the
-calling thread. To add one, measure with `util::alloc_count::measure`. Set the blocks limit to the
-measured value and the bytes limit about 5 % above it, because other targets and Rust versions can
-allocate a little more. Each run of the measured code must do the work of one real event: when it
-changes state that later runs read, change its input in each run.
-
 Add the changes for users to `CHANGELOG.md`. A release uses the section of its version as release
 notes.
 
@@ -693,53 +818,8 @@ ratv is a git dependency with a fixed commit. To test local ratv changes, add th
 ratv = { path = "/path/to/ratv/crates/ratv" }
 ```
 
-#### Waits in tests
-
-A test that waits until something happens uses `test_support::until` (or `until_with`,
-`until_async`, `until_async_within`) in `src/test_support.rs`.
-
-- These helpers use `WAIT_LIMIT` as the time limit, because a loaded CI machine with coverage can
-  be many times slower than a local run.
-- `WAIT_LIMIT` is also used in `timeout(WAIT_LIMIT, ..)`, in `set_read_timeout(Some(WAIT_LIMIT))`,
-  and as a `Duration` limit in real time given to the code under test that the test does not
-  expect it to reach.
-- A test without real IO in its time checks uses paused tokio time (`tokio::time::pause()` or
-  `start_paused = true`).
-- With paused time, each poll of the helpers moves the clock, so timers of the code under test can
-  fire during the wait. Such a wait uses `until_async_within` with a bound below each timer that
-  can give the same state. The other helpers fail when paused time moved faster than real time in
-  the wait (not when a poll takes more than `POLL` of real time).
-
-A fixed `sleep` in a test is only used in the classes of this table. A comment on the line of the
-sleep, or on the 3 lines above it, starts with the label of the class and gives a reason.
-
-| Class                                                                                                        | Label                                               |
-|--------------------------------------------------------------------------------------------------------------|-----------------------------------------------------|
-| Order steps where nothing depends on an async result. With paused time: let all ready tasks run first.       | `// Only orders the steps:`                         |
-| Give time for a check that nothing more happens, after the wait for the positive part.                       | `// Time for ... that must not come` (on one line)  |
-| A time that the test checks or gives to the code.                                                            | `// Part of the time check:`                        |
-| No state shows the end of a step. The test then checks less when that end comes late.                        | `// No state shows this end:`                       |
-| The poll step of a wait-until loop.                                                                          | `// Poll step:`                                     |
-| A delay of a fake or of the code under test.                                                                 | `// Fake delay:`                                    |
-| A sleep in a loop with its own limit.                                                                        | `// Own limit:`                                     |
-
-Each limit that is not `WAIT_LIMIT` has its own value and a `// Own limit: <reason>` comment on
-its line or on the 3 lines above it: a deadline, a limit in paused time, and any other limit in a
-`timeout`, a read timeout or an `elapsed() >` check outside an `assert`. Such a limit is one that
-the test checks, a time given to the code under test, or a limit of a fake.
-
-Tests that talk to the driver as a Remote use `TestDriver` in `src/test_support.rs` and run in real
-time.
-
-- Only `TestDriver::remote` builds a test Remote. It gives the test Remote `WAIT_LIMIT` for each
-  wait for a message. `tests/process.rs` starts the built binary, so it cannot use `TestDriver`:
-  it builds its own test Remote with the same `WAIT_LIMIT`.
-- `expect_silence` of the test Remote waits a fixed time. It needs the label
-  `// Time for ... that must not come`, as a sleep of that class.
-
-The test `waits_use_the_wait_limit` checks the forms that it can find, the labels of the sleeps
-(not whether the class is right), and where a test Remote is built. See
-`src/wait_limit_tests.rs`.
+How to write an allocation test, and the rules for waits in tests:
+[CONTRIBUTING.md](CONTRIBUTING.md#writing-tests).
 
 ### Device tests
 

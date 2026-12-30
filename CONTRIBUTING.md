@@ -58,7 +58,7 @@ why they are needed.
     - In a test that waits for something that must come, use the `until` helpers and `WAIT_LIMIT`
       from `src/test_support.rs`. A test that talks to the driver as a Remote uses `TestDriver`,
       except `tests/process.rs`, which starts the built binary.
-      See [Waits in tests](README.md#waits-in-tests).
+      See [Waits in tests](#waits-in-tests).
     - Commit new files in `proptest-regressions/`. A property test that fails makes this folder
       and writes the case there, and the test runs it first after that.
 6. Run the checks in [Development](README.md#development).
@@ -72,6 +72,64 @@ why they are needed.
 9. Wait for feedback from the maintainers.
 10. When the maintainers approve and all checks pass, the PR is merged.
     - You can delete your branch after the merge.
+
+## Writing tests
+
+### Allocation tests
+
+The allocation tests (`alloc_…`) run with the other tests. They count only the allocations of the
+calling thread. To add one, measure with `util::alloc_count::measure`. Set the blocks limit to the
+measured value and the bytes limit about 5 % above it, because other targets and Rust versions can
+allocate a little more. Each run of the measured code must do the work of one real event: when it
+changes state that later runs read, change its input in each run.
+
+### Waits in tests
+
+A test that waits until something happens uses `test_support::until` (or `until_with`,
+`until_async`, `until_async_within`) in `src/test_support.rs`.
+
+- These helpers use `WAIT_LIMIT` as the time limit, because a loaded CI machine with coverage can
+  be many times slower than a local run.
+- `WAIT_LIMIT` is also used in `timeout(WAIT_LIMIT, ..)`, in `set_read_timeout(Some(WAIT_LIMIT))`,
+  and as a `Duration` limit in real time given to the code under test that the test does not
+  expect it to reach.
+- A test without real IO in its time checks uses paused tokio time (`tokio::time::pause()` or
+  `start_paused = true`).
+- With paused time, each poll of the helpers moves the clock, so timers of the code under test can
+  fire during the wait. Such a wait uses `until_async_within` with a bound below each timer that
+  can give the same state. The other helpers fail when paused time moved faster than real time in
+  the wait (not when a poll takes more than `POLL` of real time).
+
+A fixed `sleep` in a test is only used in the classes of this table. A comment on the line of the
+sleep, or on the 3 lines above it, starts with the label of the class and gives a reason.
+
+| Class                                                                                                        | Label                                               |
+|--------------------------------------------------------------------------------------------------------------|-----------------------------------------------------|
+| Order steps where nothing depends on an async result. With paused time: let all ready tasks run first.       | `// Only orders the steps:`                         |
+| Give time for a check that nothing more happens, after the wait for the positive part.                       | `// Time for ... that must not come` (on one line)  |
+| A time that the test checks or gives to the code.                                                            | `// Part of the time check:`                        |
+| No state shows the end of a step. The test then checks less when that end comes late.                        | `// No state shows this end:`                       |
+| The poll step of a wait-until loop.                                                                          | `// Poll step:`                                     |
+| A delay of a fake or of the code under test.                                                                 | `// Fake delay:`                                    |
+| A sleep in a loop with its own limit.                                                                        | `// Own limit:`                                     |
+
+Each limit that is not `WAIT_LIMIT` has its own value and a `// Own limit: <reason>` comment on
+its line or on the 3 lines above it: a deadline, a limit in paused time, and any other limit in a
+`timeout`, a read timeout or an `elapsed() >` check outside an `assert`. Such a limit is one that
+the test checks, a time given to the code under test, or a limit of a fake.
+
+Tests that talk to the driver as a Remote use `TestDriver` in `src/test_support.rs` and run in real
+time.
+
+- Only `TestDriver::remote` builds a test Remote. It gives the test Remote `WAIT_LIMIT` for each
+  wait for a message. `tests/process.rs` starts the built binary, so it cannot use `TestDriver`:
+  it builds its own test Remote with the same `WAIT_LIMIT`.
+- `expect_silence` of the test Remote waits a fixed time. It needs the label
+  `// Time for ... that must not come`, as a sleep of that class.
+
+The test `waits_use_the_wait_limit` checks the forms that it can find, the labels of the sleeps
+(not whether the class is right), and where a test Remote is built. See
+`src/wait_limit_tests.rs`.
 
 ## Lock files
 
