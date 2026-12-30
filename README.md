@@ -455,7 +455,8 @@ text and keep it in a safe place.
 To restore, tick _Advanced setup_ on the first page and choose _Restore a backup_, in the menu
 or on the next page of a new setup. Paste the text. It replaces all configured devices. An empty
 list removes all devices. The options of each Apple TV are in the backup, the log level is
-not. A backup of an earlier version cannot be restored: make a new backup after the update.
+not. A backup made with a version before 0.0.4-pre05 cannot be restored: make a new backup
+after the update.
 
 The backup contains the pairing keys and the AirPlay passwords of the Apple TV devices. Do not
 share it. The driver never writes the backup data or an AirPlay password to the log, but a
