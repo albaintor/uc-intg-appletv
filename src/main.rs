@@ -100,7 +100,8 @@ async fn run() -> io::Result<()> {
     // The devices whose Apple TV allows only people of its home. The links of the device manager
     // set it, and the setup flow reads it.
     let access_marks = AccessMarks::default();
-    // The setup flow asks the device manager to start a device without an actor.
+    // The setup flow asks the device manager to start a device without an actor, and tells it
+    // that the user entered the stored AirPlay password again.
     let (host, requests) = host::host();
     // The menu of the advanced setup offers the log level.
     let flow = setup::apple_tv_flow(

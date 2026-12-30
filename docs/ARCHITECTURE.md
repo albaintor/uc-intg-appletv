@@ -574,7 +574,7 @@ password that was not accepted again only when something shows that it may be ri
   `AirPlay password not accepted`, and
   `the Apple TV locked the AirPlay password check after wrong passwords`. A later connect that
   leaves out MRP logs only the line of a connection without MRP. No line has the password.
-- `refused` is cleared in five places, and nowhere else:
+- `refused` is cleared in five cases, and nowhere else:
   1. A Remote asks for the device (`Connect`, or the end of a standby that a command finds),
      only while `refused` holds "no password". The missing-protocol tries then start again, and
      the next password error stops them. This is how a device without a stored password finds

@@ -50,7 +50,8 @@ log = "0.4"
 [dev-dependencies]
 # Pairing errors of ratv in setup tests. Same revision as `ratv`.
 ratv-hap = { git = "https://github.com/henrikwidlund/ratv", rev = "0efb7a1a05cf5dc58425ce3535082d391409f04a" }
-# AirPlay password errors of ratv in device tests. Same revision as `ratv`.
+# AirPlay errors of ratv (password, home-only access) in device and setup tests. Same revision as
+# `ratv`.
 ratv-airplay = { git = "https://github.com/henrikwidlund/ratv", rev = "0efb7a1a05cf5dc58425ce3535082d391409f04a" }
 # Plays the Remote in tests of the driver on ucr-integration.
 ucr-integration-testing = { git = "https://github.com/unfoldedcircle/integration-rust-sdk", rev = "2bc94049f4853166fbf059e7f90e504ee112868a" }

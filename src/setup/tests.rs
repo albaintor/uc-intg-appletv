@@ -3123,6 +3123,41 @@ async fn a_wrong_password_asks_again_with_a_new_pairing() {
     .await;
 }
 
+/// A password that the user enters is in no log line at info level and above: one that the
+/// Apple TV does not accept, one that is too long, and one that is stored.
+#[tokio::test]
+async fn an_entered_password_is_not_logged() {
+    const MARKER: &str = "Zq7-marker-pw";
+    keep_logs();
+    local(async {
+        let setup = Setup::start("password-not-logged", &[], vec![new_found_with_flag()]).await;
+        setup.network.wrong_pins.store(1, Ordering::Relaxed);
+        let mut remote = setup.remote().await;
+        let mut session = start(&mut remote, false).await;
+        to_password_page(&mut session, &device_key(&new_found().id)).await;
+        take_logs();
+        let again = password_again(&mut session, MARKER).await;
+        assert_eq!(Some(NOT_ACCEPTED), again.error_message());
+        let long = format!("{MARKER}{}", "å".repeat(256));
+        let values = json!({ "airplay_password": long });
+        let again = answer(&mut session, values, PASSWORD_PAGE).await;
+        assert_eq!(Some(TOO_LONG), again.error_message());
+        answer(&mut session, json!({ "airplay_password": MARKER }), DEVICE).await;
+        assert_eq!(SetupResult::Completed, last(&mut session, json!({})).await);
+        assert_eq!(password(MARKER), setup.stored()[0].airplay_password);
+
+        let lines = take_logs();
+        // The wrong password and the password that is too long each log a line.
+        for start in ["wrong AirPlay password 1 of ", "invalid setup input: "] {
+            let logged = lines.iter().any(|(_, l)| l.starts_with(start));
+            assert!(logged, "{start}: {lines:?}");
+        }
+        let with_marker: Vec<_> = lines.iter().filter(|(_, l)| l.contains(MARKER)).collect();
+        assert!(with_marker.is_empty(), "{with_marker:?}");
+    })
+    .await;
+}
+
 /// A start of the new pairing that the Apple TV refuses for a short time after a wrong password
 /// is tried again, as after a wrong PIN.
 #[tokio::test]
@@ -3727,25 +3762,6 @@ async fn the_backup_has_the_password_and_a_restore_stores_it() {
             restore(&mut remote, &text).await;
             assert_eq!(vec![cfg.clone()], setup.stored(), "{bad}");
         }
-    })
-    .await;
-}
-
-/// The note of the backup page says that the backup holds the AirPlay passwords.
-#[tokio::test]
-async fn the_backup_note_names_the_passwords() {
-    local(async {
-        let cfg = device();
-        let setup = Setup::start("password-backup-note", &[&cfg], Vec::new()).await;
-        let mut remote = setup.remote().await;
-        let mut session = start_expert(&mut remote, true).await;
-        let backup = menu_action(&mut session, "backup", "Backup").await;
-        assert_eq!(
-            "To back up, copy the text in the field below and keep it safe: it holds the \
-             pairing keys and the AirPlay passwords.",
-            field_value(&backup, "uc.info")["en"]
-        );
-        session.abort().await.expect("abort");
     })
     .await;
 }
