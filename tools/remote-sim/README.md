@@ -17,10 +17,9 @@ Each pairing command adds a paired device on the Apple TV. A run uses the same `
 `--credentials` as the pairing commands.
 
 ```shell
-cargo build --manifest-path tools/remote-sim/Cargo.toml
-tools/remote-sim/target/debug/remote-sim pair-driver 192.168.1.20
-tools/remote-sim/target/debug/remote-sim pair 192.168.1.20
-tools/remote-sim/target/debug/remote-sim 192.168.1.20
+cargo run --manifest-path tools/remote-sim/Cargo.toml -- pair-driver 192.168.1.20
+cargo run --manifest-path tools/remote-sim/Cargo.toml -- pair 192.168.1.20
+cargo run --manifest-path tools/remote-sim/Cargo.toml -- 192.168.1.20
 ```
 
 `pair-driver --wrong-pin` sends the wrong PIN 0000 two times first. Each time, the PIN page must
@@ -109,7 +108,7 @@ when `CARGO_TARGET_DIR` is set. A failed build stops the run.
 - If another process uses the port (19190, or `--port`), remote-sim stops before the build.
 - `--interface <address>` makes the driver listen on that address instead of 127.0.0.1, and the
   tool connects to it there. For example, to test IPv6:
-  `tools/remote-sim/target/debug/remote-sim 192.168.1.20 --interface ::1`.
+  `cargo run --manifest-path tools/remote-sim/Cargo.toml -- 192.168.1.20 --interface ::1`.
 
 Before the run, start music with more than one song, for example an album in the Music app. The
 checks up to `item_position` use it. Then the run asks once for a movie with chapters and more
