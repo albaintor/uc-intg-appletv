@@ -10572,6 +10572,219 @@ async fn setting_steps(ctx: &mut Ctx, good: &str, password: &str) -> Check {
     Ok("the driver follows the Require Password setting, see the notes".into())
 }
 
+/// Part of the driver log line of an MRP connect that the Apple TV refused because it allows
+/// only people of its home.
+const ACCESS_LINE: &str = "the Apple TV allows only people of its home";
+
+/// Mark of a device whose Apple TV allows only people of its home, in the device list of the
+/// setup.
+const ACCESS_MARK: &str = "Change Allow Access on the Apple TV";
+
+/// Part of the text of the configure page of a device with [`ACCESS_MARK`].
+const ACCESS_NOTE: &str = "to get media info, volume and outputs";
+
+/// Driver log line of a pairing that was not started for home-only access.
+const PAIRING_NOT_STARTED: &str = "pairing not started: ";
+
+/// Start text of the `home_only_access` step.
+const ACCESS_START: &str = "home_only_access: a person changes Allow Access in the AirPlay \
+    settings of the Apple TV on each cue. The check sends no PIN and no password, and makes no \
+    new pairing. The second connection uses Companion only from here on.";
+
+/// True if the remove page of the setup marks the device with [`ACCESS_MARK`]. The setup is
+/// aborted after the page.
+async fn access_marked(ctx: &mut Ctx) -> Result<bool, Fail> {
+    let device = device_config(ctx)?;
+    let name = device["name"].as_str().unwrap_or_default();
+    let menu = start_advanced_setup(ctx, true).await?;
+    ensure!(
+        field_ids(&menu).contains(&"uc.action".to_owned()),
+        "configuration mode page: {menu}"
+    );
+    ctx.client.answer(json!({ "uc.action": "remove" })).await?;
+    let page = ctx.client.next_page(10).await?;
+    abort_open_setup(ctx).await?;
+    let mark_text = format!("! {name} ({}): {ACCESS_MARK}", ctx.key);
+    Ok(page.to_string().contains(&mark_text))
+}
+
+/// A Remote asks for the device while the Apple TV allows only people of its home: the driver
+/// must log one line of the refusal, stay connected without MRP, mark the device on the remove
+/// page and show the text on the configure page. Returns which lines the driver logged.
+async fn refused_after_ask(ctx: &mut Ctx, begin: Instant) -> Result<&'static str, Fail> {
+    let mark = remote_asks(ctx, begin).await?;
+    wait_log(ctx, mark, ACCESS_LINE, 30).await.map_err(|e| {
+        Fail::new(format!(
+            "{}. Is Allow Access set to Only People Sharing This Home?",
+            e.msg
+        ))
+    })?;
+    ctx.client.listen(5).await?;
+    let log = driver_log(&ctx.driver, mark);
+    let lines: Vec<_> = log.matches(&[ACCESS_LINE]).collect();
+    let [line] = lines.as_slice() else {
+        let lines: Vec<&str> = lines.iter().map(|l| l.line).collect();
+        return Err(Fail::new(format!(
+            "{} lines of the refusal, not one: {}",
+            lines.len(),
+            lines.join(" | ")
+        )));
+    };
+    let which = if line.message.contains(MRP_NOT_CONNECTED) {
+        ensure!(line.level == "WARN", "not at WARN: {}", line.line);
+        "one warning, outside the MRP join"
+    } else {
+        ensure!(line.level == "INFO", "not at INFO: {}", line.line);
+        let joins: Vec<_> = log.matches(&[MRP_JOIN_FAILED]).collect();
+        ensure!(
+            joins.len() == 1 && joins[0].level == "WARN",
+            "{} lines of a failed MRP join, not one at WARN",
+            joins.len()
+        );
+        "the warning of the failed MRP join and one info line"
+    };
+    connected_without_mrp(ctx, &log)?;
+    ensure!(
+        access_marked(ctx).await?,
+        "the remove page does not mark the device with \"{ACCESS_MARK}\""
+    );
+    let page = menu_action(ctx, "configure_device", 15).await?;
+    abort(ctx).await?;
+    ensure!(
+        page.to_string().contains(ACCESS_NOTE),
+        "configure page without the text of the mark: {page}"
+    );
+    step_line(
+        begin,
+        "the device is marked, the configure page has the text, MRP is not open",
+    );
+    Ok(which)
+}
+
+/// A Remote asks for the device, and MRP must connect: the driver log shows a full connect and
+/// no line of a refusal, and the remove page does not mark the device. Returns the ms from the
+/// wake to the full connect.
+async fn allowed_after_ask(ctx: &mut Ctx, begin: Instant) -> Result<u128, Fail> {
+    let mark = remote_asks(ctx, begin).await?;
+    let ms = wait_joined(ctx, mark, Instant::now(), 30).await?;
+    let lines = driver_log(&ctx.driver, mark)
+        .lines_with(&[ACCESS_LINE])
+        .join(" | ");
+    ensure!(lines.is_empty(), "a line of a refusal: {lines}");
+    ensure!(
+        !access_marked(ctx).await?,
+        "the remove page still marks the device with \"{ACCESS_MARK}\" while MRP is open"
+    );
+    step_line(begin, "MRP is open, the device is not marked");
+    Ok(ms)
+}
+
+/// _Pair a device again_ while the Apple TV announces home-only access: the setup must end with
+/// an authorization error and without a PIN page or a password page, and the driver must log
+/// that the pairing was not started.
+async fn pair_again_not_started(ctx: &mut Ctx, begin: Instant) -> Result<(), Fail> {
+    let mark = ctx.driver.log_len();
+    let menu = start_advanced_setup(ctx, true).await?;
+    ensure!(
+        field_ids(&menu).contains(&"uc.action".to_owned()),
+        "configuration mode page: {menu}"
+    );
+    step_line(begin, "Pair a device again is chosen");
+    ctx.client.answer(json!({ "uc.action": "pair" })).await?;
+    let stop = loop {
+        let event = ctx.client.next_setup(30).await?;
+        if let Some(input) = event["require_user_action"]["input"].as_object() {
+            let page = Value::Object(input.clone());
+            if field_ids(&page) == ["uc.device"] {
+                let key = ctx.key.clone();
+                ctx.client.answer(json!({ "uc.device": key })).await?;
+                continue;
+            }
+            abort(ctx).await?;
+            return Err(Fail::new(format!(
+                "a page showed, so the pairing started: {page}"
+            )));
+        }
+        if is_stop(&event) {
+            break event;
+        }
+    };
+    let text = stop.to_string();
+    ensure!(
+        stop["state"] != "OK" && text.contains("AUTHORIZATION_ERROR"),
+        "the setup did not end with AUTHORIZATION_ERROR: {text}"
+    );
+    ensure!(
+        driver_log(&ctx.driver, mark).contains(PAIRING_NOT_STARTED),
+        "no driver log line with '{PAIRING_NOT_STARTED}'"
+    );
+    step_line(
+        begin,
+        "the setup ended with AUTHORIZATION_ERROR, no pairing",
+    );
+    Ok(())
+}
+
+/// The driver follows the `Allow Access` setting of the Apple TV. A person changes the setting
+/// on a cue, because no command can do it. The tool sends the standby and the wake of the
+/// Remote and the setup steps itself, logs each action with its time, and checks the mark, the
+/// log lines and MRP after each one. The second connection uses Companion only from the start
+/// of this check, see [`turn_mrp_off`]. It sends no PIN and no password, and makes no new
+/// pairing. Only with `--only home_only_access`.
+pub async fn home_only_access(ctx: &mut Ctx) -> Check {
+    if !terminal() {
+        return Err(Fail::skip(NO_TERMINAL));
+    }
+    crate::out(ACCESS_START);
+    turn_mrp_off();
+    if ctx.oracle.is_some() {
+        reconnect_oracle(ctx).await?;
+    }
+    let begin = Instant::now();
+
+    setting_cue(
+        ctx,
+        begin,
+        "Make sure that Allow Access is Everyone in the AirPlay settings of the Apple TV.",
+    )
+    .await?;
+    let ms = allowed_after_ask(ctx, begin).await?;
+    ctx.notes.push(format!(
+        "1. Everyone, a Remote asks: MRP open after {ms} ms, no mark"
+    ));
+
+    let mark = ctx.driver.log_len();
+    setting_cue(
+        ctx,
+        begin,
+        "Set Allow Access to Only People Sharing This Home on the Apple TV.",
+    )
+    .await?;
+    let kept = mrp_after_change(ctx, mark).await?;
+    ctx.notes.push(format!("2. home only set: {kept}"));
+
+    let lines = refused_after_ask(ctx, begin).await?;
+    ctx.notes.push(format!(
+        "3. a Remote asks: {lines}, connected without MRP, marked, text on the configure page"
+    ));
+
+    let lines = refused_after_ask(ctx, begin).await?;
+    ctx.notes
+        .push(format!("4. a Remote asks again: {lines}, still marked"));
+
+    pair_again_not_started(ctx, begin).await?;
+    ctx.notes.push(
+        "5. Pair a device again: ended with AUTHORIZATION_ERROR, no page, no pairing".to_owned(),
+    );
+
+    setting_cue(ctx, begin, "Set Allow Access to Everyone on the Apple TV.").await?;
+    let ms = allowed_after_ask(ctx, begin).await?;
+    ctx.notes.push(format!(
+        "6. Everyone, a Remote asks: MRP open after {ms} ms, the mark ended"
+    ));
+    Ok("the driver follows the Allow Access setting, see the notes".into())
+}
+
 /// Bundle id of YouTube.
 const YOUTUBE: &str = "com.google.ios.youtube";
 

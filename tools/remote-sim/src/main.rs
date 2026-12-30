@@ -8,8 +8,8 @@
 //! `standby_run`, `unreachable`, `key_up_standby`, `key_up_awake`, `hold_pace`, `skip_ways`,
 //! `open_url`, `captions_toggle`, `app_icons`, `icon_fallback`, `launch_unlisted`,
 //! `now_playing_fields`, `channel_fields`, `wake_image`, `play_pause_ways`, `play_pause_home`,
-//! `play_pause_reconnect`, `mute_key`, `setup_search`, `siri_remote_wake`, `airplay_password` and
-//! `airplay_password_setting` run only when `--only` names them.
+//! `play_pause_reconnect`, `mute_key`, `setup_search`, `siri_remote_wake`, `airplay_password`,
+//! `airplay_password_setting` and `home_only_access` run only when `--only` names them.
 //!
 //! The driver pairing comes from a `config.json` of the driver: the setup restores it as a
 //! backup. Values are compared with a second connection that has its own pairing, see
@@ -64,7 +64,7 @@ use std::time::{Duration, Instant};
 use ws::Client;
 
 /// All steps in the order of [`run`].
-const STEPS: [&str; 77] = [
+const STEPS: [&str; 78] = [
     "metadata",
     "setup_input",
     "setup",
@@ -140,6 +140,7 @@ const STEPS: [&str; 77] = [
     "siri_remote_wake",
     "airplay_password",
     "airplay_password_setting",
+    "home_only_access",
     "restore_power",
     "log",
 ];
@@ -150,7 +151,7 @@ const BASE_STEPS: [&str; 3] = ["setup", "entities", "states"];
 const END_STEPS: [&str; 2] = ["restore_power", "log"];
 
 /// Steps that run only when `--only` names them.
-const OPT_IN_STEPS: [&str; 29] = [
+const OPT_IN_STEPS: [&str; 30] = [
     "third_party",
     "atv_restart",
     "conn_lost",
@@ -180,6 +181,7 @@ const OPT_IN_STEPS: [&str; 29] = [
     "siri_remote_wake",
     "airplay_password",
     "airplay_password_setting",
+    "home_only_access",
 ];
 
 /// A step runs if `--only` is empty or names it, or if it is in [`BASE_STEPS`] or
@@ -1716,9 +1718,11 @@ async fn middle_steps(ctx: &mut Ctx) {
     // Starts the driver with another AirPlay password, so only with `--only airplay_password`.
     ctx.step("airplay_password", checks::airplay_password).await;
     // A person changes `Require Password` on the Apple TV, and the second connection has no MRP
-    // after it, so only with `--only airplay_password_setting` and as the last check.
+    // after it, so only with `--only airplay_password_setting` and after the checks that need it.
     ctx.step("airplay_password_setting", checks::airplay_password_setting)
         .await;
+    // A person changes `Allow Access` on the Apple TV, so only with `--only home_only_access`.
+    ctx.step("home_only_access", checks::home_only_access).await;
 }
 
 #[cfg(test)]

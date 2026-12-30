@@ -87,6 +87,7 @@ cargo run --manifest-path tools/remote-sim/Cargo.toml -- 192.168.1.20 --only air
 cargo run --manifest-path tools/remote-sim/Cargo.toml -- 192.168.1.20 --only airplay_password --wrong-password # Watch for PASS airplay_password with "the remove page marks the device". The driver sends 1 or 2 wrong passwords
 cargo run --manifest-path tools/remote-sim/Cargo.toml -- pair-driver 192.168.1.20 --wrong-password # Watch for the line "wrong AirPlay password 1 of 3" with the error, then "Saved the driver pairing". Sends 1 wrong password
 cargo run --manifest-path tools/remote-sim/Cargo.toml -- 192.168.1.20 --only airplay_password_setting # Start with Require Password off. Change the setting only on a cue. Watch for PASS with notes 1 to 8. Sends 0 wrong passwords
+cargo run --manifest-path tools/remote-sim/Cargo.toml -- 192.168.1.20 --only home_only_access # Start with Allow Access on Everyone. Change the setting only on a cue. Watch for PASS with notes 1 to 6. Makes no pairing
 ```
 
 These counts hold only when `AIRPLAY_PASSWORD` has the password of the Apple TV. Each pairing
@@ -310,6 +311,26 @@ Some checks in detail:
   A note also says which kinds of characters the password has, not the password. It skips
   without a terminal or without `AIRPLAY_PASSWORD`, and runs only with
   `--only airplay_password_setting`. After a failure, check the setting on the Apple TV by hand.
+- `home_only_access` checks that the driver follows the `Allow Access` setting. A person changes
+  the setting on the Apple TV, only on a cue of the tool, because no command can do it. The tool
+  sends each standby and wake of the Remote and each setup step itself, and logs each action
+  with its time. It sends no PIN and no password, and makes no new pairing. The second
+  connection uses Companion only from the start of this check to the end of the run. The steps,
+  each with a note in the result:
+  1. Cue: the setting is `Everyone`. A standby and a wake: MRP must connect, and the device has
+     no mark.
+  2. Cue: set `Only People Sharing This Home`. The note says whether the open MRP connection
+     stayed.
+  3. A standby and a wake: the driver must log one line of the refusal, stay connected without
+     MRP, the remove page must mark the device with `Change Allow Access on the Apple TV`, and
+     the page of `Configure a device` must have the text of the mark.
+  4. A second standby and wake: as step 3.
+  5. `Pair a device again`: the setup must end with `AUTHORIZATION_ERROR` and without a PIN page
+     or a password page, and the driver must log that the pairing was not started.
+  6. Cue: set `Everyone`. A standby and a wake: MRP must connect, and the mark must end.
+
+  It skips without a terminal and runs only with `--only home_only_access`. After a failure,
+  check the setting on the Apple TV by hand.
 - `key_up_awake` sends a lone key up of Menu and of Home over the second connection, with Music
   paused and on the Home Screen. After each one it asks whether the screen stayed the same. It
   runs only with `--only key_up_awake`.
@@ -384,6 +405,7 @@ Some checks ask on the terminal:
 - For the commands of `channel_fields`.
 - For the PIN that the Apple TV shows (`wrong_creds`).
 - To turn `Require Password` on or off on the Apple TV (`airplay_password_setting`).
+- To change `Allow Access` on the Apple TV (`home_only_access`).
 
 The prompt says what each key does. For the Siri question, s + Enter does not wait for the answer.
 The results file has the questions and the answers.
