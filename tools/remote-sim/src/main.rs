@@ -8,8 +8,8 @@
 //! `standby_run`, `unreachable`, `key_up_standby`, `key_up_awake`, `hold_pace`, `skip_ways`,
 //! `open_url`, `captions_toggle`, `app_icons`, `icon_fallback`, `launch_unlisted`,
 //! `now_playing_fields`, `channel_fields`, `wake_image`, `play_pause_ways`, `play_pause_home`,
-//! `play_pause_reconnect`, `mute_key`, `setup_search` and `siri_remote_wake` run only when
-//! `--only` names them.
+//! `play_pause_reconnect`, `mute_key`, `setup_search`, `siri_remote_wake`, `airplay_password` and
+//! `airplay_password_setting` run only when `--only` names them.
 //!
 //! The driver pairing comes from a `config.json` of the driver: the setup restores it as a
 //! backup. Values are compared with a second connection that has its own pairing, see
@@ -21,16 +21,22 @@
 //! Usage:
 //! - `remote-sim pair <address> [--credentials <path>]`: pair the second connection one time.
 //! - `remote-sim pair-driver <address> [--config <path>] [--driver <path>] [--no-build] [--release]
-//!   [--port <port>] [--wrong-pin]`: pair the driver through its setup flow and save its
-//!   `config.json` as `--config`. An old file is kept as `<config>.old-<unix time>`. With
+//!   [--port <port>] [--wrong-pin] [--wrong-password]`: pair the driver through its setup flow and
+//!   save its `config.json` as `--config`. An old file is kept as `<config>.old-<unix time>`. With
 //!   `--wrong-pin` it first sends the wrong PIN 0000 two times and expects the PIN page again each
-//!   time.
+//!   time. With `--wrong-password` it first sends one wrong AirPlay password and expects the
+//!   password page again.
 //! - `remote-sim pin-retry <address> [--credentials <path>]`: probe what tvOS does after a wrong
 //!   PIN, see the README.
 //! - `remote-sim <address> [--config <path>] [--driver <path>] [--credentials <path>] [--only a,b]
 //!   [--skip a,b] [--no-power] [--no-build] [--release] [--port <port>] [--siri-hold] [--music-url
 //!   <url>] [--interface <address>] [--search-address <address>] [--launch-ids a,b]
-//!   [--play-pause-app <name>]`
+//!   [--play-pause-app <name>] [--wrong-password]`
+//!
+//! For an Apple TV with `Require Password` on, the environment variable `AIRPLAY_PASSWORD` has
+//! its AirPlay password, see [`oracle::PASSWORD_VAR`]. The tool never logs it. `--wrong-password`
+//! is the only way to send a wrong AirPlay password: the Apple TV locks its password check after
+//! 7 wrong passwords. It needs `pair-driver` or `--only airplay_password`.
 //!
 //! `--siri-hold` sends 1500 ms of silence after the speech instead of 300 ms, like a user who
 //! holds the button past the end of listening. On tvOS 27.2.1 this leaves the dimmed Siri
@@ -58,7 +64,7 @@ use std::time::{Duration, Instant};
 use ws::Client;
 
 /// All steps in the order of [`run`].
-const STEPS: [&str; 75] = [
+const STEPS: [&str; 77] = [
     "metadata",
     "setup_input",
     "setup",
@@ -132,6 +138,8 @@ const STEPS: [&str; 75] = [
     "mute_key",
     "setup_search",
     "siri_remote_wake",
+    "airplay_password",
+    "airplay_password_setting",
     "restore_power",
     "log",
 ];
@@ -142,7 +150,7 @@ const BASE_STEPS: [&str; 3] = ["setup", "entities", "states"];
 const END_STEPS: [&str; 2] = ["restore_power", "log"];
 
 /// Steps that run only when `--only` names them.
-const OPT_IN_STEPS: [&str; 27] = [
+const OPT_IN_STEPS: [&str; 29] = [
     "third_party",
     "atv_restart",
     "conn_lost",
@@ -170,6 +178,8 @@ const OPT_IN_STEPS: [&str; 27] = [
     "mute_key",
     "setup_search",
     "siri_remote_wake",
+    "airplay_password",
+    "airplay_password_setting",
 ];
 
 /// A step runs if `--only` is empty or names it, or if it is in [`BASE_STEPS`] or
@@ -194,11 +204,13 @@ const USAGE: &str = "Usage:
   remote-sim pair <address> [--credentials <path>]
   remote-sim pin-retry <address> [--credentials <path>]
   remote-sim pair-driver <address> [--config <path>] [--driver <path>] [--no-build]
-             [--release] [--port <port>] [--wrong-pin]
+             [--release] [--port <port>] [--wrong-pin] [--wrong-password]
   remote-sim <address> [--config <path>] [--driver <path>] [--credentials <path>]
              [--only a,b] [--skip a,b] [--no-power] [--no-build] [--release] [--port <port>]
              [--siri-hold] [--music-url <url>] [--interface <address>]
-             [--search-address <address>] [--launch-ids a,b] [--play-pause-app <name>]";
+             [--search-address <address>] [--launch-ids a,b] [--play-pause-app <name>]
+             [--wrong-password]
+  AIRPLAY_PASSWORD: the AirPlay password of an Apple TV with Require Password on";
 
 /// The repository folder of the driver.
 fn repo_root() -> &'static Path {
@@ -393,6 +405,11 @@ pub struct Options {
     /// `pair-driver` sends the wrong PIN 0000 two times first and expects the PIN page again each
     /// time.
     pub wrong_pin: bool,
+    /// The only way to send a wrong AirPlay password: the Apple TV locks its password check
+    /// after 7 wrong passwords. `pair-driver` sends one wrong password first and expects the
+    /// password page again. The `airplay_password` step starts the driver with a wrong password
+    /// after its step with the right one passed: the driver sends it 1 or 2 times.
+    pub wrong_password: bool,
     pub port: u16,
     /// The address that the driver listens on and the tool connects to.
     pub interface: IpAddr,
@@ -436,6 +453,13 @@ pub struct Ctx {
     /// after a failed `voice_start`. After another error that returns before the end message, it
     /// stays set, so [`checks::after_stop`] still sends the end message.
     pub voice_session: Option<u32>,
+    /// How many driver log lines of an AirPlay password that the Apple TV did not accept are
+    /// expected, because the `airplay_password` step sent a wrong password on purpose. One line
+    /// more stops the checks, see [`Ctx::stop_on_password_line`].
+    pub wrong_lines: usize,
+    /// The driver log has a line of an AirPlay password that the Apple TV did not accept, and
+    /// no check expects it. Only the [`END_STEPS`] run from then on.
+    password_stop: bool,
     /// The results file of this run.
     results: PathBuf,
     /// The step that runs, and its start.
@@ -489,7 +513,7 @@ impl Ctx {
         name: &'static str,
         check: impl AsyncFnOnce(&mut Self) -> Check,
     ) -> bool {
-        if !self.runs(name) {
+        if !self.runs(name) || (self.password_stop && !END_STEPS.contains(&name)) {
             return true;
         }
         checks::reopen_mrp(self).await;
@@ -515,7 +539,25 @@ impl Ctx {
             format!("{tag}  {name} ({ms} ms): {note}")
         };
         self.finish_line(line);
+        self.stop_on_password_line();
         tag != "FAIL"
+    }
+
+    /// The guard against a lock of the password check of the Apple TV, after each step: when the
+    /// driver log has a line of an AirPlay password that the Apple TV did not accept and no
+    /// check expects it, see [`checks::refused_line`], no other check starts. Only the
+    /// [`END_STEPS`] still run: they do not start the driver, so the driver sends the password
+    /// no more. The report gets a `STOP` line, and the run counts as failed.
+    fn stop_on_password_line(&mut self) {
+        if self.password_stop {
+            return;
+        }
+        let Some(line) = checks::refused_line(self) else {
+            return;
+        };
+        self.password_stop = true;
+        self.failed += 1;
+        self.finish_line(password_stop_text(&self.opt.config, &line));
     }
 
     /// Add the owner answers and the notes of the current step to `line`, show the line and add
@@ -594,6 +636,19 @@ fn stop_text(running: Option<(&str, Duration)>, stop: Stop, ready: Result<(), &s
         line.push_str(e);
     }
     line
+}
+
+/// The `STOP` line of the report when the driver log has `line`, a line of an AirPlay password
+/// that the Apple TV did not accept. `config` is the pairing file of `--config`.
+fn password_stop_text(config: &Path, line: &str) -> String {
+    format!(
+        "STOP  the driver log has a line of an AirPlay password that the Apple TV did not \
+         accept. No other check starts, because the Apple TV locks its password check after 7 \
+         wrong passwords. Check {var} and the password in {config}; `pair-driver` stores the \
+         password of {var} there. Line: {line}",
+        var = oracle::PASSWORD_VAR,
+        config = config.display()
+    )
 }
 
 /// The `STOP` line of the report for the step `name`, which ran for `ran`, when the signal `stop`
@@ -882,9 +937,60 @@ async fn hard_stop(ctx: &mut Ctx, stop: Stop, cut: Option<(&'static str, Duratio
         let first = cut_by(ctx.first, cut.is_some());
         ctx.finish_line(hard_stop_text(name, ran, stop, first));
     }
+    password_search(ctx);
     let summary = ctx.summary(End::Hard(stop));
     show_results(&ctx.results, &ctx.report, &summary);
     std::process::exit(stop.exit_code());
+}
+
+/// In a run with [`oracle::PASSWORD_VAR`] set: search the driver log, the log of the tool
+/// (`sim.log`) and the report for the AirPlay password and for the wrong password of
+/// `--wrong-password`. Neither may be there. The report gets a line with the result, and a
+/// place with a password counts as a failed check. A password in the report is replaced with
+/// `***` first, so it is not written to the results file. Call it after the driver stopped,
+/// before the results file is written. Returns false if a place has a password.
+fn password_search(ctx: &mut Ctx) -> bool {
+    use ratv::ExposeSecret;
+    let Some(password) = oracle::airplay_password() else {
+        return true;
+    };
+    let password = password.expose_secret();
+    let secrets = [password.to_owned(), oracle::wrong_password(password)];
+    let has_secret = |text: &str| secrets.iter().any(|s| text.contains(s.as_str()));
+    let driver_log = driver::log::RawLog::whole(&ctx.driver);
+    // Without `RUST_LOG` there is no `sim.log`.
+    let sim_log = std::fs::read(ctx.driver.dir.join(SIM_LOG)).unwrap_or_default();
+    let mut found = Vec::new();
+    if secrets.iter().any(|s| driver_log.contains_anywhere(s)) {
+        found.push("the driver log");
+    }
+    if has_secret(&String::from_utf8_lossy(&sim_log)) {
+        found.push("the log of the tool");
+    }
+    if ctx.report.iter().any(|line| has_secret(line)) {
+        found.push("the results");
+    }
+    for line in &mut ctx.report {
+        for secret in &secrets {
+            if line.contains(secret.as_str()) {
+                *line = line.replace(secret.as_str(), "***");
+            }
+        }
+    }
+    let var = oracle::PASSWORD_VAR;
+    if found.is_empty() {
+        ctx.finish_line(format!(
+            "PASS  password_search: the driver log, the log of the tool and the results do not \
+             have the password of {var} or the wrong password"
+        ));
+    } else {
+        ctx.failed += 1;
+        ctx.finish_line(format!(
+            "FAIL  password_search: {} has the password of {var} or the wrong password",
+            found.join(" and ")
+        ));
+    }
+    found.is_empty()
 }
 
 /// How a run ended, for [`summary_text`].
@@ -1030,6 +1136,7 @@ fn parse_from(args: impl Iterator<Item = String>) -> Result<Options, String> {
         launch_ids: Vec::new(),
         play_pause_app: None,
         wrong_pin: false,
+        wrong_password: false,
         port: 19190,
         interface: IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
     };
@@ -1077,6 +1184,7 @@ fn parse_from(args: impl Iterator<Item = String>) -> Result<Options, String> {
                 opt.play_pause_app = Some(args.next().ok_or("--play-pause-app needs a name")?);
             }
             "--wrong-pin" => opt.wrong_pin = true,
+            "--wrong-password" => opt.wrong_password = true,
             "--port" => {
                 opt.port = args
                     .next()
@@ -1107,6 +1215,19 @@ fn parse_from(args: impl Iterator<Item = String>) -> Result<Options, String> {
     if opt.address.is_none() {
         return Err("the Apple TV address is missing".into());
     }
+    // A wrong password is sent only where a step is made for it.
+    if opt.wrong_password {
+        if opt.wrong_pin {
+            return Err("--wrong-pin and --wrong-password cannot be used together".into());
+        }
+        let step = !opt.pair
+            && !opt.pin_retry
+            && !opt.pair_driver
+            && opt.only.iter().any(|n| n == "airplay_password");
+        if !opt.pair_driver && !step {
+            return Err("--wrong-password needs pair-driver or --only airplay_password".into());
+        }
+    }
     Ok(opt)
 }
 
@@ -1135,6 +1256,9 @@ fn exit(message: impl Display) -> ! {
     std::process::exit(2);
 }
 
+/// Name of the file with the ratv log of the second connection, see [`start_log`].
+const SIM_LOG: &str = "sim.log";
+
 /// Writes the ratv log of the second connection to `sim.log` in `dir`. Only if `RUST_LOG` is set
 /// and not empty; it selects what is logged.
 fn start_log(dir: &Path) {
@@ -1148,7 +1272,7 @@ fn start_log(dir: &Path) {
             return;
         }
     };
-    let path = dir.join("sim.log");
+    let path = dir.join(SIM_LOG);
     match std::fs::File::create(&path) {
         Ok(file) => {
             tracing_subscriber::fmt()
@@ -1245,6 +1369,8 @@ async fn main() {
         video_seen: false,
         good: None,
         voice_session: None,
+        wrong_lines: 0,
+        password_stop: false,
         results: repo_root()
             .join("test-results")
             .join(format!("remote-sim-results-{stamp}.md")),
@@ -1262,8 +1388,12 @@ async fn main() {
         match until_stop(&mut stops, pair_driver(&mut ctx, stamp)).await {
             Ok(result) => {
                 ctx.driver.stop().await;
+                let clean = password_search(&mut ctx);
                 if let Err(e) = result {
                     exit(format_args!("driver pairing failed: {e}"));
+                }
+                if !clean {
+                    exit("the driver is paired, but a log has an AirPlay password");
                 }
                 return;
             }
@@ -1286,6 +1416,7 @@ async fn main() {
     tokio::task::yield_now().await;
     late = late.or_else(|| stops.try_next());
     let end = late.map_or(End::Complete, End::Late);
+    password_search(&mut ctx);
     let summary = ctx.summary(end);
     show_results(&ctx.results, &ctx.report, &summary);
     // A signal while the results file is written is ignored.
@@ -1582,6 +1713,12 @@ async fn middle_steps(ctx: &mut Ctx) {
     ctx.step("setup_search", checks::setup_search).await;
     // Sleeps and wakes the Apple TV two times, so only with `--only siri_remote_wake`.
     ctx.step("siri_remote_wake", checks::siri_remote_wake).await;
+    // Starts the driver with another AirPlay password, so only with `--only airplay_password`.
+    ctx.step("airplay_password", checks::airplay_password).await;
+    // A person changes `Require Password` on the Apple TV, and the second connection has no MRP
+    // after it, so only with `--only airplay_password_setting` and as the last check.
+    ctx.step("airplay_password_setting", checks::airplay_password_setting)
+        .await;
 }
 
 #[cfg(test)]
@@ -1604,6 +1741,32 @@ mod tests {
     fn siri_hold_option() {
         assert!(!parse_from(args("10.0.0.1")).unwrap().siri_hold);
         assert!(parse_from(args("10.0.0.1 --siri-hold")).unwrap().siri_hold);
+    }
+
+    /// A wrong AirPlay password is sent only by `pair-driver` and by the `airplay_password` step.
+    #[test]
+    fn wrong_password_option() {
+        let opt = |line: &str| parse_from(args(line));
+        assert!(!opt("10.0.0.1").unwrap().wrong_password);
+        let pair_driver = opt("pair-driver 10.0.0.1 --wrong-password").unwrap();
+        assert!(pair_driver.wrong_password);
+        let step = opt("10.0.0.1 --only airplay_password --wrong-password").unwrap();
+        assert!(step.wrong_password);
+        assert!(opt("10.0.0.1 --wrong-password").is_err(), "a full run");
+        let other = "10.0.0.1 --only airplay_password_setting --wrong-password";
+        assert!(opt(other).is_err(), "another step");
+        assert!(opt("pair 10.0.0.1 --wrong-password").is_err());
+        assert!(opt("pin-retry 10.0.0.1 --wrong-password").is_err());
+        let both = "pair-driver 10.0.0.1 --wrong-pin --wrong-password";
+        assert!(opt(both).is_err(), "two wrong secrets");
+    }
+
+    #[test]
+    fn the_password_stop_line_names_the_variable_and_the_line() {
+        let text = password_stop_text(Path::new("config.json"), "the line");
+        assert!(text.starts_with("STOP  "), "{text}");
+        assert!(text.contains("AIRPLAY_PASSWORD"), "{text}");
+        assert!(text.ends_with("Line: the line"), "{text}");
     }
 
     #[test]

@@ -11,9 +11,13 @@ use crate::Fail;
 use ratv::companion::{App, AppDetails, AttentionState, MediaControlFlags};
 use ratv::discovery::{MDNS_PORT, ScanOptions, scan};
 use ratv::mrp::{Command, NowPlaying, PlaybackState, RepeatMode, ShuffleMode, Volume};
-use ratv::{AppleTv, ClientOptions, Credentials, Endpoints, ExposeSecret, PairOptions, Protocol};
+use ratv::{
+    AppleTv, ClientOptions, Credentials, Endpoints, ExposeSecret, PairOptions, Protocol,
+    SecretString,
+};
 use std::net::{IpAddr, SocketAddr};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, BufReader};
 
@@ -22,6 +26,78 @@ const NAME: &str = "remote-sim";
 
 /// Text when the second connection has no MRP.
 pub const NO_ORACLE_MRP: &str = "the second connection has no MRP";
+
+/// Environment variable with the AirPlay password of the Apple TV, for an Apple TV with
+/// `Require Password` on. The tool never writes its value to a log, the terminal or the results.
+pub const PASSWORD_VAR: &str = "AIRPLAY_PASSWORD";
+
+/// The AirPlay password of [`PASSWORD_VAR`]. `None` when the variable is not set, is empty or is
+/// not UTF-8.
+pub fn airplay_password() -> Option<SecretString> {
+    std::env::var(PASSWORD_VAR)
+        .ok()
+        .filter(|password| !password.is_empty())
+        .map(SecretString::from)
+}
+
+/// A password that the Apple TV does not have, for the steps of `--wrong-password`.
+const WRONG_PASSWORD: &str = "not-the-password-4e7a91";
+
+/// A password that differs from `right`, the password of the Apple TV.
+pub fn wrong_password(right: &str) -> String {
+    if right == WRONG_PASSWORD {
+        format!("{WRONG_PASSWORD}x")
+    } else {
+        WRONG_PASSWORD.to_owned()
+    }
+}
+
+/// Set when the second connection makes no MRP connect anymore in this run, see [`mrp_off`].
+static MRP_OFF: AtomicBool = AtomicBool::new(false);
+
+/// True when the second connection makes no MRP connect anymore in this run: it uses Companion
+/// only. This is the guard against a lock of the password check of the Apple TV, which comes
+/// after 7 wrong passwords. It is set by the first AirPlay password error of the second
+/// connection, and by [`turn_mrp_off`]. Nothing clears it.
+pub fn mrp_off() -> bool {
+    MRP_OFF.load(Ordering::Relaxed)
+}
+
+/// The second connection makes no MRP connect from here on, see [`mrp_off`]. A connection that
+/// is open keeps its MRP: open a new one after this.
+pub fn turn_mrp_off() {
+    MRP_OFF.store(true, Ordering::Relaxed);
+}
+
+/// True for an AirPlay password error of an MRP connect: the Apple TV asks for a password that
+/// the connect did not have, did not accept the password, or has locked its password check.
+fn password_error(e: &ratv::Error) -> bool {
+    e.is_password_required() || e.is_password_rejected() || e.is_password_locked()
+}
+
+/// The MRP connect of the second connection ended with the password error `e`: turn MRP off for
+/// the rest of the run, see [`mrp_off`], and say so one time.
+fn password_refused(e: &ratv::Error) {
+    if !MRP_OFF.swap(true, Ordering::Relaxed) {
+        crate::out(format_args!(
+            "The MRP connect of the second connection failed: {e}. The second connection makes \
+             no MRP connect anymore in this run, because the Apple TV locks its password check \
+             after 7 wrong passwords. Set {PASSWORD_VAR} to the AirPlay password of the Apple \
+             TV and run again."
+        ));
+    }
+}
+
+/// The password of [`PASSWORD_VAR`] for a pairing with an Apple TV that announces
+/// `Require Password`, or a failure that names the variable.
+fn pairing_password() -> Result<SecretString, Fail> {
+    airplay_password().ok_or_else(|| {
+        Fail::new(format!(
+            "the Apple TV announces Require Password, and {PASSWORD_VAR} is not set. No pairing \
+             was started. Set {PASSWORD_VAR} to the AirPlay password of the Apple TV"
+        ))
+    })
+}
 
 /// Content that a check needs on the Apple TV. The order is used only to not ask again after a
 /// decline: a check skips when the owner declined its content or an earlier variant.
@@ -77,15 +153,19 @@ pub struct Oracle {
 }
 
 /// Options of the second connection. Its skips stay skips while paused, so probes see what the
-/// Apple TV does with them.
+/// Apple TV does with them. An MRP connect sends the password of [`PASSWORD_VAR`] when the
+/// Apple TV asks for one.
 fn client_options() -> ClientOptions {
     let mut options = ClientOptions::default();
     options.name = NAME.into();
     options.seek_skips_while_paused = false;
+    options.airplay_password = airplay_password();
     options
 }
 
-async fn endpoints(address: IpAddr) -> Result<Endpoints, Fail> {
+/// The endpoints of the Apple TV at `address`, and whether it announces that it requires an
+/// AirPlay password (`Require Password` in its AirPlay settings).
+async fn find_tv(address: IpAddr) -> Result<(Endpoints, bool), Fail> {
     let mut options = ScanOptions::default();
     options.timeout = Duration::from_secs(3);
     options.targets = vec![SocketAddr::new(address, MDNS_PORT)];
@@ -94,21 +174,43 @@ async fn endpoints(address: IpAddr) -> Result<Endpoints, Fail> {
         .iter()
         .find(|d| d.addresses.iter().any(|a| a.ip == address))
         .ok_or_else(|| Fail::new(format!("no Apple TV answers at {address}")))?;
-    Ok(Endpoints::from(device))
+    let password_required = device.airplay_password_required().unwrap_or(false);
+    Ok((Endpoints::from(device), password_required))
 }
 
-/// Pair the test program with the Apple TV. The PIN is read from the terminal.
+/// Pair the test program with the Apple TV. The PIN is read from the terminal. For an Apple TV
+/// that announces `Require Password`, the pairing ends with the password of [`PASSWORD_VAR`] in
+/// place of a PIN: such an Apple TV shows no PIN. Without the variable, no pairing starts.
 pub async fn pair(address: IpAddr, file: &Path) -> Result<(), Fail> {
-    let ep = endpoints(address).await?;
+    let (ep, password_required) = find_tv(address).await?;
+    let password = if password_required {
+        Some(pairing_password()?)
+    } else {
+        None
+    };
     let mut options = PairOptions::default();
     options.name = NAME.into();
     let prompt = ratv::pair(&ep, &options).await?;
-    crate::out("Type the PIN shown on the Apple TV and press Enter:");
-    let mut pin = String::new();
-    BufReader::new(tokio::io::stdin())
-        .read_line(&mut pin)
-        .await?;
-    let credentials = prompt.finish(pin.trim()).await?;
+    let credentials = if let Some(password) = password {
+        crate::out(format_args!(
+            "The Apple TV announces Require Password: the pairing ends with the password of \
+             {PASSWORD_VAR}, not with a PIN."
+        ));
+        prompt.finish_with_password(&password).await.map_err(|e| {
+            Fail::new(format!(
+                "{e}. If the Apple TV did not accept the password of {PASSWORD_VAR}, this was 1 \
+                 wrong password: the Apple TV locks its password check after 7. Check \
+                 {PASSWORD_VAR} before the next run"
+            ))
+        })?
+    } else {
+        crate::out("Type the PIN shown on the Apple TV and press Enter:");
+        let mut pin = String::new();
+        BufReader::new(tokio::io::stdin())
+            .read_line(&mut pin)
+            .await?;
+        prompt.finish(pin.trim()).await?
+    };
     write_private(file, credentials.to_secret_string().expose_secret())?;
     crate::out(format_args!("Saved the pairing to {}", file.display()));
     Ok(())
@@ -118,13 +220,23 @@ pub async fn pair(address: IpAddr, file: &Path) -> Result<(), Fail> {
 /// new pairing at once, again each second while the Apple TV refuses it, for up to 120 s. The
 /// owner answers what the Apple TV shows. The new pairing is saved to `file`. Each line goes to
 /// the terminal and to `results`.
+///
+/// For an Apple TV that announces `Require Password`, it starts no pairing: the wrong secret
+/// would be a wrong AirPlay password, and the Apple TV locks its password check after 7.
 pub async fn pin_retry(address: IpAddr, file: &Path, results: &Path) -> Result<(), Fail> {
     let mut lines = Vec::new();
     let mut log = |text: String| {
         crate::out(&text);
         lines.push(text);
     };
-    let ep = endpoints(address).await?;
+    let (ep, password_required) = find_tv(address).await?;
+    if password_required {
+        return Err(Fail::new(
+            "the Apple TV announces Require Password: it shows no PIN, and pin-retry sends a \
+             wrong secret on purpose. No pairing was started. Turn Require Password off for \
+             this probe",
+        ));
+    }
     let mut options = PairOptions::default();
     options.name = NAME.into();
     let start = std::time::Instant::now();
@@ -242,6 +354,11 @@ pub const fn plays(state: Option<PlaybackState>) -> bool {
 }
 
 impl Oracle {
+    /// Connect with the pairing in `file`. The connection must have Companion and MRP.
+    ///
+    /// While [`mrp_off`] is set, the connect uses the Companion endpoint only, and the
+    /// connection has no MRP. An AirPlay password error of the MRP connect sets [`mrp_off`];
+    /// the connection is then kept with Companion only.
     pub async fn connect(address: IpAddr, file: &Path) -> Result<Self, Fail> {
         let text = tokio::fs::read_to_string(file).await.map_err(|e| {
             Fail::new(format!(
@@ -253,10 +370,18 @@ impl Oracle {
             .trim()
             .parse()
             .map_err(|_| Fail::new(format!("invalid pairing in {}", file.display())))?;
-        let ep = endpoints(address).await?;
+        let (ep, _) = find_tv(address).await?;
+        let ep = if mrp_off() {
+            Endpoints::new(ep.companion, None)
+        } else {
+            ep
+        };
         let tv = AppleTv::connect(&ep, &credentials, &client_options())
             .await
             .map_err(|e| {
+                if password_error(&e) {
+                    password_refused(&e);
+                }
                 if e.is_auth() {
                     Fail::new(format!(
                         "{e}. The pairing in {} is not valid anymore: run `remote-sim pair \
@@ -267,7 +392,18 @@ impl Oracle {
                     e.into()
                 }
             })?;
-        ensure_protocols(&tv)?;
+        if let Some(e) = tv.connect_error(Protocol::Mrp)
+            && password_error(e)
+        {
+            password_refused(e);
+        }
+        if mrp_off() {
+            if tv.companion().is_none() {
+                return Err(Fail::new("the second connection has no Companion"));
+            }
+        } else {
+            ensure_protocols(&tv)?;
+        }
         let apps = tv.apps().await?;
         Ok(Self {
             tv,
@@ -279,12 +415,28 @@ impl Oracle {
 
     /// Open MRP again after the Apple TV closed it, and Companion if it is closed. The open
     /// protocols stay. Fails if MRP is still closed after this.
+    ///
+    /// While [`mrp_off`] is set, it connects nothing and fails. An AirPlay password error of
+    /// the MRP connect sets [`mrp_off`].
     pub async fn reopen_mrp(&mut self) -> Result<(), Fail> {
+        if mrp_off() {
+            return Err(Fail::new(NO_ORACLE_MRP));
+        }
         let new = self
             .tv
             .connect_missing(&self.ep, &self.credentials, &client_options())
-            .await?;
+            .await
+            .inspect_err(|e| {
+                if password_error(e) {
+                    password_refused(e);
+                }
+            })?;
         if let Some(tv) = new {
+            if let Some(e) = tv.connect_error(Protocol::Mrp)
+                && password_error(e)
+            {
+                password_refused(e);
+            }
             self.tv = tv;
         }
         if self.has_mrp() {
@@ -674,6 +826,12 @@ fn ensure_protocols(tv: &AppleTv) -> Result<(), Fail> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_wrong_password_differs_from_the_right_one() {
+        assert_eq!(WRONG_PASSWORD, wrong_password("the right one"));
+        assert_ne!(WRONG_PASSWORD, wrong_password(WRONG_PASSWORD));
+    }
 
     #[cfg(unix)]
     #[test]

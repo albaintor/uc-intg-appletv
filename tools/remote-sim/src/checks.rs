@@ -9,9 +9,13 @@
 
 use crate::driver::log::{DriverLog, LogTail, RawLog, driver_log, has_any};
 use crate::driver::{Driver, LogMark, RustLog};
-use crate::oracle::{Content, Modes, MrpView, NO_ORACLE_MRP, Oracle, plays};
-use crate::ws::{Client, HEARING_TYPES, field_ids, field_value};
+use crate::oracle::{
+    Content, Modes, MrpView, NO_ORACLE_MRP, Oracle, PASSWORD_VAR, mrp_off, plays, turn_mrp_off,
+    wrong_password,
+};
+use crate::ws::{Client, HEARING_TYPES, field_ids, field_value, is_stop};
 use crate::{Check, Ctx, Fail};
+use ratv::ExposeSecret;
 use ratv::companion::AttentionState;
 use ratv::mrp::{Command, PlaybackState, VolumeCapabilities, same_rate};
 use serde_json::{Map, Value, json};
@@ -266,17 +270,20 @@ async fn reopen_oracle(ctx: &mut Ctx) -> Result<(), Fail> {
 /// Open MRP of the second connection again when it is closed and the Apple TV is on. tvOS closes
 /// MRP when the playing app changes, and its MRP port refuses connections for a few seconds.
 /// Tries for about 10 s. If MRP stays closed, the checks compare less, see [`compare_oracle`].
+///
+/// It makes no connect while the second connection has MRP turned off, and it stops after an
+/// AirPlay password error, see [`mrp_off`]: each try could send a wrong password.
 pub async fn reopen_mrp(ctx: &mut Ctx) {
     let Some(o) = ctx.oracle.as_mut() else {
         return;
     };
     // In standby MRP is closed on purpose.
-    if o.has_mrp() || !o.last_power_state().is_on() {
+    if o.has_mrp() || !o.last_power_state().is_on() || mrp_off() {
         return;
     }
     let deadline = Instant::now() + Duration::from_secs(10);
     while o.reopen_mrp().await.is_err() {
-        if Instant::now() >= deadline {
+        if Instant::now() >= deadline || mrp_off() {
             return;
         }
         tokio::time::sleep(Duration::from_secs(2)).await;
@@ -450,12 +457,16 @@ pub async fn setup_search(ctx: &mut Ctx) -> Check {
 }
 
 /// Pair the driver with the Apple TV at `--address` through the setup flow, or with a found
-/// Apple TV without it. The PIN is read from the terminal.
+/// Apple TV without it. The PIN is read from the terminal. When the driver shows the password
+/// page in place of the PIN page, the answer is the password of [`PASSWORD_VAR`], see
+/// [`password_pairing`].
 pub async fn pair_driver(ctx: &mut Ctx) -> Check {
     let wrong = ctx.opt.wrong_pin;
     pair_flow(ctx, wrong).await?;
     Ok(if wrong {
         "each wrong PIN shows the PIN page again with a new PIN, then the driver paired".into()
+    } else if ctx.opt.wrong_password {
+        "the wrong password shows the password page again, then the driver paired".into()
     } else {
         "driver paired".into()
     })
@@ -468,6 +479,9 @@ const WRONG_PINS: usize = 2;
 /// One setup flow up to the end. The PIN is read from the terminal. With `wrong`, the wrong
 /// PIN 0000 goes first [`WRONG_PINS`] times: each time the PIN page must show again with an
 /// error, and the Apple TV shows a new PIN.
+///
+/// When the password page shows in place of the PIN page, [`password_pairing`] answers it. With
+/// `--wrong-password` and the PIN page, the setup is aborted and nothing is sent.
 async fn pair_flow(ctx: &mut Ctx, wrong: bool) -> Result<(), Fail> {
     let mut page = if let Some(address) = ctx.opt.address {
         start_address_page(ctx).await?;
@@ -485,10 +499,21 @@ async fn pair_flow(ctx: &mut Ctx, wrong: bool) -> Result<(), Fail> {
         ctx.client.answer(json!({ "uc.choice": choice })).await?;
         page = ctx.client.next_page(30).await?;
     }
+    if has_password_field(&page) {
+        let page = password_pairing(ctx).await?;
+        return device_page(ctx, &page).await;
+    }
     ensure!(
         field_ids(&page).contains(&"pin".to_owned()),
         "PIN page: {page}"
     );
+    if ctx.opt.wrong_password {
+        abort(ctx).await?;
+        return Err(Fail::new(
+            "the PIN page shows: the Apple TV does not announce Require Password, so \
+             --wrong-password sends nothing",
+        ));
+    }
     if wrong {
         for n in 1..=WRONG_PINS {
             crate::out(format!(
@@ -509,13 +534,229 @@ async fn pair_flow(ctx: &mut Ctx, wrong: bool) -> Result<(), Fail> {
     let pin = read_pin(ctx).await?;
     ctx.client.answer(json!({ "pin": pin })).await?;
     let page = ctx.client.next_page(30).await?;
+    device_page(ctx, &page).await
+}
+
+/// Confirm `page`, the device page of a new Apple TV, and wait for the end of the setup.
+async fn device_page(ctx: &mut Ctx, page: &Value) -> Result<(), Fail> {
     ensure!(
-        field_ids(&page).contains(&"global_volume".to_owned()),
+        field_ids(page).contains(&"global_volume".to_owned()),
         "device page: {page}"
     );
     // Missing fields keep their values.
     ctx.client.answer(json!({})).await?;
     ctx.client.setup_done(30).await
+}
+
+/// Id of the AirPlay password field of the setup pages.
+const PASSWORD_FIELD: &str = "airplay_password";
+
+/// Text of the password page after a password that the Apple TV did not accept.
+const WRONG_PASSWORD_TEXT: &str = "The Apple TV did not accept the AirPlay password.";
+
+/// Text of the configure page of a device that needs an AirPlay password.
+const PASSWORD_ASKED: &str = "The Apple TV asks for an AirPlay password.";
+
+/// Mark of a device that needs an AirPlay password, in the device list of the setup.
+const PASSWORD_MARK: &str = "AirPlay password needed";
+
+/// Part of the driver log line of a password error of a device without a stored password.
+const PASSWORD_NEEDED: &str = "AirPlay password needed";
+
+/// Part of the driver log line when the Apple TV did not accept the stored password.
+const PASSWORD_NOT_ACCEPTED: &str = "AirPlay password not accepted";
+
+/// Part of the driver log line when the Apple TV has locked its password check.
+const PASSWORD_LOCKED: &str = "the Apple TV locked the AirPlay password check";
+
+/// Part of the driver log line of a wrong AirPlay password in a pairing.
+const PAIRING_WRONG_PASSWORD: &str = "wrong AirPlay password";
+
+/// Part of the driver log line at WARN of a password error outside the MRP join.
+const MRP_NOT_CONNECTED: &str = "] MRP not connected, ";
+
+/// Part of the driver log line at WARN of a failed MRP join. After a password error, the
+/// password line follows it at INFO.
+const MRP_JOIN_FAILED: &str = "] MRP did not connect: ";
+
+/// The driver log lines of an AirPlay password that the Apple TV did not accept. Each one can
+/// be a wrong password that counts toward the lock of the password check of the Apple TV. The
+/// line of [`PASSWORD_NEEDED`] is not here: that connect sent no password.
+const REFUSED_LINES: [&str; 3] = [
+    PASSWORD_NOT_ACCEPTED,
+    PASSWORD_LOCKED,
+    PAIRING_WRONG_PASSWORD,
+];
+
+/// The driver log lines of a password error of an MRP connect, one for each error.
+const PASSWORD_LINES: [&str; 3] = [PASSWORD_NEEDED, PASSWORD_NOT_ACCEPTED, PASSWORD_LOCKED];
+
+/// Longest wait in s for the page after a password. After a wrong password, the driver starts
+/// a new pairing first, with a time limit of 30 s.
+const PASSWORD_PAGE_SECS: u64 = 45;
+
+/// The first driver log line of an AirPlay password that the Apple TV did not accept and that no
+/// check expects. The `airplay_password` step with `--wrong-password` expects
+/// [`Ctx::wrong_lines`] of them. `None` without such a line.
+///
+/// This is the guard against a lock of the password check of the Apple TV: after such a line,
+/// no other check starts and the driver is not started again, so a wrong password of
+/// [`PASSWORD_VAR`] or of the pairing file is sent at most 2 times by the driver.
+pub fn refused_line(ctx: &Ctx) -> Option<String> {
+    driver_log(&ctx.driver, LogMark::START)
+        .lines_with(&REFUSED_LINES)
+        .get(ctx.wrong_lines)
+        .map(|line| (*line).to_owned())
+}
+
+/// Fails when [`refused_line`] finds a line. For each start of the driver: a new driver sends
+/// the stored password again.
+fn no_refused_password(ctx: &Ctx) -> Result<(), Fail> {
+    match refused_line(ctx) {
+        Some(line) => Err(Fail::new(format!(
+            "the driver is not started again: its log has a line of an AirPlay password that the \
+             Apple TV did not accept, and a new start sends the password again. Line: {line}"
+        ))),
+        None => Ok(()),
+    }
+}
+
+/// True if `page` has the AirPlay password field.
+fn has_password_field(page: &Value) -> bool {
+    field_ids(page).iter().any(|id| id == PASSWORD_FIELD)
+}
+
+/// The password of [`PASSWORD_VAR`], or a failure that names the variable.
+fn env_password() -> Result<ratv::SecretString, Fail> {
+    crate::oracle::airplay_password().ok_or_else(|| {
+        Fail::new(format!(
+            "{PASSWORD_VAR} is not set: set it to the AirPlay password of the Apple TV"
+        ))
+    })
+}
+
+/// The next setup page, or `None` at the end of the setup with the state `OK`. Fails if the
+/// setup fails.
+async fn page_or_done(ctx: &mut Ctx, secs: u64) -> Result<Option<Value>, Fail> {
+    loop {
+        let event = ctx.client.next_setup(secs).await?;
+        if let Some(input) = event["require_user_action"]["input"].as_object() {
+            return Ok(Some(Value::Object(input.clone())));
+        }
+        if is_stop(&event) {
+            return if event["state"] == "OK" {
+                Ok(None)
+            } else {
+                Err(Fail::new(format!("setup failed: {event}")))
+            };
+        }
+    }
+}
+
+/// Answer the password page of a pairing, which is open, with the password of [`PASSWORD_VAR`].
+/// Returns the next page, or `None` at the end of the setup. `begin` is the start of the times
+/// in the log of the tool.
+///
+/// Without the variable, the setup is aborted and nothing is sent. When the password page shows
+/// again, the Apple TV did not accept the password: the setup is aborted, so no other password
+/// is sent.
+async fn send_password(ctx: &mut Ctx, begin: Instant) -> Result<Option<Value>, Fail> {
+    let password = match env_password() {
+        Ok(password) => password,
+        Err(e) => {
+            abort(ctx).await?;
+            return Err(e);
+        }
+    };
+    step_line(
+        begin,
+        &format!("the password page is answered with the password of {PASSWORD_VAR}"),
+    );
+    ctx.client
+        .answer(json!({ PASSWORD_FIELD: password.expose_secret() }))
+        .await?;
+    let next = page_or_done(ctx, PASSWORD_PAGE_SECS).await?;
+    if next.as_ref().is_some_and(has_password_field) {
+        abort(ctx).await?;
+        return Err(Fail::new(format!(
+            "the Apple TV did not accept the password of {PASSWORD_VAR}: the password page shows \
+             again. The setup is aborted and no other password is sent. This was 1 wrong \
+             password: the Apple TV locks its password check after 7"
+        )));
+    }
+    Ok(next)
+}
+
+/// The password page of `pair-driver`, which is open in place of the PIN page. It is answered
+/// with the password of [`PASSWORD_VAR`]. Returns the next page, the device page.
+///
+/// - With `--wrong-pin`, or without the variable, the setup is aborted and nothing is sent.
+/// - With `--wrong-password`, one wrong password goes first: the password page must show again with
+///   [`WRONG_PASSWORD_TEXT`], and the driver log must have the line of the first wrong password.
+///   Then the password of the variable is sent. When the Apple TV does not accept it either, the
+///   setup is aborted: no third password is sent.
+async fn password_pairing(ctx: &mut Ctx) -> Result<Value, Fail> {
+    let begin = Instant::now();
+    if ctx.opt.wrong_pin {
+        abort(ctx).await?;
+        return Err(Fail::new(
+            "the password page shows in place of the PIN page: the Apple TV announces Require \
+             Password, so --wrong-pin sends nothing",
+        ));
+    }
+    if ctx.opt.wrong_password {
+        // Before the wrong password: without the right one, the run cannot go on after it.
+        let password = match env_password() {
+            Ok(password) => password,
+            Err(e) => {
+                abort(ctx).await?;
+                return Err(e);
+            }
+        };
+        crate::out(
+            "--wrong-password: one wrong AirPlay password is sent to the Apple TV. The Apple TV \
+             locks its password check after 7 wrong passwords.",
+        );
+        let mark = ctx.driver.log_len();
+        step_line(begin, "the password page is answered with a wrong password");
+        ctx.client
+            .answer(json!({ PASSWORD_FIELD: wrong_password(password.expose_secret()) }))
+            .await?;
+        let wrong_line = format!("{PAIRING_WRONG_PASSWORD} 1 of 3, pairing again: ");
+        let again = page_or_done(ctx, PASSWORD_PAGE_SECS).await;
+        let log = driver_log(&ctx.driver, mark);
+        let lines = log.lines_with(&[wrong_line.as_str(), "pairing failed: "]);
+        // The error of the wrong password is in these lines.
+        for line in &lines {
+            crate::out(format_args!("      {line}"));
+        }
+        let again = again.map_err(|e| {
+            Fail::new(format!(
+                "{} after the wrong password. Driver lines: {}",
+                e.msg,
+                lines.join(" | ")
+            ))
+        })?;
+        let shown = again
+            .as_ref()
+            .is_some_and(|p| has_password_field(p) && p.to_string().contains(WRONG_PASSWORD_TEXT));
+        if !shown {
+            abort(ctx).await?;
+            return Err(Fail::new(format!(
+                "no password page with \"{WRONG_PASSWORD_TEXT}\" after the wrong password: \
+                 {again:?}"
+            )));
+        }
+        step_line(begin, "the password page shows again with its text");
+        if !log.contains(&wrong_line) {
+            abort(ctx).await?;
+            return Err(Fail::new(format!(
+                "the driver log has no line with '{wrong_line}'"
+            )));
+        }
+    }
+    let next = send_password(ctx, begin).await?;
+    next.ok_or_else(|| Fail::new("the setup ended after the password, without the device page"))
 }
 
 /// Read the PIN from the terminal.
@@ -5187,13 +5428,26 @@ const DID_NOT_CONNECT: &str = "did not connect";
 /// True if the driver lines of `log` show a full connect, with Companion and MRP open: the last
 /// connect line is not a Companion connect with MRP next, and no [`PROTOCOL_MISSING`] line comes
 /// after it.
+///
+/// A new connect whose MRP connect ended with an AirPlay password error is not a full connect.
+/// The driver logs the [`MRP_NOT_CONNECTED`] warning before the line of that connect, and no
+/// [`PROTOCOL_MISSING`] line for MRP after it.
 fn joined(log: &DriverLog) -> bool {
     let mut full = false;
+    // The last connect had a password error, and its connect line has not come yet.
+    let mut refused = false;
     for line in log.entries() {
-        if line.message.contains(CONNECTED) {
-            full = !line.message.contains(MRP_NEXT);
-        } else if line.message.contains(PROTOCOL_MISSING) {
+        let message = line.message;
+        if message.contains(MRP_NOT_CONNECTED) {
+            refused = true;
+        } else if message.contains(CONNECTED) {
+            full = !message.contains(MRP_NEXT) && !(refused && message.contains(CONNECTED_IN));
+            refused = false;
+        } else if message.contains(PROTOCOL_MISSING) {
             full = false;
+        } else if has_any(message, &CONNECT_FAILED) || has_any(message, &CLOSED) {
+            // The connect of the password error failed, or its connection is closed.
+            refused = false;
         }
     }
     full
@@ -9022,8 +9276,10 @@ pub async fn after_stop(ctx: &mut Ctx) -> Result<(), Fail> {
     join_errors(file, started)
 }
 
-/// Start the driver again and connect a new Remote.
+/// Start the driver again and connect a new Remote. It does not start the driver after a line
+/// of an AirPlay password that the Apple TV did not accept, see [`no_refused_password`].
 async fn restart(ctx: &mut Ctx) -> Result<(), Fail> {
+    no_refused_password(ctx)?;
     ctx.driver.start().await?;
     ctx.reconnect().await
 }
@@ -9173,8 +9429,10 @@ pub async fn driver_restart(ctx: &mut Ctx) -> Check {
 }
 
 /// Start the driver again, with or without `RUST_LOG`, and connect a new Remote. Waits until the
-/// media player is available.
+/// media player is available. It does not start the driver after a line of an AirPlay password
+/// that the Apple TV did not accept, see [`no_refused_password`].
 async fn restart_ready(ctx: &mut Ctx, rust_log: RustLog) -> Result<(), Fail> {
+    no_refused_password(ctx)?;
     ctx.driver.launch(rust_log).await?;
     ctx.reconnect().await?;
     subscribe_all(ctx).await?;
@@ -9672,8 +9930,10 @@ fn wrong_credentials(credentials: &str) -> Option<String> {
 /// reject it: the driver logs [`PAIRING_INVALID`] once, tries no new connect, answers a command
 /// with code 503, `DEVICE_UNAUTHORIZED` and [`PAIRING_ERROR`], and the remove page marks the
 /// device. Then the owner pairs the device again through _Pair a device again_ with the PIN on
-/// the Apple TV, and the device must connect with the same entities. After a failure, the config
-/// file from before is set back. Only with `--only wrong_creds`.
+/// the Apple TV, and the device must connect with the same entities. When the driver shows the
+/// password page in place of the PIN page, the answer is the password of [`PASSWORD_VAR`], see
+/// [`send_password`]. After a failure, the config file from before is set back. Only with
+/// `--only wrong_creds`.
 pub async fn wrong_creds(ctx: &mut Ctx) -> Check {
     if !terminal() {
         return Err(Fail::skip(NO_TERMINAL));
@@ -9762,14 +10022,20 @@ async fn wrong_creds_run(ctx: &mut Ctx, good: &str) -> Check {
     ensure!(marked, "no \"{mark_text}\" on the remove page: {page}");
     // Pair again.
     let page = menu_action(ctx, "pair", 30).await?;
-    ensure!(
-        field_ids(&page).contains(&"pin".to_owned()),
-        "PIN page: {page}"
-    );
-    crate::out("Type the PIN shown on the Apple TV and press Enter:");
-    let pin = read_pin(ctx).await?;
-    ctx.client.answer(json!({ "pin": pin })).await?;
-    ctx.client.setup_done(30).await?;
+    if has_password_field(&page) {
+        // The Apple TV announces `Require Password`: it shows no PIN.
+        let next = send_password(ctx, Instant::now()).await?;
+        ensure!(next.is_none(), "page after the password: {next:?}");
+    } else {
+        ensure!(
+            field_ids(&page).contains(&"pin".to_owned()),
+            "PIN page: {page}"
+        );
+        crate::out("Type the PIN shown on the Apple TV and press Enter:");
+        let pin = read_pin(ctx).await?;
+        ctx.client.answer(json!({ "pin": pin })).await?;
+        ctx.client.setup_done(30).await?;
+    }
     let after = entity_ids(ctx).await?;
     ensure!(after == ids, "entities differ after pairing again");
     let credentials = device_config(ctx)?["credentials"]
@@ -9788,6 +10054,511 @@ async fn wrong_creds_run(ctx: &mut Ctx, good: &str) -> Check {
         NO_RETRY_WAIT.as_secs(),
         ids.len()
     ))
+}
+
+// ---------------------------------------------------------------- AirPlay password
+
+/// Start text of the `airplay_password` step with `--wrong-password`.
+const WRONG_PASSWORD_START: &str = "--wrong-password: after the step with the right password \
+    passed, the driver starts with a wrong AirPlay password. It sends 1 wrong password to the \
+    Apple TV, or 2 when one connect sends it twice. The Apple TV locks its password check after \
+    7 wrong passwords.";
+
+/// `good`, the text of a `config.json` of the driver, with the AirPlay password of the device of
+/// this run set to `password`, or without one.
+fn config_with_password(ctx: &Ctx, good: &str, password: Option<&str>) -> Result<String, Fail> {
+    let mut config: Value =
+        serde_json::from_str(good).map_err(|e| Fail::new(format!("config.json: {e}")))?;
+    let device = config
+        .as_array_mut()
+        .and_then(|a| a.iter_mut().find(|d| d["key"] == ctx.key.as_str()))
+        .and_then(Value::as_object_mut)
+        .ok_or_else(|| Fail::new("the device is not in config.json"))?;
+    match password {
+        Some(password) => {
+            device.insert(
+                PASSWORD_FIELD.to_owned(),
+                Value::String(password.to_owned()),
+            );
+        }
+        None => {
+            device.remove(PASSWORD_FIELD);
+        }
+    }
+    serde_json::to_string_pretty(&config).map_err(|e| Fail::new(e.to_string()))
+}
+
+/// Stop the driver, write `text` as its `config.json`, start it and subscribe like a Remote, so
+/// the driver connects. `what` names the file for the log of the tool, without the password.
+/// Returns the log mark of the start.
+async fn start_with_config(
+    ctx: &mut Ctx,
+    text: &str,
+    begin: Instant,
+    what: &str,
+) -> Result<LogMark, Fail> {
+    ctx.driver.stop().await;
+    // The file has the credentials: `write_private` sets mode 600.
+    crate::oracle::write_private(&ctx.driver.config_file(), text)?;
+    let mark = ctx.driver.log_len();
+    step_line(begin, &format!("the driver starts with {what}"));
+    restart(ctx).await?;
+    subscribe_all(ctx).await?;
+    Ok(mark)
+}
+
+/// Set the `config.json` of the driver back to `good`, start the driver and wait until the
+/// media player is available. For the end of a check that changed the file. The file is set
+/// back also when the driver is not started, see [`restart`].
+async fn config_back(ctx: &mut Ctx, good: &str) -> Result<(), Fail> {
+    ctx.driver.stop().await;
+    let path = ctx.driver.config_file();
+    crate::oracle::write_private(&path, good)
+        .map_err(|e| Fail::new(format!("{} not set back: {}", path.display(), e.msg)))?;
+    restart(ctx).await?;
+    subscribe_all(ctx).await?;
+    wait_available(ctx, 30).await.map(drop)
+}
+
+/// The result of a check, with the error of the work after it. The check error comes first.
+fn with_cleanup(result: Check, after: Result<(), Fail>) -> Check {
+    match (result, after) {
+        (result, Ok(())) => result,
+        (Ok(_), Err(after)) => Err(after),
+        (Err(mut e), Err(after)) => {
+            e.msg.push_str("; ");
+            e.msg.push_str(&after.msg);
+            Err(e)
+        }
+    }
+}
+
+/// Check that the driver lines of `log` have one password error, of the case `case`
+/// ([`PASSWORD_NEEDED`] or [`PASSWORD_NOT_ACCEPTED`]), with the levels of the driver: outside
+/// the MRP join one line at WARN; in the join the WARN line of the failed join, then one line at
+/// INFO. Returns which of the two it was.
+fn one_password_error(log: &DriverLog, case: &str) -> Result<&'static str, Fail> {
+    let lines: Vec<_> = log.matches(&PASSWORD_LINES).collect();
+    let [line] = lines.as_slice() else {
+        let lines: Vec<&str> = lines.iter().map(|l| l.line).collect();
+        return Err(Fail::new(format!(
+            "{} password lines, not one: {}",
+            lines.len(),
+            lines.join(" | ")
+        )));
+    };
+    ensure!(
+        line.message.contains(case),
+        "the password line is not '{case}': {}",
+        line.line
+    );
+    if line.message.contains(MRP_NOT_CONNECTED) {
+        ensure!(line.level == "WARN", "not at WARN: {}", line.line);
+        return Ok("one warning, outside the MRP join");
+    }
+    ensure!(line.level == "INFO", "not at INFO: {}", line.line);
+    let joins: Vec<_> = log.matches(&[MRP_JOIN_FAILED]).collect();
+    ensure!(
+        joins.len() == 1 && joins[0].level == "WARN",
+        "{} lines of a failed MRP join, not one at WARN",
+        joins.len()
+    );
+    Ok("the warning of the failed MRP join and one info line")
+}
+
+/// True if the remove page of the setup marks the device with [`PASSWORD_MARK`]. The setup is
+/// aborted after the page. With one configured device, only the remove page has the device list.
+async fn password_marked(ctx: &mut Ctx) -> Result<bool, Fail> {
+    let device = device_config(ctx)?;
+    let name = device["name"].as_str().unwrap_or_default();
+    let menu = start_advanced_setup(ctx, true).await?;
+    ensure!(
+        field_ids(&menu).contains(&"uc.action".to_owned()),
+        "configuration mode page: {menu}"
+    );
+    ctx.client.answer(json!({ "uc.action": "remove" })).await?;
+    let page = ctx.client.next_page(10).await?;
+    abort_open_setup(ctx).await?;
+    let mark_text = format!("! {name} ({}): {PASSWORD_MARK}", ctx.key);
+    Ok(page.to_string().contains(&mark_text))
+}
+
+/// A Remote asks for the device: the tool sends the standby and the wake of the Remote. The
+/// driver disconnects, then connects again. Returns the log mark of the wake.
+async fn remote_asks(ctx: &mut Ctx, begin: Instant) -> Result<LogMark, Fail> {
+    step_line(begin, "enter_standby is sent");
+    remote_sleep(ctx).await?;
+    let mark = ctx.driver.log_len();
+    ctx.client.clear_events();
+    step_line(begin, "exit_standby is sent");
+    ctx.client.send_event("exit_standby").await?;
+    Ok(mark)
+}
+
+/// Wait up to 30 s for a password line of the driver after `mark`, then 5 s more for lines that
+/// follow. Returns the driver lines after `mark`.
+async fn wait_password_line(ctx: &mut Ctx, mark: LogMark) -> Result<DriverLog, Fail> {
+    wait_log_any(ctx, mark, &PASSWORD_LINES, 30)
+        .await
+        .map_err(|e| {
+            Fail::new(format!(
+                "{}. Is Require Password on in the AirPlay settings of the Apple TV?",
+                e.msg
+            ))
+        })?;
+    ctx.client.listen(5).await?;
+    Ok(driver_log(&ctx.driver, mark))
+}
+
+/// The driver stays connected after a password error: the media player is not `UNAVAILABLE`,
+/// was not since the last [`Client::clear_events`], and `log` shows no full connect.
+fn connected_without_mrp(ctx: &Ctx, log: &DriverLog) -> Result<String, Fail> {
+    let state = mp_state(ctx);
+    ensure!(
+        state != "UNAVAILABLE",
+        "the media player is UNAVAILABLE after the password error"
+    );
+    not_unavailable(ctx, "the password error")?;
+    ensure!(
+        !joined(log),
+        "the driver log shows a full connect after the password error"
+    );
+    Ok(state)
+}
+
+/// The driver connects MRP with the AirPlay password of [`PASSWORD_VAR`] in its copy of
+/// `config.json`. Only with `--wrong-password`, and only after that step passed, the driver
+/// then starts with a wrong password, see [`wrong_password_steps`]. At the end, also after a
+/// failure, the file is set back. It makes no pairing. Only with `--only airplay_password`.
+pub async fn airplay_password(ctx: &mut Ctx) -> Check {
+    let Some(password) = crate::oracle::airplay_password() else {
+        return Err(Fail::skip(format!(
+            "{PASSWORD_VAR} is not set: set it to the AirPlay password of the Apple TV"
+        )));
+    };
+    let password = password.expose_secret();
+    if ctx.opt.wrong_password {
+        crate::out(WRONG_PASSWORD_START);
+    }
+    let begin = Instant::now();
+    let good = tokio::fs::read_to_string(ctx.driver.config_file()).await?;
+    let mut result = right_password_step(ctx, &good, password, begin).await;
+    if ctx.opt.wrong_password
+        && let Ok(right) = &result
+    {
+        let wrong = wrong_password_steps(ctx, &good, &wrong_password(password), begin).await;
+        // The lines of the wrong password are expected: they do not stop the run, and the
+        // driver starts again with the file from before.
+        ctx.wrong_lines = driver_log(&ctx.driver, LogMark::START).count(&REFUSED_LINES);
+        result = wrong.map(|wrong| format!("{right}; {wrong}"));
+    }
+    let back = config_back(ctx, &good).await;
+    with_cleanup(result, back)
+}
+
+/// The driver starts with `password`, the password of [`PASSWORD_VAR`], in its copy of
+/// `config.json`: MRP must connect, and the driver must log no password line.
+async fn right_password_step(ctx: &mut Ctx, good: &str, password: &str, begin: Instant) -> Check {
+    let text = config_with_password(ctx, good, Some(password))?;
+    let what = format!("the password of {PASSWORD_VAR} in its config.json");
+    let mark = start_with_config(ctx, &text, begin, &what).await?;
+    let connected = wait_joined(ctx, mark, Instant::now(), 30).await;
+    let lines = driver_log(&ctx.driver, mark)
+        .lines_with(&PASSWORD_LINES)
+        .join(" | ");
+    ensure!(
+        lines.is_empty(),
+        "the driver has a password line with the password of {PASSWORD_VAR}: {lines}"
+    );
+    let ms = connected.map_err(|e| Fail::new(format!("after the driver start: {}", e.msg)))?;
+    step_line(begin, "the driver log shows Companion and MRP connected");
+    Ok(format!(
+        "MRP connects with the password of {PASSWORD_VAR}, {ms} ms after the driver start"
+    ))
+}
+
+/// The driver starts with the wrong password `wrong` in its copy of `config.json`. It must log
+/// one password error with the text of a password that is not accepted, stay connected without
+/// MRP, and the remove page must mark the device. Then the tool sends a standby and a wake of
+/// the Remote: the driver must connect without MRP and log no new password line. The driver
+/// sends 1 wrong password, or 2 when one connect sends it twice.
+async fn wrong_password_steps(ctx: &mut Ctx, good: &str, wrong: &str, begin: Instant) -> Check {
+    let text = config_with_password(ctx, good, Some(wrong))?;
+    let mark = start_with_config(ctx, &text, begin, "a wrong password in its config.json").await?;
+    wait_available(ctx, 30).await?;
+    ctx.client.clear_events();
+    let log = wait_password_line(ctx, mark).await?;
+    step_line(begin, "the driver logged the password error");
+    let lines = one_password_error(&log, PASSWORD_NOT_ACCEPTED)?;
+    let state = connected_without_mrp(ctx, &log)?;
+    ensure!(
+        password_marked(ctx).await?,
+        "the remove page does not mark the device with \"{PASSWORD_MARK}\""
+    );
+    step_line(begin, "the remove page marks the device");
+    let mark = remote_asks(ctx, begin).await?;
+    wait_log(ctx, mark, CONNECTED, 20).await?;
+    ctx.client.listen(5).await?;
+    let log = driver_log(&ctx.driver, mark);
+    let new = log
+        .lines_with(&[
+            PASSWORD_NEEDED,
+            PASSWORD_NOT_ACCEPTED,
+            PASSWORD_LOCKED,
+            MRP_JOIN_FAILED,
+        ])
+        .join(" | ");
+    ensure!(
+        new.is_empty(),
+        "a new password line after the standby and the wake: {new}"
+    );
+    ensure!(
+        log.contains(PROTOCOL_MISSING) && !joined(&log),
+        "no line of a connection without MRP after the wake"
+    );
+    not_unavailable(ctx, "the wake")?;
+    ensure!(
+        password_marked(ctx).await?,
+        "the device is not marked anymore after the standby and the wake"
+    );
+    step_line(begin, "connected without MRP, no new password line");
+    Ok(format!(
+        "a wrong password: {lines}, state {state}, the remove page marks the device; after a \
+         standby and a wake: connected without MRP, no new password line, still marked"
+    ))
+}
+
+/// Start text of the `airplay_password_setting` step.
+const SETTING_START: &str = "airplay_password_setting: this check lets the driver connect \
+    without an AirPlay password while the Apple TV requires one. These connects send no \
+    password; it is not known if they count toward the lock of the password check of the Apple \
+    TV. The check sends no wrong password when the Apple TV gets the password of \
+    AIRPLAY_PASSWORD at each cue. The second connection uses Companion only from here on.";
+
+/// Ask the person to change `Require Password` on the Apple TV, which no command can do, and
+/// wait for the confirmation. The cue and the confirmation are logged with their times.
+async fn setting_cue(ctx: &mut Ctx, begin: Instant, text: &str) -> Result<(), Fail> {
+    step_line(begin, &format!("cue: {text}"));
+    let keys = Ask::Action {
+        done: "the setting is as the cue says",
+        skip: SKIP_CHECK,
+    };
+    match ask(ctx, keys, text).await? {
+        Answer::Done => {
+            step_line(begin, "the person confirmed the cue");
+            Ok(())
+        }
+        other => Err(Fail::skip(other.not_done("the input ended"))),
+    }
+}
+
+/// What the driver log shows of its MRP connection in the 5 s after a change of the setting.
+/// `mark` is the log mark before the cue.
+async fn mrp_after_change(ctx: &mut Ctx, mark: LogMark) -> Result<String, Fail> {
+    ctx.client.listen(5).await?;
+    let closed = closed_lines(&ctx.driver, mark);
+    Ok(if closed.is_empty() {
+        "the open MRP connection stayed".to_owned()
+    } else {
+        format!("a connection closed ({closed})")
+    })
+}
+
+/// A Remote asks for a device without a stored password while the Apple TV requires one: the
+/// driver must log one line of a needed password, stay connected without MRP, and the remove
+/// page must mark the device. Returns which lines the driver logged.
+async fn marked_after_ask(ctx: &mut Ctx, begin: Instant) -> Result<&'static str, Fail> {
+    let mark = remote_asks(ctx, begin).await?;
+    let log = wait_password_line(ctx, mark).await?;
+    let lines = one_password_error(&log, PASSWORD_NEEDED)?;
+    connected_without_mrp(ctx, &log)?;
+    ensure!(
+        password_marked(ctx).await?,
+        "the remove page does not mark the device with \"{PASSWORD_MARK}\""
+    );
+    step_line(
+        begin,
+        "the device is marked, the log has the line of a needed password, MRP is not open",
+    );
+    Ok(lines)
+}
+
+/// A Remote asks for the device, and MRP must connect: the driver log shows a full connect and
+/// no password line, and the remove page does not mark the device. Returns the ms from the wake
+/// to the full connect.
+async fn open_after_ask(ctx: &mut Ctx, begin: Instant) -> Result<u128, Fail> {
+    let mark = remote_asks(ctx, begin).await?;
+    let ms = wait_joined(ctx, mark, Instant::now(), 30).await?;
+    open_without_mark(ctx, mark).await?;
+    step_line(begin, "MRP is open, the device is not marked");
+    Ok(ms)
+}
+
+/// After a full connect: the driver log after `mark` has no password line, and the remove page
+/// does not mark the device.
+async fn open_without_mark(ctx: &mut Ctx, mark: LogMark) -> Result<(), Fail> {
+    let lines = driver_log(&ctx.driver, mark)
+        .lines_with(&PASSWORD_LINES)
+        .join(" | ");
+    ensure!(lines.is_empty(), "a password line: {lines}");
+    ensure!(
+        !password_marked(ctx).await?,
+        "the remove page still marks the device with \"{PASSWORD_MARK}\" while MRP is open"
+    );
+    Ok(())
+}
+
+/// Store `password` with _Configure a device_, as a user does for a marked device. The page must
+/// have the password field and [`PASSWORD_ASKED`]. MRP must connect at once, without a new
+/// connect of the device, and the mark must end. Returns the ms from the answer to the full
+/// connect.
+async fn store_password(ctx: &mut Ctx, password: &str, begin: Instant) -> Result<u128, Fail> {
+    let address = manual_address(ctx)?;
+    let global_volume = device_config(ctx)?["global_volume"] == true;
+    // The page comes after a scan.
+    let page = menu_action(ctx, "configure_device", 15).await?;
+    if !has_password_field(&page) || !page.to_string().contains(PASSWORD_ASKED) {
+        abort(ctx).await?;
+        return Err(Fail::new(format!(
+            "configure page without the password field or \"{PASSWORD_ASKED}\": {page}"
+        )));
+    }
+    let mark = ctx.driver.log_len();
+    let start = Instant::now();
+    step_line(
+        begin,
+        &format!("the password of {PASSWORD_VAR} is stored with Configure a device"),
+    );
+    ctx.client
+        .answer(json!({
+            "address": address,
+            "global_volume": global_volume.to_string(),
+            "device": "",
+            PASSWORD_FIELD: password,
+        }))
+        .await?;
+    ctx.client.setup_done(10).await?;
+    let ms = wait_joined(ctx, mark, start, 30).await?;
+    ensure!(
+        device_config(ctx)?[PASSWORD_FIELD].is_string(),
+        "config.json has no {PASSWORD_FIELD}"
+    );
+    open_without_mark(ctx, mark).await?;
+    step_line(begin, "MRP is open, the device is not marked");
+    Ok(ms)
+}
+
+/// What kinds of characters `password` has, for the report. The password itself is not shown.
+fn password_kinds(password: &str) -> String {
+    let yes = |found: bool| if found { "yes" } else { "no" };
+    format!(
+        "the password of {PASSWORD_VAR} has letters outside ASCII: {}, a space: {}, other \
+         characters that are no letters or digits: {}",
+        yes(!password.is_ascii()),
+        yes(password.contains(' ')),
+        yes(password
+            .chars()
+            .any(|c| c.is_ascii() && c != ' ' && !c.is_ascii_alphanumeric()))
+    )
+}
+
+/// The driver follows the `Require Password` setting of the Apple TV. A person turns the
+/// setting on and off on a cue, because no command can do it. The tool sends the standby and
+/// the wake of the Remote and the setup steps itself, logs each action with its time, and
+/// checks the mark, the log lines and MRP after each one.
+///
+/// The driver starts with a copy of `config.json` without an AirPlay password, and the file is
+/// set back at the end, also after a failure. The second connection uses Companion only from
+/// the start of this check, see [`turn_mrp_off`]. The check sends no wrong password when the
+/// person sets the password of [`PASSWORD_VAR`] on the Apple TV. Only with
+/// `--only airplay_password_setting`.
+pub async fn airplay_password_setting(ctx: &mut Ctx) -> Check {
+    if !terminal() {
+        return Err(Fail::skip(NO_TERMINAL));
+    }
+    let Some(password) = crate::oracle::airplay_password() else {
+        return Err(Fail::skip(format!(
+            "{PASSWORD_VAR} is not set: set it to the AirPlay password that the Apple TV gets \
+             in this check"
+        )));
+    };
+    crate::out(SETTING_START);
+    turn_mrp_off();
+    if ctx.oracle.is_some() {
+        reconnect_oracle(ctx).await?;
+    }
+    let good = tokio::fs::read_to_string(ctx.driver.config_file()).await?;
+    let result = setting_steps(ctx, &good, password.expose_secret()).await;
+    let back = config_back(ctx, &good).await;
+    with_cleanup(result, back)
+}
+
+/// The steps of [`airplay_password_setting`], in the order of the device test. Each result goes
+/// to the notes of the step.
+async fn setting_steps(ctx: &mut Ctx, good: &str, password: &str) -> Check {
+    let begin = Instant::now();
+    let var = PASSWORD_VAR;
+    ctx.notes.push(password_kinds(password));
+
+    setting_cue(
+        ctx,
+        begin,
+        "Make sure that Require Password is OFF in the AirPlay settings of the Apple TV.",
+    )
+    .await?;
+    let text = config_with_password(ctx, good, None)?;
+    let what = "no AirPlay password in its config.json";
+    let mark = start_with_config(ctx, &text, begin, what).await?;
+    let ms = wait_joined(ctx, mark, Instant::now(), 30).await?;
+    open_without_mark(ctx, mark).await?;
+    ctx.notes.push(format!(
+        "1. setting off, no stored password: MRP open {ms} ms after the driver start, no mark"
+    ));
+
+    let on = format!(
+        "Turn Require Password ON in the AirPlay settings of the Apple TV, and set its password \
+         to the value of {var}."
+    );
+    let mark = ctx.driver.log_len();
+    setting_cue(ctx, begin, &on).await?;
+    let kept = mrp_after_change(ctx, mark).await?;
+    ctx.notes.push(format!("2. setting turned on: {kept}"));
+
+    let lines = marked_after_ask(ctx, begin).await?;
+    ctx.notes.push(format!(
+        "3. a Remote asks: {lines} of a needed password, connected without MRP, marked"
+    ));
+
+    setting_cue(ctx, begin, "Turn Require Password OFF on the Apple TV.").await?;
+    let ms = open_after_ask(ctx, begin).await?;
+    ctx.notes.push(format!(
+        "4. setting off, a Remote asks: MRP open after {ms} ms, the mark ended"
+    ));
+
+    let on_again = format!(
+        "Turn Require Password ON again on the Apple TV, and set its password to the value of \
+         {var} again."
+    );
+    setting_cue(ctx, begin, &on_again).await?;
+    let lines = marked_after_ask(ctx, begin).await?;
+    ctx.notes.push(format!(
+        "5. setting on again, a Remote asks: {lines} of a needed password, marked"
+    ));
+
+    let ms = store_password(ctx, password, begin).await?;
+    ctx.notes.push(format!(
+        "6. the password stored with Configure a device: MRP open after {ms} ms, the mark ended"
+    ));
+
+    let mark = ctx.driver.log_len();
+    setting_cue(ctx, begin, "Turn Require Password OFF on the Apple TV.").await?;
+    let kept = mrp_after_change(ctx, mark).await?;
+    ctx.notes.push(format!("7. setting turned off: {kept}"));
+    let ms = open_after_ask(ctx, begin).await?;
+    ctx.notes.push(format!(
+        "8. setting off, a Remote asks: MRP open after {ms} ms with the password stored"
+    ));
+    Ok("the driver follows the Require Password setting, see the notes".into())
 }
 
 /// Bundle id of YouTube.
@@ -10263,6 +11034,139 @@ mod tests {
             joined_of(&format!("{new}t  WARN ratv: [ATV] not connected: x\n")),
             "a ratv line does not count"
         );
+        // The driver logs the password error of a new connect before its connect line.
+        let refused = line("[ATV] MRP not connected, AirPlay password not accepted: x. y. z");
+        assert!(
+            !joined_of(&format!("{refused}{new}")),
+            "a connect with a password error"
+        );
+        assert!(
+            joined_of(&format!("{refused}{new}{mrp}")),
+            "MRP added after a password error"
+        );
+        assert!(
+            joined_of(&format!(
+                "{refused}{}{new}",
+                line("[ATV] connect failed: x")
+            )),
+            "a new connect after a failed connect with a password error"
+        );
+        assert!(
+            joined_of(&format!("{refused}{}{new}", line(CLOSED[0]))),
+            "a new connect after a closed connection"
+        );
+    }
+
+    fn warn_line(message: &str) -> String {
+        format!("t  WARN uc_intg_appletv::device::actor: {message}\n")
+    }
+
+    #[test]
+    fn one_password_error_checks_the_count_the_case_and_the_levels() {
+        let check = |raw: &str, case| one_password_error(&log_of(raw), case).map_err(|e| e.msg);
+        let join = warn_line("[ATV] MRP did not connect: x. y");
+        let needed = "[ATV] AirPlay password needed. Set it in the setup. No more tries until a \
+                      Remote asks for the device";
+        let joined_form = format!("{join}{}", line(needed));
+        assert_eq!(
+            Ok("the warning of the failed MRP join and one info line"),
+            check(&joined_form, PASSWORD_NEEDED)
+        );
+        let alone = "[ATV] MRP not connected, AirPlay password not accepted: x. y. Enter it \
+                     again in the setup. No more tries until then";
+        assert_eq!(
+            Ok("one warning, outside the MRP join"),
+            check(&warn_line(alone), PASSWORD_NOT_ACCEPTED)
+        );
+        assert!(check("", PASSWORD_NEEDED).is_err(), "no line");
+        assert!(
+            check(&joined_form, PASSWORD_NOT_ACCEPTED).is_err(),
+            "another case"
+        );
+        assert!(
+            check(&format!("{joined_form}{joined_form}"), PASSWORD_NEEDED).is_err(),
+            "two errors"
+        );
+        assert!(
+            check(&line(needed), PASSWORD_NEEDED).is_err(),
+            "no warning of the failed join"
+        );
+        assert!(
+            check(&format!("{join}{}", warn_line(needed)), PASSWORD_NEEDED).is_err(),
+            "the info line at WARN"
+        );
+        assert!(
+            check(&line(alone), PASSWORD_NOT_ACCEPTED).is_err(),
+            "the warning at INFO"
+        );
+        let locked = "[ATV] the Apple TV locked the AirPlay password check after wrong \
+                      passwords. Enter the password again in the setup later. No more tries \
+                      until then";
+        assert!(
+            check(&format!("{join}{}", line(locked)), PASSWORD_NOT_ACCEPTED).is_err(),
+            "a locked check"
+        );
+    }
+
+    #[test]
+    fn the_refused_lines_are_lines_of_a_sent_password() {
+        let has = |message: &str| log_of(&line(message)).has_any(&REFUSED_LINES);
+        assert!(has("[ATV] AirPlay password not accepted. Enter it again"));
+        assert!(has(
+            "[ATV] MRP not connected, the Apple TV locked the AirPlay password check after x"
+        ));
+        assert!(has("wrong AirPlay password 1 of 3, pairing again: x"));
+        // This connect sent no password.
+        assert!(!has("[ATV] AirPlay password needed. Set it in the setup"));
+        assert!(!has("[ATV] MRP did not connect: x"));
+    }
+
+    #[test]
+    fn the_password_kinds_do_not_show_the_password() {
+        let text = password_kinds("Blåbär & grädde 100%");
+        assert!(!text.contains("Blåbär"), "{text}");
+        assert!(
+            text.ends_with(
+                "letters outside ASCII: yes, a space: yes, other characters that are no letters \
+                 or digits: yes"
+            ),
+            "{text}"
+        );
+        assert!(password_kinds("abc123").ends_with(
+            "letters outside ASCII: no, a space: no, other characters that are no letters \
+                 or digits: no"
+        ));
+    }
+
+    #[test]
+    fn with_cleanup_keeps_the_check_error_first() {
+        let text = |check: Check| check.map_err(|e| e.msg);
+        assert_eq!(
+            Ok("a".to_owned()),
+            text(with_cleanup(Ok("a".into()), Ok(())))
+        );
+        assert_eq!(
+            Err("after".to_owned()),
+            text(with_cleanup(Ok("a".into()), Err(Fail::new("after"))))
+        );
+        assert_eq!(
+            Err("check; after".to_owned()),
+            text(with_cleanup(
+                Err(Fail::new("check")),
+                Err(Fail::new("after"))
+            ))
+        );
+        let skipped = with_cleanup(Err(Fail::skip("skip")), Ok(()));
+        assert!(skipped.is_err_and(|e| e.skip));
+    }
+
+    /// The texts that name the environment variable have the name of [`PASSWORD_VAR`].
+    #[test]
+    fn the_start_texts_name_the_variable_and_the_lock() {
+        assert!(SETTING_START.contains(PASSWORD_VAR));
+        assert!(WRONG_PASSWORD_START.contains("locks its password check after 7"));
+        assert!(WRONG_PASSWORD_START.contains("1 wrong password"));
+        assert!(WRONG_PASSWORD_START.contains("or 2 when"));
     }
 
     #[test]
@@ -10711,6 +11615,15 @@ mod tests {
             include_str!("../../../src/driver/link.rs"),
         );
         let main = ("src/main.rs", include_str!("../../../src/main.rs"));
+        let setup = (
+            "src/setup/mod.rs",
+            include_str!("../../../src/setup/mod.rs"),
+        );
+        let pages = (
+            "src/setup/pages.rs",
+            include_str!("../../../src/setup/pages.rs"),
+        );
+        let secret_name = PAIRING_WRONG_PASSWORD.strip_prefix("wrong ").unwrap();
         // The command ids come from the Remote.
         let send_cmd = |t: &str| t.replacen("send_cmd", "{name}", 1);
         let select = |t: &str| t.replacen("select_option", "{name}", 1);
@@ -10983,6 +11896,60 @@ mod tests {
                 "MOVED_LINE",
                 format!("error!(\"{{msg}}. {MOVED_LINE} {{}}\", bad.display())"),
                 config_store,
+            ),
+            (
+                "PASSWORD_FIELD",
+                format!("pub const PASSWORD: &str = \"{PASSWORD_FIELD}\";"),
+                pages,
+            ),
+            ("PASSWORD_ASKED", format!("\"{PASSWORD_ASKED}\";"), pages),
+            (
+                "WRONG_PASSWORD_TEXT",
+                format!("\"{WRONG_PASSWORD_TEXT}\";"),
+                setup,
+            ),
+            (
+                "PASSWORD_MARK",
+                format!("const PASSWORD_NEEDED: &str = \"{PASSWORD_MARK}\";"),
+                setup,
+            ),
+            ("PASSWORD_NEEDED", format!("\"{PASSWORD_NEEDED}\","), actor),
+            (
+                "PASSWORD_NOT_ACCEPTED",
+                format!("\"{PASSWORD_NOT_ACCEPTED}\","),
+                actor,
+            ),
+            (
+                "PASSWORD_LOCKED",
+                format!("\"{PASSWORD_LOCKED} after wrong passwords\","),
+                actor,
+            ),
+            (
+                "MRP_NOT_CONNECTED",
+                format!("\"[{{name}}{MRP_NOT_CONNECTED}{{case}}: {{e}}. {{}}. {{advice}}\","),
+                actor,
+            ),
+            (
+                "MRP_JOIN_FAILED",
+                format!("\"[{{}}{MRP_JOIN_FAILED}{{e}}. {{}}\","),
+                actor,
+            ),
+            // The name of the secret in the line comes from `Secret::name`, and the checks
+            // look for `1 of 3`.
+            (
+                "PAIRING_WRONG_PASSWORD",
+                "\"wrong {} {wrong} of {MAX_WRONG_PINS}, pairing again: {e}\",".to_owned(),
+                setup,
+            ),
+            (
+                "PAIRING_WRONG_PASSWORD",
+                format!("Self::Password => \"{secret_name}\","),
+                setup,
+            ),
+            (
+                "PAIRING_WRONG_PASSWORD",
+                "const MAX_WRONG_PINS: usize = 3;".to_owned(),
+                setup,
             ),
         ];
         texts.extend(

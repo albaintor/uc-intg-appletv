@@ -21,14 +21,15 @@ use tokio::net::TcpStream;
 use tokio::process::{Child, Command};
 use tokio::time::sleep;
 
-/// A byte position in the driver log. Outside the driver module, only [`Driver::log_len`] and
-/// [`Driver::log_start`] make one, so a line index cannot be used as a mark.
+/// A byte position in the driver log. Outside the driver module, only [`Driver::log_len`],
+/// [`Driver::log_start`] and [`LogMark::START`] give one, so a line index cannot be used as a
+/// mark.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct LogMark(u64);
 
 impl LogMark {
     /// The start of the log.
-    const START: Self = Self(0);
+    pub const START: Self = Self(0);
 
     /// A mark at byte `at`.
     #[cfg(test)]
@@ -129,8 +130,9 @@ impl Driver {
     }
 
     /// The command that starts the driver, without its output. The child gets the environment
-    /// of the tool, but not `UC_LOG_LEVEL`. It has no input, is killed when it is dropped and, on
-    /// unix, has its own process group.
+    /// of the tool, but not `UC_LOG_LEVEL` and not the AirPlay password of
+    /// [`PASSWORD_VAR`](crate::oracle::PASSWORD_VAR). It has no input, is killed when it is
+    /// dropped and, on unix, has its own process group.
     fn command(&self, rust_log: RustLog) -> Command {
         let mut command = Command::new(&self.bin);
         command
@@ -141,7 +143,9 @@ impl Driver {
             .env("UC_INTEGRATION_HTTP_PORT", self.port.to_string())
             .env("UC_DISABLE_MDNS_PUBLISH", "true")
             // The checks set the log level through the setup and `RUST_LOG` only.
-            .env_remove("UC_LOG_LEVEL");
+            .env_remove("UC_LOG_LEVEL")
+            // The driver gets the password only through the setup or its `config.json`.
+            .env_remove(crate::oracle::PASSWORD_VAR);
         match rust_log {
             RustLog::Set => command.env(
                 "RUST_LOG",

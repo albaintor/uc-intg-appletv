@@ -30,7 +30,68 @@ show again with an error. Then the run asks for the new PIN that the Apple TV sh
 the PIN that the Apple TV shows, but sends a wrong one. Then it asks what the Apple TV shows, and
 starts a new pairing at once, again each second while the Apple TV refuses it, for up to 120 s.
 It asks for the new PIN and sends it. The new pairing replaces the file of `--credentials`. The
-results go to `test-results/pin-retry-<time>.txt`.
+results go to `test-results/pin-retry-<time>.txt`. For an Apple TV that announces
+`Require Password`, it starts no pairing and ends with a text.
+
+## AirPlay password
+
+An Apple TV with `Require Password` on in its AirPlay settings shows no PIN: a pairing ends with
+its AirPlay password. The tool reads the password from the environment variable
+`AIRPLAY_PASSWORD` and never writes it to the terminal, a log or the results file. The driver
+does not get the variable. Use a password that is not a common word: the tool searches its logs
+for it.
+
+The Apple TV locks its password check after 7 wrong passwords and shows nothing on its screen. So
+the tool has guards:
+
+- Only `--wrong-password` sends a wrong password on purpose. It needs `pair-driver` or
+  `--only airplay_password`.
+- After the first password error of the second connection, the second connection makes no MRP
+  connect anymore in that run and uses Companion only. The tool prints a text that names
+  `AIRPLAY_PASSWORD`.
+- After each check, the tool reads the driver log. A line of a password that the Apple TV did
+  not accept, of a locked password check, or of a wrong password in a pairing stops the run: no
+  other check starts, the report gets a `STOP` line, and the run counts as failed. The end steps
+  `restore_power` and `log` still run. The tool also does not start the driver again after such
+  a line. So a wrong or old password in `AIRPLAY_PASSWORD` or in the pairing file costs at most 3
+  wrong passwords in one run: 1 of the second connection, and 1 or 2 of the driver.
+- In a run with `AIRPLAY_PASSWORD` set, the tool searches the driver log, `sim.log` and the
+  results for the password and for the wrong password of `--wrong-password`. The report gets a
+  `password_search` line. A found password fails the run, and it is replaced with `***` in the
+  results file.
+
+What the commands do with the password:
+
+- `pair` ends its pairing with the password of `AIRPLAY_PASSWORD` when the Apple TV announces
+  `Require Password`, and with the PIN from the terminal when not. Without the variable it
+  starts no pairing. A password that the Apple TV does not accept is 1 wrong password.
+- `pair-driver` and `wrong_creds` answer the password page, which the driver shows in place of
+  the PIN page, with the password of `AIRPLAY_PASSWORD`. Without the variable they abort the
+  setup and send nothing. When the password page shows again, the Apple TV did not accept the
+  password: they abort the setup and send no other password.
+- `pair-driver --wrong-pin` aborts the setup and sends nothing when the password page shows.
+- `pair-driver --wrong-password` sends one wrong password first. The password page must show
+  again with `The Apple TV did not accept the AirPlay password.`, and the driver log must have
+  `wrong AirPlay password 1 of 3`. The tool prints that line, which has the error of the Apple
+  TV. Then it sends the password of `AIRPLAY_PASSWORD`. When the Apple TV does not accept that
+  one either, it aborts the setup and sends no third password. When the PIN page shows, it
+  aborts the setup and sends nothing.
+
+The device test, in this order. Set `AIRPLAY_PASSWORD` to the AirPlay password of the Apple TV
+in the terminal first, in a way that keeps it out of the shell history. Turn `Require Password`
+on for the first five commands.
+
+```shell
+cargo run --manifest-path tools/remote-sim/Cargo.toml -- pair 192.168.1.20 # Only without a valid pairing of the second connection. No PIN is asked. Watch for "Saved the pairing". Sends 0 wrong passwords
+cargo run --manifest-path tools/remote-sim/Cargo.toml -- pair-driver 192.168.1.20 # No PIN is asked: the password page is answered. Watch for "Saved the driver pairing". Sends 0 wrong passwords
+cargo run --manifest-path tools/remote-sim/Cargo.toml -- 192.168.1.20 --only airplay_password # Watch for PASS airplay_password with "MRP connects" and PASS password_search. Sends 0 wrong passwords
+cargo run --manifest-path tools/remote-sim/Cargo.toml -- 192.168.1.20 --only airplay_password --wrong-password # Watch for PASS airplay_password with "the remove page marks the device". The driver sends 1 or 2 wrong passwords
+cargo run --manifest-path tools/remote-sim/Cargo.toml -- pair-driver 192.168.1.20 --wrong-password # Watch for the line "wrong AirPlay password 1 of 3" with the error, then "Saved the driver pairing". Sends 1 wrong password
+cargo run --manifest-path tools/remote-sim/Cargo.toml -- 192.168.1.20 --only airplay_password_setting # Start with Require Password off. Change the setting only on a cue. Watch for PASS with notes 1 to 8. Sends 0 wrong passwords
+```
+
+These counts hold only when `AIRPLAY_PASSWORD` has the password of the Apple TV. Each pairing
+command adds a paired device on the Apple TV.
 
 Before each run and before `pair-driver`, remote-sim builds the driver with
 `cargo build --locked` (the dev profile) and starts the binary that cargo names. This also works
@@ -207,6 +268,47 @@ Some checks in detail:
   page marks the device with `Pair again`. Then it pairs the device again through
   `Pair a device again`: type the PIN that the Apple TV shows. The device must connect with the
   same entities. After a failure it sets the file back. It runs only with `--only wrong_creds`.
+  When the driver shows the password page in place of the PIN page, it sends the password of
+  `AIRPLAY_PASSWORD`, see [AirPlay password](#airplay-password).
+- `airplay_password` starts the driver with the password of `AIRPLAY_PASSWORD` in its copy of
+  `config.json`: MRP must connect, and the driver must log no password line. It makes no
+  pairing. Only with `--wrong-password`, and only after that step passed, it starts the driver
+  with a wrong password in that copy. The driver sends 1 wrong password, or 2 when one connect
+  sends it twice; the start text names both numbers and the lock after 7. Then the driver must
+  log one password error with `AirPlay password not accepted`: one line at WARN, or in the MRP
+  join the WARN line `MRP did not connect` and one line at INFO. The media player must stay
+  available, and the remove page must mark the device with `AirPlay password needed`. Then it
+  sends a standby and a wake of the Remote: the driver must connect without MRP and log no new
+  password line, and the mark must stay. At the end, also after a failure, it sets the file
+  back. It logs each action with its time, skips without `AIRPLAY_PASSWORD` and runs only with
+  `--only airplay_password`.
+- `airplay_password_setting` checks that the driver follows the `Require Password` setting. It
+  lets the driver connect without a password while the Apple TV requires one, and its start
+  text says so. A person changes the setting on the Apple TV, only on a cue of the tool, because
+  no command can do it. The tool sends each standby and wake of the Remote and each setup step
+  itself, and logs each action with its time. It starts the driver with a copy of `config.json`
+  without the password and sets the file back at the end, also after a failure. The second
+  connection uses Companion only from the start of this check to the end of the run. It sends no
+  wrong password when the Apple TV gets the password of `AIRPLAY_PASSWORD` at each cue. The
+  steps, each with a note in the result:
+  1. Cue: the setting is off. The driver starts without a stored password: MRP must connect, and
+     the device has no mark.
+  2. Cue: turn the setting on, with the password of `AIRPLAY_PASSWORD`. The note says whether
+     the open MRP connection stayed.
+  3. A standby and a wake: the driver must log one line of a needed password
+     (`AirPlay password needed`), stay connected without MRP, and the remove page must mark the
+     device.
+  4. Cue: turn the setting off. A standby and a wake: MRP must connect, and the mark must end.
+  5. Cue: turn the setting on again, with the same password. A standby and a wake: as step 3.
+  6. The tool stores the password with `Configure a device`: the page must have the password
+     field and `The Apple TV asks for an AirPlay password.`, MRP must connect at once, and the
+     mark must end.
+  7. Cue: turn the setting off. The note says whether the open MRP connection stayed.
+  8. A standby and a wake: MRP must connect again with the password stored.
+
+  A note also says which kinds of characters the password has, not the password. It skips
+  without a terminal or without `AIRPLAY_PASSWORD`, and runs only with
+  `--only airplay_password_setting`. After a failure, check the setting on the Apple TV by hand.
 - `key_up_awake` sends a lone key up of Menu and of Home over the second connection, with Music
   paused and on the Home Screen. After each one it asks whether the screen stayed the same. It
   runs only with `--only key_up_awake`.
@@ -280,6 +382,7 @@ Some checks ask on the terminal:
 - Whether an app opened after each launch (`launch_unlisted`).
 - For the commands of `channel_fields`.
 - For the PIN that the Apple TV shows (`wrong_creds`).
+- To turn `Require Password` on or off on the Apple TV (`airplay_password_setting`).
 
 The prompt says what each key does. For the Siri question, s + Enter does not wait for the answer.
 The results file has the questions and the answers.
@@ -401,7 +504,8 @@ could not start the run.
 `RUST_LOG=ratv::mrp=trace`. The checks read debug lines of the driver, so a `RUST_LOG` must keep
 `uc_intg_appletv` at debug or trace. Only `debug_log` starts the driver without `RUST_LOG`.
 
-The driver gets the environment of the tool, but not `UC_LOG_LEVEL`. With `UC_PRESS_AND_HOLD=1`,
+The driver gets the environment of the tool, but not `UC_LOG_LEVEL` and not `AIRPLAY_PASSWORD`.
+With `UC_PRESS_AND_HOLD=1`,
 the driver has press-and-hold on: `remote_commands` then expects that `stop_send` stops a run,
 and it also holds a key.
 
