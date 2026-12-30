@@ -487,7 +487,9 @@ password check after 7. The approval of a repeated run names the count so far.
     `--only airplay_password` after it covered the other kind: the maintainer set a password
     with `å`, `ö`, a space and special characters on the Apple TV (the maintainer states the
     kinds; this check does not report them), and MRP connected with it, 101 ms after the driver
-    start. The on and off steps were not run again with that password
+    start. A later full run of the on and off steps also passed, notes 1 to 8, with a password
+    that has letters outside ASCII, and no space and no special characters, as the note of the
+    tool reports
   - Six runs before it failed, each by a mistake in the test setup, not by the driver. In three,
     the Apple TV had another password than `AIRPLAY_PASSWORD` when step 6 stored it: the driver
     logged `AirPlay password not accepted`, marked the device and made no other try. In three,
