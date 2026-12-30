@@ -13,6 +13,7 @@ Contents:
 - [Compared to the built-in Apple TV integration](#compared-to-the-built-in-apple-tv-integration)
 - [Requirements](#requirements)
 - [Install on the Remote](#install-on-the-remote)
+  - [AirPlay password](#airplay-password)
   - [Update](#update)
 - [Setup options](#setup-options)
 - [Run on a computer](#run-on-a-computer)
@@ -103,7 +104,10 @@ from one integration to the other.
 3. Start the setup of _Apple TV (Rust)_. On the first page, leave _Advanced setup_ off.
 4. The setup searches the network. When it finds nothing, a page says so: check the
    [requirements](#requirements) and choose _Next_ to search again.
-5. Choose the Apple TV and enter the PIN that the TV shows.
+5. Choose the Apple TV and enter the PIN that the TV shows. When the Apple TV announces that
+   _Require Password_ is on in its AirPlay settings, it shows no PIN: the page
+   _AirPlay password_ shows in place of the PIN page. Enter the AirPlay password of the Apple TV
+   there. See [AirPlay password](#airplay-password).
 6. Set the options of the Apple TV. See [Setup options](#setup-options).
 
 Start the setup again to add, remove or configure a device, or to reset the configuration.
@@ -118,6 +122,26 @@ page to see it.
 A first setup replaces the configured devices when it pairs an Apple TV or restores a backup. A
 setup that is canceled keeps them. The devices are listed in the order in which they were added.
 
+### AirPlay password
+
+An Apple TV with _Require Password_ on in its AirPlay settings asks for the AirPlay password each
+time the driver connects for the media info. Without the right password, the keys, the power
+commands and the apps work. The artist, the album, the volume state and the outputs are missing,
+and seek, stop, shuffle and repeat do nothing.
+
+- A pairing shows the page _AirPlay password_ in place of the PIN page when the Apple TV
+  announces the setting. The Apple TV shows no PIN then. The driver stores the password with the
+  device.
+- The password has 1 to 255 characters. It is used as entered, also with a space at the end.
+- When the Apple TV does not accept the password, the page shows again. The third password that
+  the Apple TV does not accept ends the setup.
+- _Pair a device again_ asks for the password each time, also when one is stored.
+- _Configure a device_ has the field _AirPlay password_ to enter the password later, or again.
+  See [Setup options](#setup-options).
+- When the Apple TV asks for a password that the driver does not have, or does not accept the
+  stored one, the list of devices in the setup shows the device with `!` and
+  _AirPlay password needed_. See [Troubleshooting](#troubleshooting).
+
 ### Update
 
 Install the new version the same way: _Install custom_ with the new file. Or use the
@@ -131,7 +155,8 @@ volume, mute, shuffle and repeat features of the media player change while the d
 
 ## Setup options
 
-For each Apple TV, on the page after the PIN and in _Configure a device_:
+For each Apple TV, on the page after the PIN or the AirPlay password and in
+_Configure a device_:
 
 - _Change volume on all connected devices_ is on by default. While the media player shows the
   volume slider, the slider then changes all AirPlay outputs that play with the Apple TV, and the
@@ -155,12 +180,18 @@ find the Apple TV. When the Apple TV has another address, or when you choose ano
 _Apple TV on the network_, the driver uses the address that the search found. A link to another
 Apple TV always ends the entered address.
 
-_Configure a device_ has one more field:
+_Configure a device_ has two more fields:
 
 - _Apple TV on the network_ links the configured device to an Apple TV that the search found.
   _Not in the list: no change_ keeps the link. It is shown when the Apple TV of the device is
   not in the list. After a tvOS update, choose the Apple TV in the list.
   When the search finds no Apple TV that can be linked, the field is not shown.
+- _AirPlay password_ stores the AirPlay password of the Apple TV. Leave it empty to keep the
+  stored password. The field is shown when the search found the Apple TV and it announces that
+  _Require Password_ is on, when the device is marked with _AirPlay password needed_, or when a
+  password is stored. The setup does not check the password. A connected device that a Remote
+  uses tries it at once, another device at its next connect. See
+  [AirPlay password](#airplay-password).
 
 For the driver, with _Change the log level_ when you run the setup again with _Advanced setup_:
 
@@ -246,7 +277,8 @@ sends a held button as repeated commands. It is not checked yet that a Remote se
 button of the media player. A value other than `1`, `true`, `0`, `false` or an empty value keeps
 press-and-hold off, and the driver logs a warning.
 
-`config.json` contains the pairing keys. On Linux and macOS, only the owner can read it.
+`config.json` contains the pairing keys and the AirPlay passwords, as plain text. On Linux and
+macOS, only the owner can read it.
 The folder also holds `log_level.json` (a log level that was chosen in the setup). The cache files
 of the devices are in `UC_DATA_HOME`, and the images in its folder `artwork`. At the start, the
 driver moves cache files of earlier versions from `UC_CONFIG_HOME` to `UC_DATA_HOME`. The images
@@ -259,15 +291,17 @@ The time is in UTC, for example `20261219T101500Z`. Only the newest 3 of these f
 driver then starts without devices. A device whose key an earlier device has is skipped. Another
 value of a device that cannot be used, for example an unknown _Siri protocol_ from a newer version,
 takes its default with a warning in the log. A name that cannot be used is replaced by the
-identifier. A known identifier that cannot be used is dropped. Fields that the driver does not know
-are kept.
+identifier. A known identifier that cannot be used is dropped. An AirPlay password that cannot be
+used (not a text, empty, or longer than 255 characters) is dropped with a warning in the log.
+Fields that the driver does not know are kept.
 A `log_level.json` that cannot be read is ignored with a warning in the log. A `settings.json`
 from an earlier version is not used and can be deleted.
 
 Without `UC_INTEGRATION_WEBSOCKET_TOKEN`, the driver does not check who connects. Each client that
 can reach the WebSocket port can send commands, run the setup and read the backup with the pairing
-keys. Set the token, and still run the driver only on a network that you trust: the connection is
-not encrypted, so others on the network can read the token, the commands and the backup.
+keys and the AirPlay passwords. Set the token, and still run the driver only on a network that
+you trust: the connection is not encrypted, so others on the network can read the token, the
+commands, the backup and an AirPlay password that is entered in the setup.
 
 ### Docker
 
@@ -361,6 +395,25 @@ docker run -d --name uc-intg-appletv --network host \
   TV that is already configured is not shown.
 - **The pairing does not work**: in the AirPlay settings of the Apple TV, set _Allow Access_ to
   _Anyone on the Same Network_.
+- **The Apple TV shows no PIN**: _Require Password_ is on in the AirPlay settings of the Apple
+  TV. Start the setup again: it then asks for the AirPlay password in place of the PIN. Or turn
+  the setting off for the pairing.
+- **No artist, album, volume or outputs, and _Require Password_ is on**: the Apple TV asks for
+  the AirPlay password, and the driver has none or the Apple TV does not accept the stored one.
+  The list of devices in the setup shows the device with `!` and _AirPlay password needed_.
+  Run the setup again and use _Configure a device_. The page of the device shows
+  _The Apple TV asks for an AirPlay password._ Enter the password in the field
+  _AirPlay password_. With only one configured device, the setup shows no list of devices; the
+  page of the device still shows the text.
+  - The Apple TV locks its password check after 7 wrong passwords. It shows nothing on its
+    screen. How long the lock lasts is not known.
+  - The driver does not try a stored password again that the Apple TV did not accept. It tries
+    again when the password is entered again in _Configure a device_ (also the same one), when
+    the device is paired again or gets another address in the setup, or when the driver starts
+    again.
+  - So enter the password again after it was changed on the Apple TV, after the setting was
+    turned off and on, and after a lock has ended.
+  - A device without a stored password tries again when a Remote wakes.
 - **The Apple TV is not found after a tvOS update**: run the setup again, use
   _Configure a device_ and choose it in _Apple TV on the network_. The entity ids stay the same.
 - **Siri does nothing**: Siri must be on in Settings > General > Siri on the Apple TV. Keep
@@ -387,8 +440,9 @@ _Trace for this driver only_. A chosen level overrides `UC_LOG_LEVEL` and `RUST_
 
 With a `RUST_LOG` that has the trace level for `tungstenite`, for example
 `RUST_LOG=info,tungstenite=trace`, the WebSocket library logs every message between the Remote
-and the driver in full. Such a log holds the values of a setup, the PIN and the data of a backup:
-do not share it. No level of the list and no `UC_LOG_LEVEL` logs these messages.
+and the driver in full. Such a log holds the values of a setup, the PIN, the AirPlay password and
+the data of a backup: do not share it. No level of the list and no `UC_LOG_LEVEL` logs these
+messages.
 
 [Log format](#log-format) explains the log lines.
 
@@ -403,10 +457,10 @@ or on the next page of a new setup. Paste the text. It replaces all configured d
 list removes all devices. The options of each Apple TV are in the backup, the log level is
 not. A backup of an earlier version cannot be restored: make a new backup after the update.
 
-The backup contains the pairing keys of the Apple TV devices. Do not share it. The driver never
-writes the backup data to the log, but a `RUST_LOG` with the trace level for `tungstenite` does,
-see [Debug log](#debug-log). The messages of `UC_API_MSG_TRACING` show the backup data and the PIN
-as `***`.
+The backup contains the pairing keys and the AirPlay passwords of the Apple TV devices. Do not
+share it. The driver never writes the backup data or an AirPlay password to the log, but a
+`RUST_LOG` with the trace level for `tungstenite` does, see [Debug log](#debug-log). The messages
+of `UC_API_MSG_TRACING` show the backup data, the PIN and the AirPlay password as `***`.
 
 ## Details
 

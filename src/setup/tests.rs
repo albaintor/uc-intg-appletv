@@ -3,9 +3,9 @@
 
 use super::*;
 use crate::config_store::open_devices;
-use crate::config_store::tests::{device, test_dir, with_unknown};
+use crate::config_store::tests::{device, password, test_dir, with_unknown};
 use crate::config_store::{SiriMode, UnknownFields};
-use crate::device::{DeviceStatus, local};
+use crate::device::{DeviceEvent, DeviceStatus, local};
 use crate::driver::manager::tests::{Actors, Running, fake_actors, other, past_the_limit};
 use crate::panics::RESTARTS;
 use crate::test_support::{until, until_async};
@@ -94,8 +94,17 @@ fn setup_errors_have_kind_and_text() {
             source: Box::new(make()),
         };
         for e in [make(), step] {
-            let error = setup_error(&e);
+            let error = setup_error(&e, Secret::Pin);
             assert_eq!(kind, error.kind(), "{e}");
+            assert_eq!(Some(&text), error.message(), "{e}");
+            // Only the text of a secret that was not accepted depends on the secret.
+            let error = setup_error(&e, Secret::Password);
+            assert_eq!(kind, error.kind(), "{e}");
+            let text = if e.is_auth() {
+                Text::en(t::WRONG_PASSWORD)
+            } else {
+                text.clone()
+            };
             assert_eq!(Some(&text), error.message(), "{e}");
         }
     }
@@ -347,6 +356,7 @@ fn found(id: &str, address: Option<IpAddr>, known_ids: &[&str]) -> Found {
         addresses: address.into_iter().collect(),
         endpoints: Endpoints::default(),
         known_ids: known_ids.iter().map(|k| (*k).to_owned()).collect(),
+        password_required: false,
     }
 }
 
@@ -699,6 +709,7 @@ fn matching_config_prefers_the_pairing_id() {
         addresses: Vec::new(),
         endpoints: Endpoints::default(),
         known_ids: vec![exact.pairing_id.clone(), "UUID-1".into()],
+        password_required: false,
     };
     let configs = [linked.clone(), other.clone(), exact.clone()];
     assert_eq!(Some(&exact), matching_config(configs.iter(), &found));
@@ -758,8 +769,9 @@ fn own_field_ids_have_no_library_prefix() {
     let cfg = device();
     let forms = [
         pages::pin("Living Room"),
+        pages::password("Living Room"),
         pages::device(&cfg, true),
-        pages::configure(&cfg, &[new_found()], true),
+        pages::configure(&cfg, &[new_found()], true, true),
     ];
     let library = format!("id: \"{PREFIX}");
     for form in forms {
@@ -816,6 +828,7 @@ mod props {
                 addresses,
                 endpoints: Endpoints::default(),
                 known_ids: Vec::new(),
+                password_required: false,
             })
     }
 
@@ -876,6 +889,8 @@ enum Pairing {
     Fail,
     /// Fails with an error that is not transient: the Apple TV allows no more tries.
     MaxTries,
+    /// Starts when the test notifies.
+    Gate(Arc<tokio::sync::Notify>),
 }
 
 /// Apple TVs for the flow, without a network.
@@ -891,13 +906,20 @@ struct FakeNetwork {
     /// search is dropped.
     pending_find: Mutex<Option<Arc<AtomicBool>>>,
     pairing: Mutex<Pairing>,
+    /// The number of scans.
+    scans: AtomicUsize,
+    /// The number of searches for a configured device.
+    finds: AtomicUsize,
     /// The number of started pairings.
     pairs: AtomicUsize,
     /// The PINs that were sent.
     pins: Mutex<Vec<String>>,
+    /// The AirPlay passwords that were sent in place of a PIN.
+    passwords: Mutex<Vec<AirplayPassword>>,
     /// Each end of a pairing fails.
     fail_finish: AtomicBool,
-    /// The number of ends of a pairing that fail next with a wrong PIN.
+    /// The number of ends of a pairing that fail next with a wrong PIN or a wrong AirPlay
+    /// password.
     wrong_pins: AtomicUsize,
     /// The number of starts of a pairing that the Apple TV refuses next for a short time.
     refusals: AtomicUsize,
@@ -922,6 +944,7 @@ impl Network for Arc<FakeNetwork> {
         &self,
         _: Option<IpAddr>,
     ) -> impl Future<Output = Result<Vec<Found>, ratv::Error>> + Send {
+        self.scans.fetch_add(1, Ordering::Relaxed);
         std::future::ready(if self.fail_scan.load(Ordering::Relaxed) {
             Err(ratv::Error::Timeout)
         } else {
@@ -930,6 +953,7 @@ impl Network for Arc<FakeNetwork> {
     }
 
     async fn find(&self, _: &DeviceConfig) -> Result<Option<Found>, ratv::Error> {
+        self.finds.fetch_add(1, Ordering::Relaxed);
         let pending = self.pending_find.lock().expect("lock").clone();
         if let Some(flag) = pending {
             let _flag = DropFlag(flag);
@@ -964,6 +988,10 @@ impl Network for Arc<FakeNetwork> {
             Pairing::MaxTries => Err(ratv::Error::Hap(ratv_hap::Error::Device(
                 ratv_hap::DeviceError::MaxTries,
             ))),
+            Pairing::Gate(gate) => {
+                gate.notified().await;
+                Ok(())
+            }
         }
     }
 
@@ -973,19 +1001,16 @@ impl Network for Arc<FakeNetwork> {
         pin: &str,
     ) -> impl Future<Output = Result<Credentials, ratv::Error>> + Send {
         self.pins.lock().expect("lock").push(pin.to_owned());
-        let wrong = self
-            .wrong_pins
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
-            .is_ok();
-        std::future::ready(if wrong {
-            Err(ratv::Error::Hap(ratv_hap::Error::Device(
-                ratv_hap::DeviceError::Authentication,
-            )))
-        } else if self.fail_finish.load(Ordering::Relaxed) {
-            Err(std::io::Error::from(std::io::ErrorKind::ConnectionReset).into())
-        } else {
-            Ok(new_credentials())
-        })
+        std::future::ready(self.finished())
+    }
+
+    fn finish_with_password(
+        &self,
+        (): (),
+        password: &AirplayPassword,
+    ) -> impl Future<Output = Result<Credentials, ratv::Error>> + Send {
+        self.passwords.lock().expect("lock").push(password.clone());
+        std::future::ready(self.finished())
     }
 
     fn pair_time_limit(&self) -> Duration {
@@ -1002,6 +1027,36 @@ impl Network for Arc<FakeNetwork> {
 
     fn pair_retry_limit(&self) -> Duration {
         SHORT_RETRY_LIMIT
+    }
+}
+
+impl FakeNetwork {
+    /// The result of the end of a pairing, with a PIN or with an AirPlay password. A wrong
+    /// secret is the pairing error of ratv for a wrong PIN.
+    fn finished(&self) -> Result<Credentials, ratv::Error> {
+        let wrong = self
+            .wrong_pins
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
+            .is_ok();
+        if wrong {
+            Err(ratv::Error::Hap(ratv_hap::Error::Device(
+                ratv_hap::DeviceError::Authentication,
+            )))
+        } else if self.fail_finish.load(Ordering::Relaxed) {
+            Err(std::io::Error::from(std::io::ErrorKind::ConnectionReset).into())
+        } else {
+            Ok(new_credentials())
+        }
+    }
+
+    /// The AirPlay passwords that were sent in place of a PIN.
+    fn sent_passwords(&self) -> Vec<AirplayPassword> {
+        self.passwords.lock().expect("lock").clone()
+    }
+
+    /// The number of ends of a pairing, with a PIN or with an AirPlay password.
+    fn finishes(&self) -> usize {
+        self.pins.lock().expect("lock").len() + self.passwords.lock().expect("lock").len()
     }
 }
 
@@ -1071,6 +1126,7 @@ fn new_found() -> Found {
         addresses: vec![IpAddr::from([192, 0, 2, 8])],
         endpoints: Endpoints::default(),
         known_ids: vec!["02:00:00:00:00:02".into()],
+        password_required: false,
     }
 }
 
@@ -1084,6 +1140,7 @@ fn found_again() -> Found {
         addresses: vec![IpAddr::from([192, 0, 2, 9])],
         endpoints: Endpoints::default(),
         known_ids: vec!["UUID-1".into(), "NEW-ID".into()],
+        password_required: false,
     }
 }
 
@@ -1291,6 +1348,7 @@ async fn a_first_setup_pairs_and_replaces_the_devices() {
             global_volume: false,
             siri_mode: SiriMode::Auto,
             play_pause_key: true,
+            airplay_password: None,
             unknown: UnknownFields::default(),
         };
         assert_eq!(vec![expected], setup.stored());
@@ -2471,7 +2529,7 @@ async fn backup_page_has_the_devices() {
         let backup = answer(&mut session, json!({ "uc.action": "backup" }), "Backup").await;
         assert_eq!(
             "To back up, copy the text in the field below and keep it safe: it holds the \
-             pairing keys.",
+             pairing keys and the AirPlay passwords.",
             field_value(&backup, "uc.info")["en"]
         );
         assert_eq!("Backup", field_label(&backup, "uc.config"));
@@ -2649,6 +2707,7 @@ async fn attention_marks_only_a_lost_pairing() {
         network: Arc::<FakeNetwork>::default(),
         store: open_devices(&dir).await.expect("open"),
         lost: lost.clone(),
+        passwords: PasswordMarks::default(),
         host: crate::driver::host::host().0,
     };
     let (cfg, den) = (device(), other());
@@ -2762,4 +2821,900 @@ async fn no_setup_event(remote: &mut TestRemote, time: Duration) {
         let message = message.expect("a message");
         assert_ne!("driver_setup_change", message["msg"], "{message}");
     }
+}
+
+/// The page that asks for the AirPlay password in place of the PIN.
+const PASSWORD_PAGE: &str = "AirPlay password";
+/// The text for a password that the Apple TV did not accept.
+const NOT_ACCEPTED: &str = "The Apple TV did not accept the AirPlay password.";
+/// The text for a password of more than 255 characters.
+const TOO_LONG: &str = "The AirPlay password is too long (255 characters at most).";
+/// A password with letters outside ASCII, special characters and a space at the end.
+const ENTERED: &str = "Blåbär & grädde 100% ";
+
+/// [`new_found`] that announces that it requires an AirPlay password.
+fn new_found_with_flag() -> Found {
+    Found {
+        password_required: true,
+        ..new_found()
+    }
+}
+
+/// [`found_again`] that announces that it requires an AirPlay password.
+fn found_again_with_flag() -> Found {
+    Found {
+        password_required: true,
+        ..found_again()
+    }
+}
+
+/// `text` as an AirPlay password.
+fn secret(text: &str) -> AirplayPassword {
+    AirplayPassword::from(text.to_owned())
+}
+
+/// [`device`] with the stored AirPlay password `text`.
+fn device_with_password(text: &str) -> DeviceConfig {
+    DeviceConfig {
+        airplay_password: password(text),
+        ..device()
+    }
+}
+
+/// A first setup up to the password page of the found Apple TV with the key `key`.
+async fn to_password_page(setup: &mut SetupSession<'_>, key: &str) -> SetupPage {
+    page(setup, CHOICE).await;
+    answer(setup, json!({ "uc.choice": key }), PASSWORD_PAGE).await
+}
+
+/// Chooses `action` in the menu and returns the next page, which must have the title.
+async fn menu_action(setup: &mut SetupSession<'_>, action: &str, title: &str) -> SetupPage {
+    page(setup, MENU).await;
+    answer(setup, json!({ "uc.action": action }), title).await
+}
+
+/// Answers the password page and returns the password page that shows again, after the
+/// [`CONNECTING`] page if it shows.
+async fn password_again(setup: &mut SetupSession<'_>, text: &str) -> SetupPage {
+    setup
+        .answer(json!({ "airplay_password": text }))
+        .await
+        .expect("answered");
+    match after_connect(setup).await {
+        SetupStep::Page(page) if page.title() == PASSWORD_PAGE => page,
+        step => panic!("no password page: {step:?}"),
+    }
+}
+
+/// Checks that the page has the AirPlay password field with the label: a password field without
+/// a pattern and without a value.
+fn assert_password_field(page: &SetupPage, label: &str) {
+    assert_eq!(label, field_label(page, "airplay_password"), "{page:?}");
+    let field = &page.field("airplay_password").expect("the field")["field"];
+    let password = &field["password"];
+    assert!(password.is_object(), "{field}");
+    assert_eq!(Value::Null, password["value"], "{field}");
+    assert_eq!(Value::Null, password["regex"], "{field}");
+}
+
+/// Marks the device with `key` as one that needs an AirPlay password, as its actor does.
+#[allow(clippy::future_not_send, reason = "the fake actors are in an `Rc`")]
+async fn mark_password(setup: &Setup, key: &str) {
+    {
+        let actors = setup.actors.borrow();
+        let actor = actors.iter().find(|a| *a.key == *key);
+        let actor = actor.expect("the actor");
+        actor.sink.send_event(DeviceEvent::PasswordNeeded(true));
+    }
+    until("the password mark", || {
+        setup.running.passwords.contains(key)
+    })
+    .await;
+}
+
+/// The messages that the actor of the first device got, after the manager handled the requests
+/// and the store changes of the setup.
+#[allow(clippy::future_not_send, reason = "the fake actors are in an `Rc`")]
+async fn actor_messages(setup: &Setup) -> Vec<String> {
+    // The manager handles a store change and a request before this read.
+    setup.running.reader.devices().await;
+    setup.actors.borrow_mut()[0].messages()
+}
+
+/// The options page of the one configured device `cfg`, in a new driver for the test `name`
+/// whose scan finds `found`. With `marked`, the device needs an AirPlay password.
+#[allow(clippy::future_not_send, reason = "the fake actors are in an `Rc`")]
+async fn configure_page(
+    name: &str,
+    cfg: &DeviceConfig,
+    found: Vec<Found>,
+    marked: bool,
+) -> SetupPage {
+    let setup = Setup::start(name, &[cfg], found).await;
+    if marked {
+        mark_password(&setup, &cfg.key).await;
+    }
+    let mut remote = setup.remote().await;
+    let mut session = start(&mut remote, true).await;
+    let options = menu_action(&mut session, CONFIGURE_DEVICE, OPTIONS).await;
+    session.abort().await.expect("abort");
+    options
+}
+
+/// Restores the backup `text` in an advanced setup, which must complete.
+async fn restore(remote: &mut TestRemote, text: &str) {
+    let mut session = start_expert(remote, true).await;
+    menu_action(&mut session, "restore", "Restore a backup").await;
+    let result = last(&mut session, json!({ "uc.config": text })).await;
+    assert_eq!(SetupResult::Completed, result);
+}
+
+/// A new Apple TV that announces that it requires an AirPlay password gets the password page
+/// after the page of the pairing start, and no PIN page. The pairing ends with the password, and
+/// the device is stored with it.
+#[tokio::test]
+async fn a_new_device_with_the_flag_gets_the_password_page() {
+    local(async {
+        let setup = Setup::start("password-new", &[], vec![new_found_with_flag()]).await;
+        // The pairing start waits, so that its page shows.
+        let gate = Arc::new(tokio::sync::Notify::new());
+        setup.set_pairing(Pairing::Gate(gate.clone()));
+        let mut remote = setup.remote().await;
+        let mut session = start(&mut remote, false).await;
+        page(&mut session, CHOICE).await;
+        let key = device_key(&new_found().id);
+        let connecting = answer(&mut session, json!({ "uc.choice": key }), CONNECTING).await;
+        assert!(connecting.is_confirmation(), "{connecting:?}");
+        gate.notify_one();
+        let asked = page(&mut session, PASSWORD_PAGE).await;
+        assert_eq!(["airplay_password"], asked.field_ids().as_slice());
+        assert_password_field(&asked, "Enter the AirPlay password of Bedroom");
+        answer(&mut session, json!({ "airplay_password": "tv-1" }), DEVICE).await;
+        assert_eq!(SetupResult::Completed, last(&mut session, json!({})).await);
+
+        assert_eq!(1, setup.network.pairs.load(Ordering::Relaxed));
+        assert_eq!(vec![secret("tv-1")], setup.network.sent_passwords());
+        assert_eq!(1, setup.network.finishes(), "no end with a PIN");
+        let stored = setup.stored();
+        assert_eq!(vec![key], setup.keys());
+        assert_eq!(password("tv-1"), stored[0].airplay_password);
+        assert_eq!(new_credentials(), stored[0].credentials);
+    })
+    .await;
+}
+
+/// A new Apple TV that does not announce it gets the PIN page and is stored without a password.
+#[tokio::test]
+async fn a_new_device_without_the_flag_gets_the_pin_page() {
+    local(async {
+        let setup = Setup::start("password-no-flag", &[], vec![new_found()]).await;
+        let mut remote = setup.remote().await;
+        let mut session = start(&mut remote, false).await;
+        // The page after the choice is the PIN page.
+        to_pin_page(&mut session, &device_key(&new_found().id)).await;
+        answer(&mut session, json!({ "pin": "1234" }), DEVICE).await;
+        assert_eq!(SetupResult::Completed, last(&mut session, json!({})).await);
+        assert_eq!(
+            Vec::<AirplayPassword>::new(),
+            setup.network.sent_passwords()
+        );
+        assert_eq!(1, setup.network.finishes());
+        assert_eq!(None, setup.stored()[0].airplay_password);
+    })
+    .await;
+}
+
+/// An empty or missing password shows the password page again. The pairing stays, and nothing
+/// is sent.
+#[tokio::test]
+async fn an_empty_or_missing_password_is_asked_again() {
+    local(async {
+        let setup = Setup::start("password-empty", &[], vec![new_found_with_flag()]).await;
+        let mut remote = setup.remote().await;
+        let mut session = start(&mut remote, false).await;
+        to_password_page(&mut session, &device_key(&new_found().id)).await;
+        for values in [json!({ "airplay_password": "" }), json!({})] {
+            let again = answer(&mut session, values.clone(), PASSWORD_PAGE).await;
+            assert_eq!(Some("INVALID_INPUT"), again.error(), "{values}");
+            assert_eq!(
+                Some("Enter the AirPlay password."),
+                again.error_message(),
+                "{values}"
+            );
+        }
+        assert_eq!(1, setup.network.pairs.load(Ordering::Relaxed));
+        assert_eq!(0, setup.network.finishes());
+        session.abort().await.expect("abort");
+        assert_eq!(Vec::<DeviceConfig>::new(), setup.stored());
+    })
+    .await;
+}
+
+/// The password is sent and stored as the user entered it, with letters outside ASCII, special
+/// characters and spaces at both ends.
+#[tokio::test]
+async fn a_password_is_used_as_entered() {
+    local(async {
+        let setup = Setup::start("password-as-entered", &[], vec![new_found_with_flag()]).await;
+        let mut remote = setup.remote().await;
+        let mut session = start(&mut remote, false).await;
+        to_password_page(&mut session, &device_key(&new_found().id)).await;
+        let entered = format!(" {ENTERED}");
+        answer(&mut session, json!({ "airplay_password": entered }), DEVICE).await;
+        assert_eq!(vec![secret(&entered)], setup.network.sent_passwords());
+        assert_eq!(SetupResult::Completed, last(&mut session, json!({})).await);
+        assert_eq!(password(&entered), setup.stored()[0].airplay_password);
+    })
+    .await;
+}
+
+/// A password of 256 characters shows the page again, on the password page and on the options
+/// page, and nothing is sent. A password of 255 characters outside ASCII is accepted.
+#[tokio::test]
+async fn a_password_of_256_characters_is_asked_again() {
+    local(async {
+        let (long, fits) = ("å".repeat(256), "å".repeat(255));
+
+        let setup = Setup::start("password-long", &[], vec![new_found_with_flag()]).await;
+        let mut remote = setup.remote().await;
+        let mut session = start(&mut remote, false).await;
+        to_password_page(&mut session, &device_key(&new_found().id)).await;
+        let values = json!({ "airplay_password": long });
+        let again = answer(&mut session, values, PASSWORD_PAGE).await;
+        assert_eq!(Some("INVALID_INPUT"), again.error());
+        assert_eq!(Some(TOO_LONG), again.error_message());
+        assert_eq!(1, setup.network.pairs.load(Ordering::Relaxed));
+        assert_eq!(0, setup.network.finishes());
+        answer(&mut session, json!({ "airplay_password": fits }), DEVICE).await;
+        assert_eq!(vec![secret(&fits)], setup.network.sent_passwords());
+        session.abort().await.expect("abort");
+
+        let cfg = device_with_password("old");
+        let setup = Setup::start("password-long-configure", &[&cfg], Vec::new()).await;
+        let mut remote = setup.remote().await;
+        let mut session = start(&mut remote, true).await;
+        menu_action(&mut session, CONFIGURE_DEVICE, OPTIONS).await;
+        let values = json!({ "airplay_password": long });
+        let again = answer(&mut session, values, OPTIONS).await;
+        assert_eq!(Some("INVALID_INPUT"), again.error());
+        assert_eq!(Some(TOO_LONG), again.error_message());
+        assert_eq!(vec![cfg.clone()], setup.stored());
+        let values = json!({ "airplay_password": fits });
+        assert_eq!(SetupResult::Completed, last(&mut session, values).await);
+        assert_eq!(password(&fits), setup.stored()[0].airplay_password);
+        assert_eq!(0, setup.network.pairs.load(Ordering::Relaxed));
+        assert_eq!(0, setup.network.finishes());
+    })
+    .await;
+}
+
+/// A password that the Apple TV does not accept starts a new pairing and shows the password
+/// page again with the text. The setup goes on with the next password.
+#[tokio::test]
+async fn a_wrong_password_asks_again_with_a_new_pairing() {
+    local(async {
+        let setup = Setup::start("password-wrong", &[], vec![new_found_with_flag()]).await;
+        setup.network.wrong_pins.store(1, Ordering::Relaxed);
+        let mut remote = setup.remote().await;
+        let mut session = start(&mut remote, false).await;
+        to_password_page(&mut session, &device_key(&new_found().id)).await;
+        assert_eq!(1, setup.network.pairs.load(Ordering::Relaxed));
+        let again = password_again(&mut session, "wrong").await;
+        assert_eq!(Some(NOT_ACCEPTED), again.error_message());
+        assert_eq!(2, setup.network.pairs.load(Ordering::Relaxed));
+        answer(&mut session, json!({ "airplay_password": "right" }), DEVICE).await;
+        assert_eq!(
+            vec![secret("wrong"), secret("right")],
+            setup.network.sent_passwords()
+        );
+        assert_eq!(SetupResult::Completed, last(&mut session, json!({})).await);
+        assert_eq!(password("right"), setup.stored()[0].airplay_password);
+    })
+    .await;
+}
+
+/// A start of the new pairing that the Apple TV refuses for a short time after a wrong password
+/// is tried again, as after a wrong PIN.
+#[tokio::test]
+async fn a_start_after_a_wrong_password_is_tried_again() {
+    local(async {
+        let setup = Setup::start("password-retry", &[], vec![new_found_with_flag()]).await;
+        setup.network.wrong_pins.store(1, Ordering::Relaxed);
+        let mut remote = setup.remote().await;
+        let mut session = start(&mut remote, false).await;
+        to_password_page(&mut session, &device_key(&new_found().id)).await;
+        // The Apple TV refuses the first two new starts.
+        setup.network.refusals.store(2, Ordering::Relaxed);
+        let again = password_again(&mut session, "wrong").await;
+        assert_eq!(Some(NOT_ACCEPTED), again.error_message());
+        assert_eq!(4, setup.network.pairs.load(Ordering::Relaxed));
+        answer(&mut session, json!({ "airplay_password": "right" }), DEVICE).await;
+        session.abort().await.expect("abort");
+    })
+    .await;
+}
+
+/// Another error than a wrong password ends the setup, also after a wrong password.
+#[tokio::test]
+async fn another_error_after_a_wrong_password_ends_the_setup() {
+    local(async {
+        let setup = Setup::start("password-other-error", &[], vec![new_found_with_flag()]).await;
+        setup.network.wrong_pins.store(1, Ordering::Relaxed);
+        setup.network.fail_finish.store(true, Ordering::Relaxed);
+        let mut remote = setup.remote().await;
+        let mut session = start(&mut remote, false).await;
+        to_password_page(&mut session, &device_key(&new_found().id)).await;
+        password_again(&mut session, "wrong").await;
+        let result = last(&mut session, json!({ "airplay_password": "next" })).await;
+        assert_eq!(SetupResult::Failed("CONNECTION_REFUSED".into()), result);
+        assert_eq!(2, setup.network.finishes());
+        assert_eq!(Vec::<DeviceConfig>::new(), setup.stored());
+    })
+    .await;
+}
+
+/// The last of [`MAX_WRONG_PINS`] wrong passwords ends the setup with the text of a password
+/// that the Apple TV did not accept. Nothing is stored.
+#[tokio::test]
+async fn the_third_wrong_password_ends_the_setup() {
+    use ucr_integration::setup::SetupErrorKind as K;
+    local(async {
+        assert_eq!(3, MAX_WRONG_PINS);
+        let setup = Setup::start("password-third", &[], vec![new_found_with_flag()]).await;
+        setup
+            .network
+            .wrong_pins
+            .store(usize::MAX, Ordering::Relaxed);
+        let mut remote = setup.remote().await;
+        let mut session = start(&mut remote, false).await;
+        to_password_page(&mut session, &device_key(&new_found().id)).await;
+        for _ in 1..MAX_WRONG_PINS {
+            let again = password_again(&mut session, "wrong").await;
+            assert_eq!(Some(NOT_ACCEPTED), again.error_message());
+        }
+        let result = last(&mut session, json!({ "airplay_password": "wrong" })).await;
+        assert_eq!(SetupResult::Failed("AUTHORIZATION_ERROR".into()), result);
+        assert_eq!(MAX_WRONG_PINS, setup.network.finishes());
+        assert_eq!(MAX_WRONG_PINS, setup.network.sent_passwords().len());
+        assert_eq!(MAX_WRONG_PINS, setup.network.pairs.load(Ordering::Relaxed));
+        assert_eq!(Vec::<DeviceConfig>::new(), setup.stored());
+    })
+    .await;
+
+    // The text of the error that ends the setup.
+    let wrong = ratv::Error::Hap(ratv_hap::Error::Device(
+        ratv_hap::DeviceError::Authentication,
+    ));
+    let error = setup_error(&wrong, Secret::Password);
+    assert_eq!(K::AuthorizationError, error.kind());
+    assert_eq!(Some(&Text::en(NOT_ACCEPTED)), error.message());
+}
+
+/// The password page has no value when it shows again, after a wrong password and after an
+/// empty one.
+#[tokio::test]
+async fn a_password_page_that_shows_again_has_no_value() {
+    local(async {
+        let setup = Setup::start("password-no-value", &[], vec![new_found_with_flag()]).await;
+        setup.network.wrong_pins.store(1, Ordering::Relaxed);
+        let mut remote = setup.remote().await;
+        let mut session = start(&mut remote, false).await;
+        to_password_page(&mut session, &device_key(&new_found().id)).await;
+        let label = "Enter the AirPlay password of Bedroom";
+        let again = password_again(&mut session, "wrong").await;
+        assert_password_field(&again, label);
+        let values = json!({ "airplay_password": "" });
+        let again = answer(&mut session, values, PASSWORD_PAGE).await;
+        assert_password_field(&again, label);
+        session.abort().await.expect("abort");
+    })
+    .await;
+}
+
+/// `Pair a device again` of an Apple TV that announces that it requires an AirPlay password
+/// asks for the password, with and without a stored one. The stored password is never sent,
+/// and the entered one is stored.
+#[tokio::test]
+async fn pair_again_with_the_flag_asks_for_the_password() {
+    local(async {
+        for (index, stored) in [None, password("old")].into_iter().enumerate() {
+            let cfg = DeviceConfig {
+                airplay_password: stored,
+                ..device()
+            };
+            let name = format!("password-pair-again-{index}");
+            let setup = Setup::start(&name, &[&cfg], Vec::new()).await;
+            *setup.network.again.lock().expect("lock") = Some(found_again_with_flag());
+            let mut remote = setup.remote().await;
+            let mut session = start_expert(&mut remote, true).await;
+            let asked = menu_action(&mut session, PAIR, PASSWORD_PAGE).await;
+            assert_password_field(&asked, "Enter the AirPlay password of Living Room");
+            assert_eq!(0, setup.network.finishes(), "{index}");
+            let values = json!({ "airplay_password": "new" });
+            assert_eq!(SetupResult::Completed, last(&mut session, values).await);
+            assert_eq!(vec![secret("new")], setup.network.sent_passwords());
+            assert_eq!(1, setup.network.finishes(), "{index}");
+            let expected = DeviceConfig {
+                known_ids: found_again().known_ids,
+                address: found_again().address,
+                credentials: new_credentials(),
+                airplay_password: password("new"),
+                ..cfg
+            };
+            assert_eq!(vec![expected], setup.stored(), "{index}");
+        }
+    })
+    .await;
+}
+
+/// A first setup that pairs the Apple TV of a configured device with a stored password asks
+/// for the password and stores the entered one.
+#[tokio::test]
+async fn a_new_pairing_of_a_configured_apple_tv_asks_for_the_password() {
+    local(async {
+        let cfg = device_with_password("old");
+        let found = vec![found_again_with_flag()];
+        let setup = Setup::start("password-first-again", &[&cfg], found).await;
+        let mut remote = setup.remote().await;
+        let mut session = start(&mut remote, false).await;
+        let asked = to_password_page(&mut session, &cfg.key).await;
+        assert_password_field(&asked, "Enter the AirPlay password of Living Room");
+        answer(&mut session, json!({ "airplay_password": "new" }), DEVICE).await;
+        assert_eq!(SetupResult::Completed, last(&mut session, json!({})).await);
+        assert_eq!(vec![secret("new")], setup.network.sent_passwords());
+        assert_eq!(1, setup.network.finishes());
+        let stored = setup.stored();
+        assert_eq!(vec![cfg.key], setup.keys());
+        assert_eq!(password("new"), stored[0].airplay_password);
+    })
+    .await;
+}
+
+/// A pairing of an Apple TV that does not announce it shows the PIN page, and the device keeps
+/// its stored password.
+#[tokio::test]
+async fn a_pairing_without_the_flag_keeps_the_stored_password() {
+    local(async {
+        let cfg = device_with_password("old");
+        let setup = Setup::start("password-kept", &[&cfg], Vec::new()).await;
+        *setup.network.again.lock().expect("lock") = Some(found_again());
+        let mut remote = setup.remote().await;
+        let mut session = start_expert(&mut remote, true).await;
+        menu_action(&mut session, PAIR, PIN).await;
+        let result = last(&mut session, json!({ "pin": "1234" })).await;
+        assert_eq!(SetupResult::Completed, result);
+        assert_eq!(
+            Vec::<AirplayPassword>::new(),
+            setup.network.sent_passwords()
+        );
+        let stored = setup.stored();
+        assert_eq!(new_credentials(), stored[0].credentials);
+        assert_eq!(password("old"), stored[0].airplay_password);
+    })
+    .await;
+}
+
+/// The PIN page has the text for an Apple TV that shows no PIN.
+#[tokio::test]
+async fn the_pin_page_has_the_text_for_no_pin() {
+    local(async {
+        let setup = Setup::start("pin-text", &[], vec![new_found()]).await;
+        let mut remote = setup.remote().await;
+        let mut session = start(&mut remote, false).await;
+        page(&mut session, CHOICE).await;
+        let key = device_key(&new_found().id);
+        let pin = answer(&mut session, json!({ "uc.choice": key }), PIN).await;
+        assert_eq!(["pin", "info"], pin.field_ids().as_slice());
+        assert_eq!(
+            "If the Apple TV shows no PIN, \"Require Password\" is on in its AirPlay settings. \
+             Start the setup again, or turn the setting off for the pairing.",
+            field_value(&pin, "info")["en"]
+        );
+        session.abort().await.expect("abort");
+    })
+    .await;
+}
+
+/// The options page has the password field when the found Apple TV of the device announces
+/// that it requires a password, when the device is marked, and when it has a stored password.
+/// The field never has a value.
+#[tokio::test]
+async fn configure_shows_the_field_for_each_reason() {
+    local(async {
+        let label = "AirPlay password";
+        let found = vec![found_again_with_flag()];
+        let announced = configure_page("password-field-flag", &device(), found, false).await;
+        assert_eq!(
+            ["device", "airplay_password", "global_volume"],
+            announced.field_ids().as_slice()
+        );
+        assert_password_field(&announced, label);
+
+        let marked = configure_page("password-field-mark", &device(), Vec::new(), true).await;
+        assert!(marked.field("device").is_none(), "{marked:?}");
+        assert_password_field(&marked, label);
+
+        let cfg = device_with_password("old");
+        let stored = configure_page("password-field-stored", &cfg, Vec::new(), false).await;
+        assert_eq!(
+            ["airplay_password", "global_volume"],
+            stored.field_ids().as_slice()
+        );
+        assert_password_field(&stored, label);
+    })
+    .await;
+}
+
+/// Without a reason, the options page has no password field: the Apple TV does not announce
+/// it or is not found, and the device has no mark and no stored password. Another Apple TV that
+/// announces it is no reason.
+#[tokio::test]
+async fn configure_without_a_reason_has_no_field() {
+    local(async {
+        let found = vec![found_again()];
+        let options = configure_page("password-no-field", &device(), found, false).await;
+        assert_eq!(["device", "global_volume"], options.field_ids().as_slice());
+
+        let options = configure_page("password-no-field-2", &device(), Vec::new(), false).await;
+        assert_eq!(["global_volume"], options.field_ids().as_slice());
+
+        let found = vec![new_found_with_flag()];
+        let options = configure_page("password-no-field-3", &device(), found, false).await;
+        assert_eq!(["device", "global_volume"], options.field_ids().as_slice());
+    })
+    .await;
+}
+
+/// The options page of a marked device says above the password field that the Apple TV asks
+/// for an AirPlay password. A device without the mark has no such text.
+#[tokio::test]
+async fn configure_shows_the_text_for_a_marked_device() {
+    local(async {
+        let marked = configure_page("password-text", &device(), Vec::new(), true).await;
+        assert_eq!(
+            ["info", "airplay_password", "global_volume"],
+            marked.field_ids().as_slice()
+        );
+        assert_eq!(
+            "The Apple TV asks for an AirPlay password.",
+            field_value(&marked, "info")["en"]
+        );
+
+        let cfg = device_with_password("old");
+        let plain = configure_page("password-no-text", &cfg, Vec::new(), false).await;
+        assert!(plain.field("info").is_none(), "{plain:?}");
+    })
+    .await;
+}
+
+/// An empty or missing password field on the options page keeps the stored password, and the
+/// other options are stored.
+#[tokio::test]
+async fn an_empty_configure_field_keeps_the_password() {
+    local(async {
+        let cfg = device_with_password("old");
+        let setup = Setup::start("password-kept-configure", &[&cfg], Vec::new()).await;
+        let mut remote = setup.remote().await;
+        for (values, volume) in [
+            (
+                json!({ "airplay_password": "", "global_volume": "false" }),
+                false,
+            ),
+            (json!({ "global_volume": "true" }), true),
+        ] {
+            let mut session = start(&mut remote, true).await;
+            menu_action(&mut session, CONFIGURE_DEVICE, OPTIONS).await;
+            assert_eq!(SetupResult::Completed, last(&mut session, values).await);
+            let expected = DeviceConfig {
+                global_volume: volume,
+                ..cfg.clone()
+            };
+            assert_eq!(vec![expected], setup.stored());
+        }
+    })
+    .await;
+}
+
+/// An empty password field is accepted when the Apple TV announces that it requires a password
+/// and none is stored: the other options are stored, and the device stays without a password.
+#[tokio::test]
+async fn an_empty_configure_field_is_accepted_when_announced_and_not_stored() {
+    local(async {
+        let cfg = device();
+        let found = vec![found_again_with_flag()];
+        let setup = Setup::start("password-not-required", &[&cfg], found).await;
+        let mut remote = setup.remote().await;
+        let mut session = start(&mut remote, true).await;
+        let options = menu_action(&mut session, CONFIGURE_DEVICE, OPTIONS).await;
+        assert!(options.field("airplay_password").is_some(), "{options:?}");
+        let values = json!({
+            "device": "UUID-1",
+            "airplay_password": "",
+            "global_volume": "false",
+        });
+        assert_eq!(SetupResult::Completed, last(&mut session, values).await);
+        let stored = setup.stored();
+        assert!(!stored[0].global_volume);
+        assert_eq!(None, stored[0].airplay_password);
+    })
+    .await;
+}
+
+/// A marked device without a stored password that is not found accepts an empty password field:
+/// the other options are stored, the mark stays, and nothing is sent to the actor for the
+/// password.
+#[tokio::test]
+async fn a_marked_device_that_is_not_found_accepts_an_empty_field() {
+    local(async {
+        let cfg = device();
+        let setup = Setup::start("password-marked-empty", &[&cfg], Vec::new()).await;
+        mark_password(&setup, &cfg.key).await;
+        let mut remote = setup.remote().await;
+        let mut session = start(&mut remote, true).await;
+        let options = menu_action(&mut session, CONFIGURE_DEVICE, OPTIONS).await;
+        assert!(options.field("airplay_password").is_some(), "{options:?}");
+        let values = json!({ "airplay_password": "", "global_volume": "false" });
+        assert_eq!(SetupResult::Completed, last(&mut session, values).await);
+        let stored = setup.stored();
+        assert!(!stored[0].global_volume);
+        assert_eq!(None, stored[0].airplay_password);
+        let messages = actor_messages(&setup).await;
+        assert!(
+            !messages.iter().any(|m| m == "PasswordStored"),
+            "{messages:?}"
+        );
+        assert!(setup.running.passwords.contains(&cfg.key));
+    })
+    .await;
+}
+
+/// A password of the options page is stored as the user entered it.
+#[tokio::test]
+async fn a_configure_password_is_stored_as_entered() {
+    local(async {
+        let cfg = device();
+        let found = vec![found_again_with_flag()];
+        let setup = Setup::start("password-configure-entered", &[&cfg], found).await;
+        let mut remote = setup.remote().await;
+        let mut session = start(&mut remote, true).await;
+        menu_action(&mut session, CONFIGURE_DEVICE, OPTIONS).await;
+        let entered = format!(" {ENTERED}");
+        let values = json!({ "device": "UUID-1", "airplay_password": entered });
+        assert_eq!(SetupResult::Completed, last(&mut session, values).await);
+        assert_eq!(password(&entered), setup.stored()[0].airplay_password);
+    })
+    .await;
+}
+
+/// A password of the options page is stored without a pairing and without a connect: the
+/// network gets only the scan.
+#[tokio::test]
+async fn configure_starts_no_pairing() {
+    local(async {
+        let cfg = device();
+        let found = vec![found_again_with_flag()];
+        let setup = Setup::start("password-configure-no-pairing", &[&cfg], found).await;
+        let mut remote = setup.remote().await;
+        let mut session = start(&mut remote, true).await;
+        menu_action(&mut session, CONFIGURE_DEVICE, OPTIONS).await;
+        let values = json!({ "device": "UUID-1", "airplay_password": "new" });
+        assert_eq!(SetupResult::Completed, last(&mut session, values).await);
+        assert_eq!(password("new"), setup.stored()[0].airplay_password);
+        let network = &setup.network;
+        assert_eq!(1, network.scans.load(Ordering::Relaxed));
+        assert_eq!(0, network.finds.load(Ordering::Relaxed));
+        assert_eq!(0, network.pairs.load(Ordering::Relaxed));
+        assert_eq!(0, network.finishes());
+    })
+    .await;
+}
+
+/// The stored password, entered again on the options page, changes nothing in the store. The
+/// setup tells the device manager, and the actor of the device gets `PasswordStored`.
+#[tokio::test]
+async fn the_stored_password_entered_again_sends_the_request() {
+    local(async {
+        let cfg = device_with_password(ENTERED);
+        let setup = Setup::start("password-again-request", &[&cfg], Vec::new()).await;
+        let mut remote = setup.remote().await;
+        let mut session = start(&mut remote, true).await;
+        menu_action(&mut session, CONFIGURE_DEVICE, OPTIONS).await;
+        let values = json!({ "airplay_password": ENTERED });
+        assert_eq!(SetupResult::Completed, last(&mut session, values).await);
+        assert_eq!(vec![cfg], setup.stored());
+        assert_eq!(vec!["PasswordStored"], actor_messages(&setup).await);
+    })
+    .await;
+}
+
+/// Another password than the stored one reaches the actor only as a changed configuration, and
+/// an empty or missing field sends nothing: the setup sends no password request for them.
+#[tokio::test]
+async fn another_or_an_empty_configure_password_sends_no_password_request() {
+    local(async {
+        let cfg = device_with_password("old");
+        let setup = Setup::start("password-no-request", &[&cfg], Vec::new()).await;
+        let mut remote = setup.remote().await;
+        let changed = vec!["UpdateConfig(Living Room)"];
+        for (values, stored, expected) in [
+            (json!({ "airplay_password": "other" }), "other", &changed),
+            (json!({ "airplay_password": "" }), "other", &Vec::new()),
+            (json!({}), "other", &Vec::new()),
+            // The stored password with spaces around it is another password.
+            (
+                json!({ "airplay_password": " other " }),
+                " other ",
+                &changed,
+            ),
+        ] {
+            let mut session = start(&mut remote, true).await;
+            menu_action(&mut session, CONFIGURE_DEVICE, OPTIONS).await;
+            let result = last(&mut session, values.clone()).await;
+            assert_eq!(SetupResult::Completed, result, "{values}");
+            assert_eq!(password(stored), setup.stored()[0].airplay_password);
+            // The manager has the stored device: it handled the store change.
+            until_async(
+                "the stored device",
+                async || setup.running.device(&cfg.key).await,
+                |d| {
+                    d.as_ref()
+                        .is_some_and(|d| d.airplay_password == password(stored))
+                },
+            )
+            .await;
+            assert_eq!(*expected, actor_messages(&setup).await, "{values}");
+        }
+    })
+    .await;
+}
+
+/// The labels of the devices with `keys` in the device list of the menu action `action`, whose
+/// page has the title, and the selected device.
+async fn device_list(
+    remote: &mut TestRemote,
+    action: &str,
+    title: &str,
+    keys: [&str; 2],
+) -> ([Value; 2], Value) {
+    let mut session = start_expert(remote, true).await;
+    let devices = menu_action(&mut session, action, title).await;
+    session.abort().await.expect("abort");
+    let labels = keys.map(|key| item_label(&devices, "uc.device", key).clone());
+    (labels, field_value(&devices, "uc.device").clone())
+}
+
+/// The list of configured devices marks a device that needs an AirPlay password, and an own
+/// action has it selected. A device that also rejected the pairing key shows the mark of the
+/// pairing.
+#[tokio::test]
+async fn the_password_mark_shows_and_the_pairing_mark_wins() {
+    local(async {
+        let (cfg, den) = (device(), other());
+        let setup = Setup::start("password-mark", &[&cfg, &den], Vec::new()).await;
+        mark_password(&setup, &den.key).await;
+        let mut remote = setup.remote().await;
+        let keys = [cfg.key.as_str(), den.key.as_str()];
+
+        let needed = format!("! Den ({}): AirPlay password needed", den.key);
+        let plain = format!("Living Room ({})", cfg.key);
+        for (action, title) in [
+            (CONFIGURE_DEVICE, "Configure a device"),
+            (PAIR, "Pair a device again"),
+        ] {
+            let ([living_room, marked], selected) =
+                device_list(&mut remote, action, title, keys).await;
+            assert_eq!(plain, living_room, "{action}");
+            assert_eq!(needed, marked, "{action}");
+            assert_eq!(den.key, selected, "{action}");
+        }
+
+        // The device also rejected the pairing key.
+        {
+            let actors = setup.actors.borrow();
+            let actor = actors.iter().find(|a| *a.key == *den.key);
+            let actor = actor.expect("the actor");
+            actor.status(DeviceStatus::AuthError, true);
+        }
+        until("the pairing mark", || setup.running.lost.contains(&den.key)).await;
+        assert!(setup.running.passwords.contains(&den.key));
+        let ([_, marked], selected) =
+            device_list(&mut remote, CONFIGURE_DEVICE, "Configure a device", keys).await;
+        assert_eq!(format!("! Den ({}): Pair again", den.key), marked);
+        assert_eq!(den.key, selected);
+    })
+    .await;
+}
+
+/// The merge of a setup with the stored device keeps the password of the setup: only the setup
+/// changes it.
+#[test]
+fn merged_keeps_the_password_of_the_editor() {
+    let before = device_with_password("old");
+    // The running driver found another address while the page was shown.
+    let stored = DeviceConfig {
+        address: Some(IpAddr::from([192, 0, 2, 77])),
+        ..before.clone()
+    };
+    for entered in [password("new"), password("old"), None] {
+        let edited = DeviceConfig {
+            airplay_password: entered.clone(),
+            ..before.clone()
+        };
+        let result = merged(Some(&before), &stored, edited.clone());
+        assert_eq!(entered, result.airplay_password);
+        assert_eq!(stored.address, result.address);
+        // The device was stored only after the setup took its copy.
+        assert_eq!(entered, merged(None, &stored, edited).airplay_password);
+    }
+    // A new pairing with the password page.
+    let paired = DeviceConfig {
+        credentials: new_credentials(),
+        airplay_password: password("new"),
+        ..before.clone()
+    };
+    let result = merged(Some(&before), &stored, paired);
+    assert_eq!(password("new"), result.airplay_password);
+}
+
+/// The backup has the AirPlay password of a device, and a restore of that text stores it
+/// again. A password in a backup that is not a text, is empty or is too long is dropped by the
+/// rule for a stored device: the device is restored without a password.
+#[tokio::test]
+async fn the_backup_has_the_password_and_a_restore_stores_it() {
+    local(async {
+        let cfg = device_with_password(ENTERED);
+        let without = device();
+        let setup = Setup::start("password-backup", &[&cfg], Vec::new()).await;
+        let mut remote = setup.remote().await;
+        let mut session = start_expert(&mut remote, true).await;
+        let backup = menu_action(&mut session, "backup", "Backup").await;
+        let text = field_value(&backup, "uc.config")
+            .as_str()
+            .expect("text")
+            .to_owned();
+        let list: Value = serde_json::from_str(&text).expect("json");
+        assert_eq!(ENTERED, list[0]["airplay_password"]);
+        let result = last(&mut session, json!({ "uc.config": "x" })).await;
+        assert_eq!(SetupResult::Completed, result);
+
+        // The device loses the password, and the restore stores it again.
+        setup
+            .running
+            .devices
+            .update(&cfg.key, |c| c.airplay_password = None)
+            .await
+            .expect("stored");
+        assert_eq!(vec![without.clone()], setup.stored());
+        restore(&mut remote, &text).await;
+        assert_eq!(vec![cfg.clone()], setup.stored());
+
+        for bad in [json!(12), json!(""), json!("å".repeat(256))] {
+            let mut list = list.clone();
+            list[0]["airplay_password"] = bad.clone();
+            restore(&mut remote, &list.to_string()).await;
+            assert_eq!(vec![without.clone()], setup.stored(), "{bad}");
+            restore(&mut remote, &text).await;
+            assert_eq!(vec![cfg.clone()], setup.stored(), "{bad}");
+        }
+    })
+    .await;
+}
+
+/// The note of the backup page says that the backup holds the AirPlay passwords.
+#[tokio::test]
+async fn the_backup_note_names_the_passwords() {
+    local(async {
+        let cfg = device();
+        let setup = Setup::start("password-backup-note", &[&cfg], Vec::new()).await;
+        let mut remote = setup.remote().await;
+        let mut session = start_expert(&mut remote, true).await;
+        let backup = menu_action(&mut session, "backup", "Backup").await;
+        assert_eq!(
+            "To back up, copy the text in the field below and keep it safe: it holds the \
+             pairing keys and the AirPlay passwords.",
+            field_value(&backup, "uc.info")["en"]
+        );
+        session.abort().await.expect("abort");
+    })
+    .await;
 }

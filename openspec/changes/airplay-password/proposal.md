@@ -128,7 +128,7 @@ None.
 - Code: `Cargo.toml` and `tools/remote-sim/Cargo.toml` (the ratv pin), `src/config_store.rs`,
   `src/setup/mod.rs`, `src/setup/pages.rs`, `src/device/actor/connect.rs`,
   `src/device/actor/mod.rs`, `src/device/mod.rs`, `src/driver/host.rs`, `src/driver/link.rs`,
-  `src/driver/manager.rs`, `src/main.rs`, a set next to `src/driver/lost_pairing.rs`,
+  `src/driver/manager.rs`, `src/main.rs`, `src/driver/lost_pairing.rs` (the second set),
   `locales/en_US.json` (the backup note), `THIRD-PARTY-LICENSES.md` (the list of third-party
   licenses, for `md-5`), and their tests.
 - Test tools: `tools/remote-sim` gets the ratv pin, the password for its own connection and for

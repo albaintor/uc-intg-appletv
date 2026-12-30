@@ -28,19 +28,19 @@ flowchart LR
     lib -- "voice sessions" --> vh
     lib -- "setup pages" --> flow
     flow <--> store
-    flow -- "start a device without an actor" --> mgr
+    flow -- "start a device without an actor,<br/>stored password entered again" --> mgr
     flow -- "scan" --> disc
     flow -- "pairing" --> ratv
     store -- "device changes" --> mgr
     mgr -- "found values" --> store
     mgr -- "add devices and entities" --> lib
     mgr -- "start" --> lnk
-    mgr -- "start, Stop, UpdateConfig" --> dev
+    mgr -- "start, Stop, UpdateConfig,<br/>PasswordStored" --> dev
     dev -- "ConfigChanged, Panicked" --> mgr
     lnk -- "Panicked" --> mgr
     cmd -- "Command, Browse,<br/>StandbyEnded" --> dev
     vh -- "VoiceStart, VoiceAbort,<br/>audio (queue of the session)" --> dev
-    dev -- "DeviceEvent:<br/>Change, Status, MediaPlayer" --> lnk
+    dev -- "DeviceEvent:<br/>Change, Status, MediaPlayer,<br/>PasswordNeeded" --> lnk
     lnk -- "Connect, Disconnect,<br/>StandbyEnded" --> dev
     lnk -- "updates, connection" --> lib
     dev -- "save cache" --> store
@@ -73,7 +73,10 @@ flowchart LR
   See [Connection in the library](#connection-in-the-library) and [State changes](#state-changes).
   While the status is `AuthError` because the device rejected the credentials (`rejected`), it
   marks the device in `LostPairings` (`driver/lost_pairing.rs`), a set of device keys that the
-  setup flow reads.
+  setup flow reads. A second set, `PasswordMarks` in the same file, holds the devices that need
+  an AirPlay password: the link sets and clears that mark from
+  `DeviceEvent::PasswordNeeded(bool)`, see
+  [Refused AirPlay password](#refused-airplay-password).
 - The command handlers (`driver/handlers.rs`) parse each command of the library and send it to
   the actor. The command handlers of a device and its link share a release gate
   (`driver/release_gate.rs`), see [Connection in the library](#connection-in-the-library).
@@ -90,7 +93,11 @@ flowchart LR
   to the actor with `DeviceAddr`.
 - Each actor sends its `DeviceEvent`s on the channel of its link, and its `ConfigChanged` on the
   channel of the manager.
-- `config.json` holds the devices and pairing keys. A `cache_<device>.json` file per device
+- `config.json` holds the devices, their pairing keys and their AirPlay passwords. The password
+  is the optional field `airplay_password` of a device (`DeviceConfig::airplay_password`, type
+  `AirplayPassword`): a text of 1 to 255 characters, stored unchanged as plain text. A device
+  without a password has no such field. The `Debug` text of `AirplayPassword` is `***`, so a log
+  of a device config does not show the password. A `cache_<device>.json` file per device
   holds the app list and the audio outputs, in the data directory of the library
   (`config::data_dir`). The library writes each file (`ConfigStore`).
 - `FileStore` in `config_store` writes the cache files on one task, so the actors do not wait
@@ -141,7 +148,8 @@ driver, and the Remote starts it again. The details are in the module docs of `s
 ## Setup pages
 
 The setup runs on `DeviceSetupFlow` of the library. `AppleTvSetup` in `src/setup/mod.rs` gives it
-the Apple TV steps: the search, the pairing with the PIN page, the page with the device options,
+the Apple TV steps: the search, the pairing with the PIN page or the AirPlay password page, the
+page with the device options,
 and the own actions of the menu. The library shows the common pages: the advanced setup page,
 the address page, the `No device found` and `No new device found` pages, the choice of the found
 Apple TV, the menu, the choice of a configured device, and the backup, restore and log level
@@ -200,10 +208,14 @@ stateDiagram-v2
     Done --> [*]
 ```
 
+For an Apple TV that announces `Require Password`, the page `AirPlay password` takes the place of
+`Pin` in the diagram, with the same transitions.
+
 - The intro page is in `resources/driver.json`, with the checkbox `uc.expert`. Its label is in
   English, like the rest of the page. The ids of the library fields start with `uc.`; the ids of
-  the own fields (`info` on the intro page, `pin`, `device`, `address`, `global_volume`,
-  `siri_mode`, `play_pause_key`) do not.
+  the own fields (`info` on the intro page, the PIN page and `Configure <name>`, `pin`,
+  `airplay_password`, `device`, `address`, `global_volume`, `siri_mode`, `play_pause_key`) do
+  not.
 - `locales/en_US.json` gives own English texts for some library pages, with the keys of the
   library. Other languages keep the library texts.
 - While pairing starts, the page `Connecting to <name>` is shown. A start that takes longer than
@@ -216,6 +228,27 @@ stateDiagram-v2
   30 s limit covers all tries. The third wrong PIN, or another pairing error or timeout, ends the
   setup with an error. The driver refuses an empty PIN or one with a non-digit and shows the page
   again.
+- An Apple TV with `Require Password` on in its AirPlay settings shows no PIN, and its pairing
+  ends with the AirPlay password in place of the PIN. The Apple TV announces the setting in
+  mDNS. ratv reads it, and `Found::password_required` holds it; a value that ratv cannot read
+  counts as not required. When it is set, a pairing shows the page `AirPlay password` in place of
+  the PIN page, with the password field `airplay_password`, also for `pair` and for a configured
+  device with a stored password. A stored password is never used for a pairing: it can be an old
+  one.
+- The password is used as entered and is not trimmed. An empty password shows the page again with
+  `Enter the AirPlay password.`, and one of more than 255 characters with
+  `The AirPlay password is too long (255 characters at most).` Nothing is sent for them, and the
+  pairing stays as it is. The driver sends no pattern and no value for the field.
+- `Network::finish_with_password` ends the pairing with the password. A pairing that ends shows
+  that the Apple TV accepted the password, so the setup makes no other connect to check it. The
+  password is stored with the device. A pairing with the PIN page keeps the stored password of a
+  configured device.
+- A password that the Apple TV does not accept follows the rules of a wrong PIN: a new pairing
+  starts, and the password page shows again with
+  `The Apple TV did not accept the AirPlay password.` The third one ends the setup with that
+  text, and nothing is stored. So one setup sends at most 3 wrong passwords.
+- The PIN page has a text line that says what to do when the Apple TV shows no PIN. It is for an
+  Apple TV with the setting on that does not announce it yet.
 - The own action `pair` first searches for the configured device (`Network::find`) and shows
   the page `Searching for Apple TV devices` during the search. If it is not found, the setup
   ends with an error.
@@ -228,10 +261,19 @@ stateDiagram-v2
   again may not fix it. A device that cannot be reached is not marked. A device is marked only
   after a connect failed this way since the driver started. With one device, the library shows
   no choice, so the mark is seen only for `remove`.
-- The device page (`device`) follows the PIN of a new device. It has the `global_volume`
-  option, and in the advanced setup the address, the Siri mode and the play/pause option
-  (`play_pause_key`). A field that the page does not show keeps its value; the address follows
-  the address rule below.
+- A second mark is for a device that needs an AirPlay password:
+  `! <name> (<key>): AirPlay password needed`. It is set when, in the last MRP connect of the
+  device, the Apple TV asked for a password that the driver did not have, did not accept the
+  stored one, or had locked its password check. `attention` reads it from `PasswordMarks`
+  and returns `Pair again` first, so a device with both marks shows `Pair again`.
+  The mark ends when MRP connects, when a setup stores an AirPlay password for the device (also
+  the stored one, entered again), and when a setup or a restore stores another AirPlay password,
+  pairing, address or ids. The manager removes it with the device and after a panic of the
+  device. A disconnect keeps it. See [Refused AirPlay password](#refused-airplay-password).
+- The device page (`device`) follows the PIN or the AirPlay password of a new device. It has the
+  `global_volume` option, and in the advanced setup the address, the Siri mode and the
+  play/pause option (`play_pause_key`). A field that the page does not show keeps its value; the
+  address follows the address rule below.
 - Address rule (`device_address`), for every setup path: an entered address in a shown field is
   the manual address. Otherwise the address stays while the own Apple TV of the device still has
   it, or while the search did not find its Apple TV; else the device takes the address of the
@@ -248,6 +290,24 @@ stateDiagram-v2
   other than those of other configured devices, the page has no list; the other options are saved
   in each case. The Apple TV of the device itself keeps the stored ids; another Apple TV gives its
   ids. The address follows the address rule.
+- The options page of `configure_device` (`Configure <name>`) has the password field
+  `airplay_password`, labeled `AirPlay password`, in three cases: the Apple TV of the device was
+  found and announces `Require Password`, the device has the mark `AirPlay password needed`, or
+  the device has a stored password. While the device is marked, the page shows
+  `The Apple TV asks for an AirPlay password.` above the field, because a setup with one device
+  shows no choice of the device. An empty field is always accepted and keeps the stored
+  password; a device without one stays without one. A password of more than 255 characters shows
+  the page again. The setup makes no connect to check the password.
+- A password of the options page reaches the actor in one of two ways. Another password than the
+  stored one is a store change, and the actor gets it with `UpdateConfig`. The stored password,
+  entered again, changes nothing in the store, and an equal configuration is not sent to the
+  actor. So the setup then calls `ManagerHost::password_stored` (`HostRequest::PasswordStored`
+  in `driver/host.rs`), and the manager sends `DeviceMsg::PasswordStored` to the actor of the
+  device. A device without an actor gets none: a new actor tries the password at its first
+  connect. The setup sends this request only for an equal password that is not empty. With a
+  request for another password too, the request and the store change could reach the actor in
+  either order, and one password more would be sent. What the actor does with a stored password
+  is in [Refused AirPlay password](#refused-airplay-password).
 - `DeviceSetup::merge` keeps what an actor found and stored while a setup ran, where the setup
   did not change it, when the library stores a device in place of the stored device with its id.
   A restore does not merge. The rules are in the doc of `merged` in `src/setup/mod.rs`.
@@ -272,7 +332,8 @@ stateDiagram-v2
   the key, name and options of the configured device that matches the paired Apple TV
   (`matching_config`, `paired_config`). The entity ids then stay the same. The address follows
   the address rule.
-- The backup is the device list of `config.json`. It holds the pairing keys. The library checks
+- The backup is the device list of `config.json`. It holds the pairing keys and the AirPlay
+  passwords, and the note of the backup page names both. The library checks
   the pasted list; each device is checked like a device of `config.json` (`DeviceConfig::check`).
   A bad identifier, key or pairing key refuses the list. Another value that cannot be used
   takes its default or is dropped, with a warning in the log. Fields that the driver does not
@@ -282,7 +343,9 @@ stateDiagram-v2
   empty lists. A changed device keeps its actor, if it has one (see [Panics](#panics)), and its
   lists, and gets the new configuration (`UpdateConfig`). A changed device without an actor
   starts again with the new configuration. While a connection is wanted, the actor connects
-  again when the pairing id, the credentials, the address or the device ids changed. A removed
+  again when the pairing id, the credentials, the address or the device ids changed. Another
+  AirPlay password alone does not close the connection, see
+  [Refused AirPlay password](#refused-airplay-password). A removed
   device and its entities are removed from the library first. Then its
   actor, if it has one (see [Panics](#panics)), stops and deletes its cache file. Entities that
   stay keep their state and their subscriptions.
@@ -342,6 +405,13 @@ stateDiagram-v2
 - With the MRP join, Companion connects first and the status becomes `Connected`. MRP connects
   next. Commands wait for MRP for at most 0.5 s. Siri over MRP waits for the end of the join.
   If MRP connects while Companion connects, both are used at once and there is no join.
+- Each MRP connect sends the stored AirPlay password of the device, if it has one
+  (`client_options`): the connect of the device, the MRP join and each missing-protocol try. An
+  Apple TV with `Require Password` on asks for it at each MRP connect; Companion needs no
+  password. A password error of MRP is not a pairing error: the status stays `Connected` with
+  Companion, and there is no `AuthError`. While the Apple TV refused the password, a connect
+  leaves out MRP, also the MRP connect alone when Companion fails or is slow. See
+  [Refused AirPlay password](#refused-airplay-password).
 - After a requested `Disconnect`, the entities keep their state. After a lost connection, they
   become unavailable, unless the connect at once above works.
 - The actor closes a connection by dropping its ratv `AppleTv`. When the last clone is
@@ -445,6 +515,83 @@ other stays open (`protocol_lost`). The code is in `src/device/actor/connect.rs`
   starts the tasks of the connection again. The MRP join is not skipped.
 - While the network is not ready, a try runs every 50 ms, up to 3 s.
 - A pairing error stops the tries (`stop_missing`) until the next connect.
+- An AirPlay password error stops the tries for MRP, see below.
+
+### Refused AirPlay password
+
+A password error is an MRP connect that fails for one of three reasons: the Apple TV asks for an
+AirPlay password and the connect sent none, the Apple TV does not accept the password that was
+sent, or the Apple TV has locked its password check after wrong passwords. The Apple TV locks the
+check after 7 wrong passwords. How long the lock lasts is not known. So the driver sends a
+password that was not accepted again only when something shows that it may be right now
+([ADR 0036](adr/0036-the-airplay-password-is-stored-with-the-device.md)).
+
+- The actor keeps one value, `refused`: nothing, or what the MRP connect with the password error
+  sent (a password, or no password). `mrp_allowed` is true unless `refused` holds a value that
+  equals the password of the configuration. The comparison is by the password, so a change of
+  another option does not send a refused password again.
+- Each place that can connect MRP asks `mrp_allowed`. While it is false, the connect of the
+  device leaves out the AirPlay endpoint, no MRP join starts, and no missing-protocol try runs
+  for MRP. A connect with no endpoint left searches the network, and fails as not found when the
+  Apple TV has no Companion service. The connects after a failed connect go on for Companion.
+- A password error sets `refused` to what the connect sent. When MRP is then not allowed, the
+  missing-protocol timer stops, the status stays `Connected`, and the actor sends
+  `DeviceEvent::PasswordNeeded(true)`. The link sets the mark of the device, which the setup
+  shows as `AirPlay password needed` (see [Setup pages](#setup-pages)). The event is not part of
+  `DeviceEvent::Status`: the status does not change, and a second `Connected` status would start
+  the connected hold of the link again.
+- When the configuration has another password than the connect sent, the error is of an earlier
+  password. The device is not marked, no line about the password is logged, and MRP is tried
+  with the password of the configuration. The warning of a failed MRP join is still logged.
+- The connect of the device keeps the MRP error also when Companion is slow or fails, so a
+  password error is not lost. After a password error, the same connect sends no password again:
+  its second call, after a search of the network, leaves out the AirPlay endpoint.
+- The log names the case. Outside the MRP join it is one warning,
+  `[<name>] MRP not connected, <case>: <error>.`, then the lost features and the advice. In the
+  join it is the warning of a failed join and then, at info level, `[<name>] <case>. <advice>`.
+  The cases are `AirPlay password needed` (the connect sent no password),
+  `AirPlay password not accepted`, and
+  `the Apple TV locked the AirPlay password check after wrong passwords`. A later connect that
+  leaves out MRP logs only the line of a connection without MRP. No line has the password.
+- `refused` is cleared in five places, and nowhere else:
+  1. A Remote asks for the device (`Connect`, or the end of a standby that a command finds),
+     only while `refused` holds "no password". The missing-protocol tries then start again, and
+     the next password error stops them. This is how a device without a stored password finds
+     out that the setting was turned off. A stored password that was not accepted is not sent
+     again this way: a Remote asks many times a day.
+  2. `UpdateConfig` with another pairing, address or ids. Values that a connect finds on the
+     network do not count.
+  3. MRP opens.
+  4. `UpdateConfig` with another password.
+  5. `DeviceMsg::PasswordStored`: the setup stored the same password again.
+
+  A lost connection, a failed connect, a `Disconnect`, a search and a command that starts a
+  connect do not clear it. Case 1 keeps the mark, so the device stays marked while the tries
+  run. Cases 2 to 5 also clear the mark (`DeviceEvent::PasswordNeeded(false)`), also for a
+  device that is not wanted.
+- `refused` is kept only in the actor. A new actor tries MRP at its first connect, with the
+  stored password if there is one: after a start of the driver, for a new device, when a setup or
+  a restore starts a device without an actor, and after a panic.
+- A stored password (cases 4 and 5) clears `refused` and the mark, and keeps the connection and
+  the endpoints. `DeviceMsg::PasswordStored` changes no configuration. What follows depends on
+  the device:
+
+  | State of the device               | What happens                                           |
+  |-----------------------------------|--------------------------------------------------------|
+  | Connected without MRP, wanted     | a missing-protocol try at once, the waits from the start |
+  | Connected without MRP, not wanted | no try; a try when it is wanted again while connected  |
+  | MRP open                          | nothing; the next connect uses the password            |
+  | A connect runs                    | the join or a try at its end uses the password         |
+  | Not connected                     | nothing; the next connect uses the password            |
+
+  A try that runs with the earlier password ends first; then a new try starts with the password
+  of the configuration. Another password together with another pairing, address, ids or
+  play/pause option connects again as each such change does, with the new password.
+- Limits: one connect of the device can send a refused password two times, when Companion
+  connects after its head start of 0.5 s and the MRP join sends the password again. A connect or
+  a try that is stopped after it sent the password leaves no `refused` value, so the next connect
+  sends the password again. Each start of the driver or of the device sends a stored password
+  again.
 
 ## Entities
 

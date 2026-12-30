@@ -57,6 +57,13 @@ pub const fn pairing_not_valid(e: &ratv::Error) -> bool {
     e.is_auth() || e.is_other_device()
 }
 
+/// An MRP connect failed because of the AirPlay password: the Apple TV asks for one that the
+/// connect did not have, did not accept the one of the connect, or has locked its password
+/// check after wrong passwords. Storing the password in the setup fixes it.
+pub const fn password_error(e: &ratv::Error) -> bool {
+    e.is_password_required() || e.is_password_rejected() || e.is_password_locked()
+}
+
 /// Text of the error for a request to a device actor that has stopped. See [`crate::panics`].
 pub const DEVICE_STOPPED: &str = "The Apple TV is not available";
 
@@ -99,6 +106,10 @@ pub enum DeviceEvent {
     /// A new definition of the media player: its features or its name changed, or the actor
     /// started. The library sends nothing for a definition that the entity has.
     MediaPlayer(Box<Entity<MediaPlayer>>),
+    /// The mark of the device for a needed AirPlay password changed. `true`: the last MRP connect
+    /// ended with a password error (see [`password_error`]), and MRP is left out. It is not a
+    /// status: the device stays connected with Companion.
+    PasswordNeeded(bool),
     /// Makes the link panic.
     #[cfg(test)]
     Panic,
@@ -297,6 +308,10 @@ pub enum DeviceMsg {
     },
     /// New configuration of the device.
     UpdateConfig(DeviceConfig),
+    /// The setup stored the AirPlay password that the device has, entered again. The
+    /// configuration stays. MRP is tried with the password as after another password in
+    /// `UpdateConfig`.
+    PasswordStored,
     /// With the channel for the answer.
     Command(Command, oneshot::Sender<Result<(), ServiceError>>),
     /// With the channel for the answer.

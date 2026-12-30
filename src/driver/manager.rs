@@ -14,12 +14,18 @@
 //! until it is removed. After a panic of the link, the old actor can still be stopping, see
 //! [`crate::panics`]. A changed device keeps its actor, if it has one: the actor gets the new
 //! configuration. The link marks the device in the [`LostPairings`] of the setup flow while the
-//! device rejects the credentials; the manager removes the mark of a removed device.
+//! device rejects the credentials, and in the [`PasswordMarks`] while the Apple TV refuses
+//! the AirPlay password of the device; the manager removes both marks of a removed device.
 //!
 //! For a panic of the actor, the link or the manager, see [`crate::panics`]. A device that
 //! panics too often has no actor. The setup flow asks the manager to start it again
 //! ([`HostRequest::StartAgain`]), and a changed configuration from the store starts it too, see
 //! `Manager::start_again`.
+//!
+//! A stored device that equals the one in memory sends nothing to its actor. So the setup flow
+//! tells the manager when the user entered the stored AirPlay password of a device again
+//! ([`HostRequest::PasswordStored`]), and the manager sends [`DeviceMsg::PasswordStored`] to the
+//! actor, see `Manager::password_stored`.
 //!
 //! A setup write that has the stored values from before keeps the found values in memory, for
 //! example after a failed write: the manager stores them again. A setup keeps the values that
@@ -47,7 +53,7 @@ use crate::device::{
 use crate::driver::handlers::{MediaPlayerHandler, RemoteHandler, SelectHandler};
 use crate::driver::host::{HostRequest, HostRequests};
 use crate::driver::link::{DeviceLink, Entities, connection};
-use crate::driver::lost_pairing::LostPairings;
+use crate::driver::lost_pairing::{LostPairings, PasswordMarks};
 use crate::driver::release_gate::ReleaseGate;
 use crate::driver::voice::SiriVoice;
 use crate::entities::media_player::MediaFeatures;
@@ -413,6 +419,9 @@ pub struct Manager {
     store: DeviceStore<DeviceConfig>,
     /// The devices that rejected the credentials, shared with the setup flow.
     lost: LostPairings,
+    /// The devices whose Apple TV refused the AirPlay password of the device, or the lack of
+    /// one.
+    passwords: PasswordMarks,
 }
 
 #[allow(
@@ -422,7 +431,7 @@ pub struct Manager {
 impl Manager {
     /// A manager with the devices of `store`, each with its saved cache. `make_actor` makes
     /// each device actor, see [`make_apple_tv`]. The links mark the devices that rejected the
-    /// credentials in `lost`.
+    /// credentials in `lost`, and the devices that need an AirPlay password in `passwords`.
     ///
     /// # Errors
     ///
@@ -433,6 +442,7 @@ impl Manager {
         store: DeviceStore<DeviceConfig>,
         make_actor: MakeActor,
         lost: LostPairings,
+        passwords: PasswordMarks,
     ) -> Result<Self, Error> {
         let (configs, configs_rx) = mpsc::unbounded_channel();
         let (panics, panics_rx) = mpsc::unbounded_channel();
@@ -456,6 +466,7 @@ impl Manager {
             panics_rx,
             store,
             lost,
+            passwords,
         };
         for cfg in devices {
             let cache = manager
@@ -527,6 +538,10 @@ impl Manager {
                 Some(change) = self.changes.next() => self.store_changed(change).await,
                 request = requests.next(), if setup => match request {
                     Some(HostRequest::StartAgain(key)) => self.start_again(&key).await,
+                    Some(HostRequest::PasswordStored(key)) => {
+                        self.password_stored(&key);
+                        Ok(())
+                    }
                     None => {
                         setup = false;
                         Ok(())
@@ -630,6 +645,16 @@ impl Manager {
         self.restart(key).await
     }
 
+    /// The setup stored the AirPlay password that the device with `key` has, entered again:
+    /// tell its actor, which then tries MRP with the password. A device without an actor gets
+    /// no message: a new actor tries MRP at its first connect. A key that is not configured
+    /// changes nothing.
+    fn password_stored(&self, key: &str) {
+        if let Some(device) = self.devices.get(key).filter(|d| d.run.is_some()) {
+            device.send(DeviceMsg::PasswordStored);
+        }
+    }
+
     /// Add a device with a new actor that starts with `cache`.
     ///
     /// # Errors
@@ -667,9 +692,10 @@ impl Manager {
 
     /// Remove a device: remove it from the library, then stop its link and its actor, which
     /// deletes its cache file. So a command handler rarely meets a stopped actor. The actor
-    /// stops also when the library call fails. Then remove the mark of the device in
-    /// [`LostPairings`] and its images from the artwork store. The manager deletes the cache
-    /// file of a device without an actor. A key that is not configured changes nothing.
+    /// stops also when the library call fails. Then remove the marks of the device in the
+    /// [`LostPairings`] and the [`PasswordMarks`] and its images from the artwork store. The
+    /// manager deletes the cache file of a device without an actor. A key that is not configured
+    /// changes nothing.
     async fn remove(&mut self, key: &str) -> Result<(), Error> {
         let Some((key_instance, device)) = self.devices.remove_entry(key) else {
             return Ok(());
@@ -679,8 +705,9 @@ impl Manager {
         if device.run.is_none() {
             self.ctx.store.remove_cache(key_instance);
         }
-        // The stopped link does not run again, so it cannot set the mark after this.
+        // The stopped link does not run again, so it cannot set a mark after this.
         self.lost.remove(key);
+        self.passwords.remove(key);
         // After the entities are removed: no entity reports an image that is removed here.
         if let Err(e) = self.ctx.artwork.scoped(key).clear().await {
             warn!("[{}] cannot remove the artwork: {e}", device.cfg.name);
@@ -717,6 +744,7 @@ impl Manager {
             device.actor.clone(),
             events_rx,
             self.lost.mark(key.clone()),
+            self.passwords.mark(key.clone()),
         );
         let link = self.panic_report(&key).spawn_local(Part::Link, link.run());
         Run {
@@ -748,9 +776,10 @@ impl Manager {
         };
         // On the sender of the old actor, before the restart points the address to the new one.
         device.end_run();
-        // The new link sets the mark again from the status of the new actor. A device that is
-        // not restarted has no link that clears it.
+        // The new link sets the marks again from the events of the new actor. A device that is
+        // not restarted has no link that clears them.
         self.lost.remove(&key);
+        self.passwords.remove(&key);
         let minutes = RESTART_WINDOW.as_secs() / 60;
         let Some(count) = device.restarts.add(tokio::time::Instant::now()) else {
             error!(
@@ -959,7 +988,7 @@ async fn redefine(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::config_store::tests::{device, test_dir, with_unknown};
+    use crate::config_store::tests::{device, password, test_dir, with_unknown};
     use crate::config_store::{FileStore, SiriMode, UnknownFields, device_key, open_devices};
     use crate::device::{
         DEVICE_STOPPED, DeviceEvent, SiriEvent, local, panic_msg, save_cache_now,
@@ -1009,6 +1038,7 @@ pub(crate) mod tests {
                     DeviceMsg::UpdateConfig(cfg) => {
                         format!("UpdateConfig({})", cfg.name)
                     }
+                    DeviceMsg::PasswordStored => "PasswordStored".into(),
                     DeviceMsg::Command(cmd, _) => format!("Command({})", cmd.name),
                     _ => "another message".into(),
                 })
@@ -1125,6 +1155,8 @@ pub(crate) mod tests {
         pub(crate) files: FileStore,
         /// The devices that rejected the credentials.
         pub(crate) lost: LostPairings,
+        /// The devices that need an AirPlay password.
+        pub(crate) passwords: PasswordMarks,
         /// A drop keeps the manager running.
         pub(crate) manager: ManagerTask,
     }
@@ -1194,8 +1226,15 @@ pub(crate) mod tests {
             let (host, requests) = host();
             let (reader, reads) = reader();
             let pairings = LostPairings::default();
-            let flow = apple_tv_flow(network, store.clone(), pairings.clone(), host.clone())
-                .expect("texts");
+            let passwords = PasswordMarks::default();
+            let flow = apple_tv_flow(
+                network,
+                store.clone(),
+                pairings.clone(),
+                passwords.clone(),
+                host.clone(),
+            )
+            .expect("texts");
             let driver = TestDriver::start_with(|builder| builder.setup(flow)).await;
             let ctx = Arc::new(DeviceContext {
                 client_name: "test".into(),
@@ -1209,6 +1248,7 @@ pub(crate) mod tests {
                 store.clone(),
                 make,
                 pairings.clone(),
+                passwords.clone(),
             )
             .await
             .expect("load the devices");
@@ -1222,6 +1262,7 @@ pub(crate) mod tests {
                 devices: store,
                 files,
                 lost: pairings,
+                passwords,
                 manager,
             }
         }
@@ -1997,6 +2038,36 @@ pub(crate) mod tests {
         .await;
     }
 
+    /// Found values go into the stored device, and the AirPlay password stays, also when the
+    /// found configuration has none.
+    #[tokio::test]
+    async fn found_values_keep_the_password() {
+        local(async {
+            let (actors, start) = fake_actors();
+            let cfg = DeviceConfig {
+                airplay_password: password("Blåbär & grädde 100% "),
+                ..device()
+            };
+            let running = Running::start("found-password", &[&cfg], &[], start).await;
+            let found = DeviceConfig {
+                name: "Kitchen".into(),
+                airplay_password: None,
+                ..cfg.clone()
+            };
+            let changed = ConfigChanged {
+                key: actors.borrow()[0].key.clone(),
+                cfg: found,
+                version: 0,
+            };
+            actors.borrow()[0].sink.send_config(changed);
+            let stored = || running.devices.get(&cfg.key).expect("stored");
+            until("the stored name", || stored().name == "Kitchen").await;
+            assert_eq!(cfg.airplay_password, stored().airplay_password);
+            running.stop([]).await;
+        })
+        .await;
+    }
+
     /// A found name that cannot be read again is not used.
     #[tokio::test]
     async fn found_values_that_fail_the_check_are_dropped() {
@@ -2172,6 +2243,85 @@ pub(crate) mod tests {
             actors.borrow()[1].status(DeviceStatus::AuthError, true);
             until("the mark again", || running.lost.contains(&cfg.key)).await;
             running.stop([remote]).await;
+        })
+        .await;
+    }
+
+    /// A panic removes the mark of a needed AirPlay password. A password event of the new actor
+    /// sets it again.
+    #[tokio::test]
+    async fn a_panic_clears_the_password_mark() {
+        local(async {
+            let (actors, start) = fake_actors();
+            let cfg = device();
+            let running = Running::start("panic-password", &[&cfg], &[], start).await;
+            let needed = |index: usize| {
+                actors.borrow()[index]
+                    .sink
+                    .send_event(DeviceEvent::PasswordNeeded(true));
+            };
+            needed(0);
+            until("the mark", || running.passwords.contains(&cfg.key)).await;
+            fake_panic(&actors, 0).await;
+            until("the new actor", || actors.borrow().len() == 2).await;
+            until("no mark", || !running.passwords.contains(&cfg.key)).await;
+            needed(1);
+            until("the mark again", || running.passwords.contains(&cfg.key)).await;
+            assert!(!running.lost.contains(&cfg.key), "its own set");
+            running.stop([]).await;
+        })
+        .await;
+    }
+
+    /// A removed device loses its mark of a needed AirPlay password. The mark of another device
+    /// stays.
+    #[tokio::test]
+    async fn a_removed_device_loses_the_password_mark() {
+        local(async {
+            let (actors, start) = fake_actors();
+            let (a, b) = (device(), other());
+            let running = Running::start("remove-password", &[&a, &b], &[], start).await;
+            for actor in actors.borrow().iter() {
+                actor.sink.send_event(DeviceEvent::PasswordNeeded(true));
+            }
+            until("the marks", || {
+                running.passwords.contains(&a.key) && running.passwords.contains(&b.key)
+            })
+            .await;
+            running.devices.remove(&a.key).await.expect("removed");
+            until("no mark", || !running.passwords.contains(&a.key)).await;
+            assert!(running.passwords.contains(&b.key));
+            running.stop([]).await;
+        })
+        .await;
+    }
+
+    /// A password request of the setup sends `PasswordStored` to the actor of the device, and
+    /// no configuration. A key that is not configured and a device without an actor get
+    /// nothing.
+    #[tokio::test]
+    async fn a_password_request_reaches_the_actor() {
+        local(async {
+            let (actors, start) = fake_actors();
+            let cfg = device();
+            let running = Running::start("password-request", &[&cfg], &[], start).await;
+            running.host.password_stored("unknown");
+            running.host.password_stored(&cfg.key);
+            // The manager handles the requests before this read.
+            assert_eq!(vec![cfg.clone()], running.reader.devices().await);
+            assert_eq!(vec!["PasswordStored"], actors.borrow_mut()[0].messages());
+
+            // The device has no actor after too many panics.
+            past_the_limit(&actors, &running, 0).await;
+            let before = actors.borrow().len();
+            running.host.password_stored(&cfg.key);
+            assert_eq!(vec![cfg.clone()], running.reader.devices().await);
+            assert_eq!(before, actors.borrow().len(), "no start");
+            // The start of the device gives its new actor no message of the request.
+            running.host.start_again(&cfg.key);
+            until("the started device", || actors.borrow().len() == before + 1).await;
+            assert_eq!(Vec::<String>::new(), actors.borrow_mut()[before].messages());
+            running.stop([]).await;
         })
         .await;
     }

@@ -11,19 +11,20 @@
 //! restore pages, and stores the devices in the [`DeviceStore`]. [`AppleTvSetup`] finds and pairs
 //! Apple TVs through a [`Network`], shows the options of a new Apple TV after the pairing, and
 //! runs the own actions of the menu. The choice of a configured device marks a device that
-//! rejected the credentials, see [`LostPairings`]. With a log handle, the library flow also
-//! offers the log level in the menu of the advanced setup.
+//! rejected the credentials, and a device that needs an AirPlay password, see [`LostPairings`] and
+//! [`PasswordMarks`]. With a log handle, the library flow also offers the log level in the menu of
+//! the advanced setup.
 //! The library runs one setup at a time and ends a setup that takes longer than
 //! `UC_SETUP_TIMEOUT`, if it is set.
 
 mod pages;
 
 use crate::config_store::{
-    DeviceConfig, SiriMode, UnknownFields, clean_text, device_key, usable_id,
+    AirplayPassword, DeviceConfig, SiriMode, UnknownFields, clean_text, device_key, usable_id,
 };
 use crate::device::discovery;
 use crate::driver::host::ManagerHost;
-use crate::driver::lost_pairing::LostPairings;
+use crate::driver::lost_pairing::{LostPairings, PasswordMarks};
 use crate::logging::RemoteText;
 use log::{info, warn};
 use ratv::discovery::{Address, Device};
@@ -50,19 +51,25 @@ const PAIR: &str = "pair";
 /// What the user does for a device that rejected the credentials. The choice of a configured
 /// device shows it after the name of the device.
 const PAIR_AGAIN: &str = "Pair again";
-/// How long the start of a pairing may take, until the Apple TV shows the PIN. With the default
+/// What the user does for a device whose Apple TV asked for an AirPlay password that the driver
+/// did not have, did not accept the stored one, or locked its password check. The choice of a
+/// configured device shows it after the name of the device.
+const PASSWORD_NEEDED: &str = "AirPlay password needed";
+/// How long the start of a pairing may take, until the Apple TV shows the PIN or the password
+/// page can show. With the default
 /// options of ratv (5 s for each step), a pairing start ends with a ratv error after about 15 s
 /// at most. This limit is longer, for a start that ratv does not end. After a wrong PIN, the
 /// starts that are tried again all begin within [`PAIR_RETRY_LIMIT`], and the last one ends
 /// about 15 s later at most.
 const PAIR_TIME_LIMIT: Duration = Duration::from_secs(30);
 
-/// How many wrong PINs a setup accepts. The last one ends the setup.
+/// How many wrong PINs a setup accepts, or wrong AirPlay passwords in a pairing with the
+/// password page. The last one ends the setup.
 const MAX_WRONG_PINS: usize = 3;
 
-/// How long the driver tries to start a new pairing after a wrong PIN: no start begins later.
-/// Right after a wrong PIN, the Apple TV refuses a new pairing for a short time (1 s in a device
-/// test with tvOS 27).
+/// How long the driver tries to start a new pairing after a wrong PIN or a wrong AirPlay
+/// password: no start begins later. Right after a wrong PIN, the Apple TV refuses a new pairing for
+/// a short time (1 s in a device test with tvOS 27).
 const PAIR_RETRY_LIMIT: Duration = Duration::from_secs(10);
 
 /// The wait between two starts of a pairing that failed for a short time.
@@ -71,7 +78,7 @@ const PAIR_RETRY_STEP: Duration = Duration::from_secs(1);
 /// Finds and pairs Apple TVs. [`Ratv`] does it on the network. Only this module and its tests
 /// can build a [`Found`].
 pub trait Network: Send + Sync + 'static {
-    /// A started pairing: the Apple TV shows a PIN.
+    /// A started pairing: the Apple TV shows a PIN, or it waits for its AirPlay password.
     type Prompt: Send;
 
     /// Scan for Apple TVs. With an address, that host is asked first. A found device stores the
@@ -115,6 +122,15 @@ pub trait Network: Send + Sync + 'static {
         prompt: Self::Prompt,
         pin: &str,
     ) -> impl Future<Output = Result<Credentials, ratv::Error>> + Send;
+
+    /// Send the AirPlay password in place of a PIN and end the pairing, for an Apple TV with
+    /// `Require Password` on. The caller gives only a password that
+    /// [`AirplayPassword::is_valid`] accepts.
+    fn finish_with_password(
+        &self,
+        prompt: Self::Prompt,
+        password: &AirplayPassword,
+    ) -> impl Future<Output = Result<Credentials, ratv::Error>> + Send;
 }
 
 /// The [`Network`] of ratv.
@@ -150,6 +166,14 @@ impl Network for Ratv {
     async fn finish(&self, prompt: PinPrompt, pin: &str) -> Result<Credentials, ratv::Error> {
         prompt.finish(pin).await
     }
+
+    async fn finish_with_password(
+        &self,
+        prompt: PinPrompt,
+        password: &AirplayPassword,
+    ) -> Result<Credentials, ratv::Error> {
+        prompt.finish_with_password(password.secret()).await
+    }
 }
 
 /// Apple TV found in the setup flow.
@@ -163,13 +187,17 @@ pub struct Found {
     addresses: Vec<IpAddr>,
     endpoints: Endpoints,
     known_ids: Vec<String>,
+    /// The Apple TV announces that it requires an AirPlay password (`Require Password` in its
+    /// AirPlay settings). The value is from the search and can be old.
+    password_required: bool,
 }
 
 impl Found {
     /// `typed`: the IP address that the user entered for the discovery. `None` for a device
-    /// that [`Self::from_parts`] leaves out.
+    /// that [`Self::from_parts`] leaves out. A device whose password setting ratv cannot read
+    /// counts as one that requires no AirPlay password.
     fn new(device: &Device, typed: Option<IpAddr>) -> Option<Self> {
-        Self::from_parts(
+        let mut found = Self::from_parts(
             device.identifier(),
             device.name(),
             device.model().unwrap_or_default(),
@@ -177,7 +205,9 @@ impl Found {
             &device.addresses,
             typed,
             || Endpoints::from(device),
-        )
+        )?;
+        found.password_required = device.airplay_password_required().unwrap_or(false);
+        Some(found)
     }
 
     /// [`Self::new`] with the values of the device.
@@ -186,7 +216,8 @@ impl Found {
     /// [`DeviceConfig::check`]. A name that is then empty is replaced, see [`found_name`]. The
     /// identifiers stay as the network has them: `None` for a device whose main identifier is not
     /// a [`usable_id`], and each other identifier that is not one is left out. An empty identifier
-    /// is also the "no change" item of the options page.
+    /// is also the "no change" item of the options page. The device requires no AirPlay
+    /// password.
     fn from_parts<'a>(
         id: Option<&str>,
         name: &str,
@@ -206,6 +237,7 @@ impl Found {
             addresses: addresses.iter().map(|a| a.ip).collect(),
             endpoints: endpoints(),
             known_ids: ids.filter(|id| usable_id(id)).map(str::to_string).collect(),
+            password_required: false,
         })
     }
 
@@ -435,9 +467,14 @@ fn matching_config<'a>(
 /// configuration of the same device, keeps its key, pairing id, name, volume option, Siri mode,
 /// play/pause option and the fields that this version does not know. A new device has the
 /// volume option and the play/pause option on.
+///
+/// `password` is the AirPlay password that ended the pairing, and the device stores it. `None`
+/// after a pairing with a PIN: `existing` then keeps its stored password, and a new device has
+/// none.
 fn paired_config(
     existing: Option<DeviceConfig>,
     credentials: Credentials,
+    password: Option<AirplayPassword>,
     found: Found,
     field: AddressField,
 ) -> DeviceConfig {
@@ -451,6 +488,9 @@ fn paired_config(
             cfg.known_ids = found.known_ids;
             cfg.address = address;
             cfg.manual_address = manual_address;
+            if password.is_some() {
+                cfg.airplay_password = password;
+            }
             cfg
         }
         None => DeviceConfig {
@@ -464,6 +504,7 @@ fn paired_config(
             global_volume: true,
             siri_mode: SiriMode::default(),
             play_pause_key: true,
+            airplay_password: password,
             unknown: UnknownFields::default(),
         },
     }
@@ -492,9 +533,10 @@ fn checked(cfg: DeviceConfig) -> Result<DeviceConfig, SetupError> {
 }
 
 /// The setup flow of the driver: the library flow with [`AppleTvSetup`] and the texts of the
-/// driver. `lost` has the devices that rejected the credentials, see
-/// [`DeviceSetup::attention`]. `host` asks the device manager to start a device without an
-/// actor, see [`ManagerHost::start_again`].
+/// driver. `lost` has the devices that rejected the credentials, and `passwords` the devices
+/// that need an AirPlay password, see [`DeviceSetup::attention`]. `host` asks the device manager
+/// to start a device without an actor, see [`ManagerHost::start_again`], and tells it that the
+/// user entered the stored AirPlay password again, see [`ManagerHost::password_stored`].
 ///
 /// # Errors
 ///
@@ -503,6 +545,7 @@ pub fn apple_tv_flow<N: Network>(
     network: N,
     store: DeviceStore<DeviceConfig>,
     lost: LostPairings,
+    passwords: PasswordMarks,
     host: ManagerHost,
 ) -> Result<DeviceSetupFlow<AppleTvSetup<N>>, CatalogError> {
     let texts = Catalog::builder().language("en_US", TEXTS).build()?;
@@ -510,6 +553,7 @@ pub fn apple_tv_flow<N: Network>(
         network,
         store: store.clone(),
         lost,
+        passwords,
         host,
     };
     Ok(DeviceSetupFlow::new(setup, store).with_texts(&texts))
@@ -543,6 +587,72 @@ fn pin_error(pin: &str) -> Option<&'static str> {
         Some("The PIN must have only digits")
     } else {
         None
+    }
+}
+
+/// The AirPlay password of a page, as the user entered it: nothing is trimmed. `None` for an
+/// empty or missing value. A text that [`AirplayPassword::fits`] refuses gives the error text,
+/// which does not contain the input.
+fn read_password(values: &InputValues) -> Result<Option<AirplayPassword>, &'static str> {
+    match values.get(pages::PASSWORD) {
+        None | Some("") => Ok(None),
+        Some(text) if AirplayPassword::fits(text) => {
+            Ok(Some(AirplayPassword::from(text.to_owned())))
+        }
+        Some(_) => Err(error_texts::PASSWORD_TOO_LONG),
+    }
+}
+
+/// The secret that ends a pairing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Secret {
+    /// The PIN that the Apple TV shows.
+    Pin,
+    /// The AirPlay password, for an Apple TV that announces that it requires one. Such an Apple
+    /// TV shows no PIN.
+    Password,
+}
+
+impl Secret {
+    /// The secret that the pairing with `found` ends with.
+    const fn of(found: &Found) -> Self {
+        if found.password_required {
+            Self::Password
+        } else {
+            Self::Pin
+        }
+    }
+
+    /// The page that asks for the secret of the Apple TV `name`.
+    fn page(self, name: &str) -> Form {
+        match self {
+            Self::Pin => pages::pin(name),
+            Self::Password => pages::password(name),
+        }
+    }
+
+    /// The name of the secret in a log line.
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Pin => "PIN",
+            Self::Password => "AirPlay password",
+        }
+    }
+
+    /// The text of the page that asks again after a wrong secret.
+    const fn again_text(self) -> &'static str {
+        match self {
+            Self::Pin => error_texts::NEW_PIN,
+            Self::Password => error_texts::WRONG_PASSWORD,
+        }
+    }
+
+    /// The text of the setup error of a wrong secret.
+    const fn wrong_text(self) -> &'static str {
+        match self {
+            Self::Pin => error_texts::WRONG_PIN,
+            Self::Password => error_texts::WRONG_PASSWORD,
+        }
     }
 }
 
@@ -580,6 +690,10 @@ mod error_texts {
     pub const WRONG_PIN: &str = "The Apple TV did not accept the PIN.";
     pub const NEW_PIN: &str =
         "The Apple TV did not accept the PIN. Enter the new PIN that it shows now.";
+    pub const WRONG_PASSWORD: &str = "The Apple TV did not accept the AirPlay password.";
+    pub const NO_PASSWORD: &str = "Enter the AirPlay password.";
+    pub const PASSWORD_TOO_LONG: &str =
+        "The AirPlay password is too long (255 characters at most).";
     pub const PAIRING_FAILED: &str = "The pairing with the Apple TV failed. Try again later.";
     pub const ENDED: &str = "The Apple TV ended the pairing. Try again.";
     pub const TIMEOUT: &str = "The Apple TV did not answer in time. Make sure it is on.";
@@ -590,13 +704,14 @@ mod error_texts {
     pub const SEARCH_FAILED: &str = "The search for Apple TV devices failed. Try again.";
 }
 
-/// The setup error of a failed pairing, with a text for the user.
-fn setup_error(e: &ratv::Error) -> SetupError {
+/// The setup error of a failed pairing, with a text for the user. `secret` is the secret that
+/// the pairing ends with: an error of a secret that the Apple TV did not accept names it.
+fn setup_error(e: &ratv::Error, secret: Secret) -> SetupError {
     use error_texts as t;
     match e {
-        e if e.is_auth() => SetupError::authorization(t::WRONG_PIN),
+        e if e.is_auth() => SetupError::authorization(secret.wrong_text()),
         e if e.is_closed() => SetupError::other(t::ENDED),
-        ratv::Error::PairingStep { source, .. } => setup_error(source),
+        ratv::Error::PairingStep { source, .. } => setup_error(source, secret),
         ratv::Error::Hap(_) => SetupError::authorization(t::PAIRING_FAILED),
         ratv::Error::Timeout | ratv::Error::NoAnswer(_) => SetupError::timeout(t::TIMEOUT),
         ratv::Error::Io(_) | ratv::Error::NoEndpoints => {
@@ -607,9 +722,9 @@ fn setup_error(e: &ratv::Error) -> SetupError {
 }
 
 /// Log a failed pairing and return its setup error, see [`setup_error`].
-fn pairing_failed(e: &ratv::Error) -> SetupError {
+fn pairing_failed(e: &ratv::Error, secret: Secret) -> SetupError {
     warn!("pairing failed: {e}");
-    setup_error(e)
+    setup_error(e, secret)
 }
 
 /// Log a failed scan.
@@ -643,7 +758,11 @@ pub struct AppleTvSetup<N = Ratv> {
     store: DeviceStore<DeviceConfig>,
     /// The devices that rejected the credentials, set by the links of the devices.
     lost: LostPairings,
-    /// Asks the device manager to start a device without an actor, see [`Self::to_store`].
+    /// The devices that need an AirPlay password, set by the links of the devices.
+    passwords: PasswordMarks,
+    /// Asks the device manager to start a device without an actor, see [`Self::to_store`], and
+    /// tells it that the user entered the stored AirPlay password again, see
+    /// [`Self::configure_device`].
     host: ManagerHost,
 }
 
@@ -653,7 +772,17 @@ impl<N: Network> AppleTvSetup<N> {
     /// new pairing, because the Apple TV closes its PIN dialog and shows a new PIN for the next
     /// pairing. The PIN page then shows again, until the last of [`MAX_WRONG_PINS`] wrong PINs ends
     /// the setup.
-    async fn pair_with(&self, ui: &mut SetupUi, found: &Found) -> Result<Credentials, SetupError> {
+    ///
+    /// For an Apple TV that announces that it requires an AirPlay password, the password page
+    /// takes the place of the PIN page, see [`Secret`], and the pairing ends with the entered
+    /// password. A stored password is never used. A wrong password follows the rules of a wrong
+    /// PIN. An empty or too long password is asked again and is not given to the network.
+    /// Returns the credentials, and the password if the password page asked for it.
+    async fn pair_with(
+        &self,
+        ui: &mut SetupUi,
+        found: &Found,
+    ) -> Result<(Credentials, Option<AirplayPassword>), SetupError> {
         let endpoints = &found.endpoints;
         let at = endpoints.companion.or(endpoints.airplay);
         info!(
@@ -661,49 +790,72 @@ impl<N: Network> AppleTvSetup<N> {
             RemoteText(&found.name),
             RemoteText(&found.model)
         );
+        let secret = Secret::of(found);
         let mut wrong = 0;
         loop {
-            let prompt = self.start_pairing(ui, found, wrong > 0).await?;
+            let prompt = self.start_pairing(ui, found, secret, wrong > 0).await?;
             let values = if wrong == 0 {
-                ui.ask(pages::pin(&found.name)).await?
+                ui.ask(secret.page(&found.name)).await?
             } else {
-                // The last asked form is the PIN page: no other form is asked in between.
-                ui.ask_again(error_texts::NEW_PIN).await?
+                // The last asked form is the page of the secret: no other form is asked in
+                // between.
+                ui.ask_again(secret.again_text()).await?
             };
-            let (pin, _) = ask_until_valid(ui, values, |values| {
-                let pin = values.get("pin").map_or("", str::trim);
-                pin_error(pin).map_or_else(|| Ok(pin.to_owned()), Err)
-            })
-            .await?;
-            match self
-                .network
-                .finish(prompt, &pin)
-                .instrument(setup_span())
-                .await
-            {
-                Ok(credentials) => {
+            let finished = match secret {
+                Secret::Pin => {
+                    let (pin, _) = ask_until_valid(ui, values, |values| {
+                        let pin = values.get("pin").map_or("", str::trim);
+                        pin_error(pin).map_or_else(|| Ok(pin.to_owned()), Err)
+                    })
+                    .await?;
+                    self.network
+                        .finish(prompt, &pin)
+                        .instrument(setup_span())
+                        .await
+                        .map(|credentials| (credentials, None))
+                }
+                Secret::Password => {
+                    let (password, _) = ask_until_valid(ui, values, |values| {
+                        read_password(values)?.ok_or(error_texts::NO_PASSWORD)
+                    })
+                    .await?;
+                    self.network
+                        .finish_with_password(prompt, &password)
+                        .instrument(setup_span())
+                        .await
+                        .map(|credentials| (credentials, Some(password)))
+                }
+            };
+            match finished {
+                Ok(paired) => {
                     info!("paired with {}", RemoteText(&found.name));
-                    return Ok(credentials);
+                    return Ok(paired);
                 }
                 Err(e) if e.is_auth() && wrong + 1 < MAX_WRONG_PINS => {
                     wrong += 1;
-                    info!("wrong PIN {wrong} of {MAX_WRONG_PINS}, pairing again: {e}");
+                    info!(
+                        "wrong {} {wrong} of {MAX_WRONG_PINS}, pairing again: {e}",
+                        secret.name()
+                    );
                 }
-                Err(e) => return Err(pairing_failed(&e)),
+                Err(e) => return Err(pairing_failed(&e, secret)),
             }
         }
     }
 
-    /// Start a pairing: the Apple TV shows a PIN. While the pairing starts, a page shows that the
-    /// driver connects to the Apple TV. With `after_wrong_pin`, a start that fails for a short
+    /// Start a pairing: the Apple TV shows a PIN, or it waits for its AirPlay password. While the
+    /// pairing starts, a page shows that the driver connects to the Apple TV. With `after_wrong`,
+    /// after a wrong PIN or a wrong AirPlay password, a start that fails for a short
     /// time (refused by the Apple TV or a network error, see [`ratv::Error::is_transient`]) is
     /// tried again. No start begins later than [`Network::pair_retry_limit`] after the first. A
     /// start that takes longer than [`Network::pair_time_limit`] in all fails with a timeout.
+    /// `secret` is for the text of an error, see [`setup_error`].
     async fn start_pairing(
         &self,
         ui: &mut SetupUi,
         found: &Found,
-        after_wrong_pin: bool,
+        secret: Secret,
+        after_wrong: bool,
     ) -> Result<N::Prompt, SetupError> {
         let page = Confirmation::new(format!("Connecting to {}", found.name)).id("connect");
         let step = self.network.pair_retry_step();
@@ -713,7 +865,7 @@ impl<N: Network> AppleTvSetup<N> {
             loop {
                 match self.network.pair(found).await {
                     Err(e)
-                        if after_wrong_pin
+                        if after_wrong
                             && e.is_transient()
                             && tokio::time::Instant::now() + step <= last_start =>
                     {
@@ -731,9 +883,9 @@ impl<N: Network> AppleTvSetup<N> {
             .await?
         else {
             warn!("pairing did not start within {limit:?}");
-            return Err(setup_error(&ratv::Error::Timeout));
+            return Err(setup_error(&ratv::Error::Timeout, secret));
         };
-        started.map_err(|e| pairing_failed(&e))
+        started.map_err(|e| pairing_failed(&e, secret))
     }
 
     /// `cfg` as [`checked`] gives it, for the library to store. Then ask the device manager to
@@ -763,10 +915,11 @@ impl<N: Network> AppleTvSetup<N> {
             .map_err(|e| discovery_failed(&e))?
             .ok_or_else(|| SetupError::not_found(error_texts::NOT_FOUND))?;
         found.name.clone_from(&cfg.name);
-        let credentials = self.pair_with(ui, &found).await?;
+        let (credentials, password) = self.pair_with(ui, &found).await?;
         self.to_store(paired_config(
             Some(cfg),
             credentials,
+            password,
             found,
             AddressField::Missing,
         ))
@@ -774,6 +927,13 @@ impl<N: Network> AppleTvSetup<N> {
 
     /// Scan the network, then show the options of a configured device. A device without an actor
     /// starts again, see [`Self::to_store`].
+    ///
+    /// The page has the AirPlay password field in three cases, see [`pages::configure`]. An
+    /// empty field keeps the stored password, and a password that is too long is asked again.
+    /// The setup makes no connect to check an entered password. Another password than the
+    /// stored one is stored with the device. The stored password, entered again, changes
+    /// nothing in the store, so the device manager is told with
+    /// [`ManagerHost::password_stored`]. That request is sent in no other case.
     async fn configure_device(
         &self,
         ui: &mut SetupUi,
@@ -791,12 +951,26 @@ impl<N: Network> AppleTvSetup<N> {
         found.retain(|f| {
             cfg.matches_any(f.ids()) || !devices.iter().any(|c| c.matches_any(f.ids()))
         });
-        let values = ui.ask(pages::configure(&cfg, &found, ui.expert())).await?;
-        let (address, values) = ask_until_valid(ui, values, |values| {
-            AddressField::parse(values.get("address"))
+        let marked = self.passwords.contains(&cfg.key);
+        let page = pages::configure(&cfg, &found, ui.expert(), marked);
+        let values = ui.ask(page).await?;
+        let ((address, password), values) = ask_until_valid(ui, values, |values| {
+            Ok((
+                AddressField::parse(values.get("address"))?,
+                read_password(values)?,
+            ))
         })
         .await?;
         configure(&mut cfg, &found, &values, address);
+        if let Some(password) = password {
+            if cfg.airplay_password.as_ref() == Some(&password) {
+                // Before the request of `to_store`: a device without an actor gets no message,
+                // and its new actor tries the password at its first connect.
+                self.host.password_stored(&cfg.key);
+            } else {
+                cfg.airplay_password = Some(password);
+            }
+        }
         self.to_store(cfg)
     }
 }
@@ -840,12 +1014,12 @@ impl<N: Network> DeviceSetup for AppleTvSetup<N> {
     /// `paired_config`, and starts again if it has no actor, see [`Self::to_store`].
     async fn pair(&self, ui: &mut SetupUi, choice: Choice) -> Result<DeviceConfig, SetupError> {
         let Choice { found, key, typed } = choice;
-        let credentials = self.pair_with(ui, &found).await?;
-        // The device can have changed while the PIN page was shown.
+        let (credentials, password) = self.pair_with(ui, &found).await?;
+        // The device can have changed while the PIN page or the password page was shown.
         let existing = self.store.get(&key);
         // The address page is the address field of this path.
         let field = typed.map_or(AddressField::Missing, AddressField::Entered);
-        self.to_store(paired_config(existing, credentials, found, field))
+        self.to_store(paired_config(existing, credentials, password, found, field))
     }
 
     /// The options of a new Apple TV, after the pairing. A configured device has none: the own
@@ -874,8 +1048,18 @@ impl<N: Network> DeviceSetup for AppleTvSetup<N> {
     /// status that its link got: pairing again fixes it. Not marked: a device where another
     /// device answers at the address, a device that cannot be reached, and a device that did
     /// not try to connect since the driver started.
+    ///
+    /// A device that needs an AirPlay password has a second mark, from the last
+    /// [`DeviceEvent::PasswordNeeded`](crate::device::DeviceEvent::PasswordNeeded) that its link
+    /// got. A device with both marks shows the mark of the rejected credentials.
     fn attention(&self, cfg: &DeviceConfig) -> Option<Text> {
-        self.lost.contains(&cfg.key).then(|| Text::from(PAIR_AGAIN))
+        if self.lost.contains(&cfg.key) {
+            Some(Text::from(PAIR_AGAIN))
+        } else if self.passwords.contains(&cfg.key) {
+            Some(Text::from(PASSWORD_NEEDED))
+        } else {
+            None
+        }
     }
 
     fn menu_actions(&self) -> Vec<MenuAction> {

@@ -20,7 +20,7 @@ mod siri;
 #[cfg(test)]
 pub(super) mod tests;
 
-use crate::config_store::DeviceConfig;
+use crate::config_store::{AirplayPassword, DeviceConfig};
 use crate::device::commands::Seek;
 use crate::device::state::{AppInfo, Dirty, ItemArtwork, Power, Snapshot};
 use crate::device::{
@@ -242,6 +242,11 @@ fn replace_handle(ctx: &mut Ctx<AppleTvActor>, slot: &mut Option<SpawnHandle>, n
     }
 }
 
+/// The AirPlay password of an MRP connect that ended with a password error. `None`: the
+/// connect had no password.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Refused(Option<AirplayPassword>);
+
 #[allow(
     clippy::struct_excessive_bools,
     reason = "each bool is a fact of its own"
@@ -272,6 +277,16 @@ pub struct AppleTvActor {
     /// error. `false` when another device had the address. Used only with
     /// [`DeviceStatus::AuthError`].
     rejected: bool,
+    /// The AirPlay password of an MRP connect that ended with a password error. `None`: no
+    /// such connect, or the value was cleared.
+    /// While it equals the password of [`Self::cfg`], no MRP connect starts, see
+    /// [`Self::mrp_allowed`]. Cleared only by [`Self::connect_asked`] (a value without a
+    /// password), [`Self::update_config`] (another password, pairing, address or identifiers),
+    /// [`Self::password_stored`] and [`Self::mrp_opened`]. A close of the connection keeps it.
+    refused: Option<Refused>,
+    /// The mark of the device for a needed AirPlay password, as the last
+    /// [`DeviceEvent::PasswordNeeded`] told it. Set with [`Self::set_password_needed`].
+    password_needed: bool,
     /// A Remote or a command wants a connection. False while `Connected` only in the wait
     /// of a [`DeviceMsg::Disconnect`].
     want: bool,
@@ -437,6 +452,8 @@ impl AppleTvActor {
             status: DeviceStatus::Disconnected,
             status_tx: watch::Sender::new(DeviceStatus::Disconnected),
             rejected: false,
+            refused: None,
+            password_needed: false,
             want: false,
             shown_want: false,
             remove_cache: false,
@@ -582,8 +599,18 @@ impl AppleTvActor {
         }
     }
 
+    /// Set the mark of the device for a needed AirPlay password and tell the link, if it
+    /// changed.
+    fn set_password_needed(&mut self, needed: bool) {
+        if self.password_needed != needed {
+            self.password_needed = needed;
+            self.sink.send_event(DeviceEvent::PasswordNeeded(needed));
+        }
+    }
+
     /// Use a new configuration. A new name is shown in the output names and in a new media player
-    /// definition. A new Siri mode is logged and sets whether Siri can start.
+    /// definition. A new Siri mode is logged and sets whether Siri can start. The refused
+    /// AirPlay password and its mark stay: [`Self::update_config`] clears them.
     fn set_config(&mut self, cfg: DeviceConfig) {
         let mut dirty = Dirty::NONE;
         let siri_mode = cfg.siri_mode != self.cfg.siri_mode;
@@ -797,6 +824,7 @@ impl AppleTvActor {
                 ctx.stop();
             }
             DeviceMsg::UpdateConfig(cfg) => self.update_config(cfg, ctx),
+            DeviceMsg::PasswordStored => self.password_stored(self.mrp_open(), ctx),
             DeviceMsg::Command(msg, reply) => {
                 let _ = reply.send(self.command(msg, ctx));
             }
@@ -906,7 +934,20 @@ impl AppleTvActor {
         // A Remote wants the device, for example after it woke. An open connection can have
         // missed changes, or the Apple TV does not answer on it.
         let connected = self.status == DeviceStatus::Connected;
+        // A connect without a password that ended with a password error is tried again: the
+        // setting of the Apple TV may be off now, and the connect sends no password. A refused
+        // password stays, so it is not sent again.
+        let retry_mrp = matches!(self.refused, Some(Refused(None)));
+        let left_out = !self.mrp_allowed();
+        if retry_mrp {
+            self.refused = None;
+        }
         self.start_connect_for_remote(ctx);
+        // A connection without MRP tries it now. A connect that runs gets the join or a try at
+        // its end.
+        if retry_mrp && left_out && self.status == DeviceStatus::Connected {
+            self.start_missing(None, ctx);
+        }
         if connected {
             self.refresh(ctx, "connect asked");
         }
@@ -1008,10 +1049,17 @@ impl AppleTvActor {
         // pairing valid: a pairing error stays, and the next connect uses the option.
         let option =
             cfg.play_pause_key != self.cfg.play_pause_key && self.status != DeviceStatus::AuthError;
+        let password = cfg.airplay_password != self.cfg.airplay_password;
         self.set_config(cfg);
         self.cfg_version += 1;
         if target {
             self.endpoints = None;
+        }
+        // The Apple TV may be another one, the setup has paired with the password, or the user
+        // stored another password: MRP is allowed again.
+        if target || password {
+            self.refused = None;
+            self.set_password_needed(false);
         }
         let reconnect = target || option;
         if reconnect && self.want {
@@ -1023,6 +1071,38 @@ impl AppleTvActor {
         } else if reconnect && self.status == DeviceStatus::AuthError {
             // The new configuration may work. The next connect request tries it.
             self.set_status(DeviceStatus::Disconnected);
+        } else if password && !reconnect {
+            // ratv takes the password at each MRP connect, so Companion stays open.
+            self.try_password(self.mrp_open(), ctx);
+        }
+    }
+
+    /// See [`DeviceMsg::PasswordStored`]. MRP is allowed again, the mark ends, and the password
+    /// is tried, see [`Self::try_password`]. `mrp_open`: MRP is open in the handle.
+    fn password_stored(&mut self, mrp_open: bool, ctx: &mut Ctx<Self>) {
+        self.refused = None;
+        self.set_password_needed(false);
+        self.try_password(mrp_open, ctx);
+    }
+
+    /// Try MRP with the AirPlay password that the setup stored, without a new connect of the
+    /// device. `mrp_open`: MRP is open in the handle.
+    ///
+    /// - Connected without MRP and wanted: a try of the missing protocols starts now, with the
+    ///   waits from the start. A try that runs goes on: its end starts the next one when it used
+    ///   another password.
+    /// - Connected without MRP in the wait of a [`DeviceMsg::Disconnect`]: the timer of the tries
+    ///   starts, so that a connect request or a command in the wait tries MRP.
+    /// - MRP open, a connect that runs, or no connection: nothing. The next MRP connect uses the
+    ///   password, and a connect that ends without MRP gets the join or a try at its end.
+    fn try_password(&mut self, mrp_open: bool, ctx: &mut Ctx<Self>) {
+        if mrp_open || self.status != DeviceStatus::Connected {
+            return;
+        }
+        if !self.want {
+            self.schedule_missing(ctx);
+        } else if !self.missing_running {
+            self.start_missing(None, ctx);
         }
     }
 }

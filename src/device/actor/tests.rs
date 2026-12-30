@@ -3,6 +3,7 @@
 
 //! Test helpers for the actor, and tests of the parent module.
 
+use super::connect::Refusal;
 use super::ctx::tests::ready_rx;
 use super::*;
 use crate::config_store::{FileStore, SiriMode};
@@ -453,22 +454,25 @@ fn no_link() -> mpsc::UnboundedSender<DeviceEvent> {
     mpsc::unbounded_channel().0
 }
 
-/// A device event without its data. A status has its `wanted` flag.
+/// A device event without its data. A status has its `wanted` flag, and a password event its
+/// value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Seen {
     Status(DeviceStatus, bool),
     Changes,
     MediaPlayer,
+    PasswordNeeded(bool),
 }
 
-/// The status, change and definition events that are queued, without their data. Changes in a
-/// row count once.
+/// The status, change, definition and password events that are queued, without their data.
+/// Changes in a row count once.
 pub(super) fn take_seen(events: &mut mpsc::UnboundedReceiver<DeviceEvent>) -> Vec<Seen> {
     let mut seen: Vec<_> = std::iter::from_fn(|| events.try_recv().ok())
         .filter_map(|msg| match msg {
             DeviceEvent::Status { status, wanted, .. } => Some(Seen::Status(status, wanted)),
             DeviceEvent::Change(_) => Some(Seen::Changes),
             DeviceEvent::MediaPlayer(_) => Some(Seen::MediaPlayer),
+            DeviceEvent::PasswordNeeded(needed) => Some(Seen::PasswordNeeded(needed)),
             // An actor does not send it: only tests send it to a link.
             DeviceEvent::Panic => None,
         })
@@ -514,7 +518,10 @@ async fn status_tells_whether_the_connection_is_wanted() {
         let statuses: Vec<_> = std::iter::from_fn(|| events.try_recv().ok())
             .filter_map(|msg| match msg {
                 DeviceEvent::Status { status, wanted, .. } => Some((status, wanted)),
-                DeviceEvent::Change(_) | DeviceEvent::MediaPlayer(_) | DeviceEvent::Panic => None,
+                DeviceEvent::Change(_)
+                | DeviceEvent::MediaPlayer(_)
+                | DeviceEvent::PasswordNeeded(_)
+                | DeviceEvent::Panic => None,
             })
             .collect();
         assert_eq!(
@@ -555,9 +562,10 @@ async fn pairing_error_tells_whether_the_credentials_were_rejected() {
                         wanted,
                         rejected,
                     } => Some((status, wanted, rejected)),
-                    DeviceEvent::Change(_) | DeviceEvent::MediaPlayer(_) | DeviceEvent::Panic => {
-                        None
-                    }
+                    DeviceEvent::Change(_)
+                    | DeviceEvent::MediaPlayer(_)
+                    | DeviceEvent::PasswordNeeded(_)
+                    | DeviceEvent::Panic => None,
                 })
                 .collect();
             let last = statuses.pop();
@@ -1649,6 +1657,1235 @@ async fn standby_end_in_a_disconnect_wait_keeps_the_connection() {
             (DeviceStatus::Connected, true),
             status_and_want(&actor).await
         );
+    })
+    .await;
+}
+
+/// The password error of an MRP connect without a password.
+pub(super) fn required() -> ratv::Error {
+    ratv_airplay::Error::PasswordRequired.into()
+}
+
+/// The password error of an MRP connect with a password that the Apple TV does not accept.
+pub(super) fn rejected() -> ratv::Error {
+    ratv_airplay::Error::PasswordRejected.into()
+}
+
+/// The password error of an MRP connect after the Apple TV locked its password check.
+pub(super) fn locked() -> ratv::Error {
+    ratv_airplay::Error::PasswordLocked.into()
+}
+
+/// Makes one of the password errors.
+pub(super) type MakeError = fn() -> ratv::Error;
+
+/// The Companion and the AirPlay endpoint of a device.
+pub(super) fn both_endpoints() -> Endpoints {
+    let addr = |s: &str| Some(s.parse().expect("address"));
+    Endpoints::new(addr("192.0.2.6:49153"), addr("192.0.2.6:7000"))
+}
+
+/// What the password tests read of an actor.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Mrp {
+    refused: Option<Refused>,
+    /// The mark of the device.
+    needed: bool,
+    /// The timer of the tries of the missing protocols is set.
+    timer: bool,
+}
+
+impl Mrp {
+    /// Nothing is refused, and the device has no mark.
+    pub(super) const fn allowed(timer: bool) -> Self {
+        Self {
+            refused: None,
+            needed: false,
+            timer,
+        }
+    }
+
+    /// The Apple TV refused `password`: the device is marked, and no try is planned.
+    pub(super) const fn marked(password: Option<AirplayPassword>) -> Self {
+        Self {
+            refused: Some(Refused(password)),
+            needed: true,
+            timer: false,
+        }
+    }
+
+    /// The Apple TV refused `password`, which is not the one of the configuration: no mark.
+    pub(super) const fn earlier(password: Option<AirplayPassword>, timer: bool) -> Self {
+        Self {
+            refused: Some(Refused(password)),
+            needed: false,
+            timer,
+        }
+    }
+
+    /// As `self`, with the mark from before.
+    pub(super) fn still_marked(self) -> Self {
+        Self {
+            needed: true,
+            ..self
+        }
+    }
+}
+
+/// The values of [`Mrp`] of `act`.
+pub(super) fn mrp(act: &AppleTvActor) -> Mrp {
+    Mrp {
+        refused: act.refused.clone(),
+        needed: act.password_needed,
+        timer: act.timers.missing.is_some(),
+    }
+}
+
+/// `text` as a stored AirPlay password. `None`: no password.
+pub(super) fn stored(text: Option<&str>) -> Option<AirplayPassword> {
+    text.and_then(crate::config_store::tests::password)
+}
+
+/// The configuration of `act` with the AirPlay password `text`.
+pub(super) fn with_password(act: &AppleTvActor, text: &str) -> DeviceConfig {
+    DeviceConfig {
+        airplay_password: stored(Some(text)),
+        ..act.cfg.clone()
+    }
+}
+
+/// The values of the password events in `seen`.
+pub(super) fn marks(seen: &[Seen]) -> Vec<bool> {
+    seen.iter()
+        .filter_map(|event| match event {
+            Seen::PasswordNeeded(needed) => Some(*needed),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Whether the first call of a connect that starts now has the AirPlay endpoint. `None`: the
+/// connect searches first.
+pub(super) fn first_call_airplay(act: &AppleTvActor) -> Option<bool> {
+    act.connect_plan()
+        .first_call()
+        .map(|ep| ep.airplay.is_some())
+}
+
+/// A state of the connection that a test without a handle can show.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum At {
+    /// No connection, and none is wanted.
+    NotConnected,
+    /// Connected and wanted.
+    Connected,
+    /// Connected, in the wait of a `Disconnect`.
+    DisconnectWait,
+    /// A connect is shown, without a connect that runs.
+    Connecting,
+}
+
+impl At {
+    pub(super) const ALL: [Self; 4] = [
+        Self::NotConnected,
+        Self::Connected,
+        Self::DisconnectWait,
+        Self::Connecting,
+    ];
+}
+
+/// Put `act` in the state `at`.
+pub(super) fn put(act: &mut AppleTvActor, at: At) {
+    let (want, status) = match at {
+        At::NotConnected => (false, DeviceStatus::Disconnected),
+        At::Connected => (true, DeviceStatus::Connected),
+        At::DisconnectWait => (false, DeviceStatus::Connected),
+        At::Connecting => (true, DeviceStatus::Connecting),
+    };
+    act.want = want;
+    act.set_status(status);
+}
+
+/// Give `act` the stored AirPlay password `password`, the last endpoints of both services, and
+/// a wanted connection. The actor has no handle, so MRP counts as missing.
+pub(super) fn connected_without_mrp(act: &mut AppleTvActor, password: Option<&str>) {
+    act.cfg.airplay_password = stored(password);
+    act.endpoints = Some(both_endpoints());
+    put(act, At::Connected);
+}
+
+/// [`connected_without_mrp`], then a try of MRP ends with the password error `e`: the device
+/// is marked.
+pub(super) fn refuse(
+    act: &mut AppleTvActor,
+    ctx: &mut Ctx<AppleTvActor>,
+    password: Option<&str>,
+    e: &ratv::Error,
+) {
+    connected_without_mrp(act, password);
+    act.missing_failed(e, stored(password), false, ctx);
+    assert_eq!(Mrp::marked(stored(password)), mrp(act));
+}
+
+/// Runs `setup` and then `test` on a new actor, each in one turn of the actor. Returns the
+/// result of `test` and the events that the actor sent to the link during it.
+pub(super) async fn after<R: Send + 'static>(
+    name: &str,
+    setup: impl FnOnce(&mut AppleTvActor, &mut Ctx<AppleTvActor>) + Send + 'static,
+    test: impl FnOnce(&mut AppleTvActor, &mut Ctx<AppleTvActor>) -> R + Send + 'static,
+) -> (R, Vec<Seen>) {
+    let (tx, mut events) = mpsc::unbounded_channel();
+    let actor = idle_actor_with(name, tx);
+    actor.send(RunCtx(setup)).await.expect("send");
+    take_seen(&mut events);
+    let result = actor.send(RunCtx(test)).await.expect("send");
+    (result, take_seen(&mut events))
+}
+
+/// A connect request while nothing is refused starts no try of the missing protocols: tries
+/// that a pairing error stopped stay stopped.
+#[tokio::test]
+async fn an_ask_with_an_empty_refused_value_starts_no_try() {
+    local(async {
+        for password in [None, Some("secret")] {
+            let (state, seen) = after(
+                &format!("ask-empty-{}", password.is_some()),
+                move |act, _| connected_without_mrp(act, password),
+                |act, ctx| {
+                    act.dispatch(DeviceMsg::Connect, ctx);
+                    (mrp(act), act.missing_running)
+                },
+            )
+            .await;
+            assert_eq!((Mrp::allowed(false), false), state, "{password:?}");
+            assert_eq!(Vec::<Seen>::new(), seen, "{password:?}");
+        }
+    })
+    .await;
+}
+
+/// The state after `msg` for a device whose Apple TV refused the stored password with the error
+/// of `make`, in the state `at`: the values of [`Mrp`], [`first_call_airplay`], and whether a
+/// try of the missing protocols runs. Also returns the password events of `msg`.
+async fn ask_with_a_refused_password(
+    name: &str,
+    make: MakeError,
+    at: At,
+    msg: DeviceMsg,
+) -> ((Mrp, Option<bool>, bool), Vec<bool>) {
+    let (state, seen) = after(
+        name,
+        move |act, ctx| {
+            refuse(act, ctx, Some("secret"), &make());
+            put(act, at);
+        },
+        move |act, ctx| {
+            act.dispatch(msg, ctx);
+            let state = (mrp(act), first_call_airplay(act), act.missing_running);
+            // Stops a connect that the message started, so the test does no IO.
+            act.close(ctx);
+            state
+        },
+    )
+    .await;
+    (state, marks(&seen))
+}
+
+/// A Remote that asks for a device whose Apple TV did not accept the stored password, or
+/// locked its check, starts no MRP connect: the refused password and the mark stay, no try
+/// starts, and a connect has no AirPlay endpoint.
+#[tokio::test]
+async fn a_remote_that_asks_sends_no_stored_password_again() {
+    local(async {
+        let kept = (Mrp::marked(stored(Some("secret"))), Some(false), false);
+        for (error, make) in [("rejected", rejected as MakeError), ("locked", locked)] {
+            for at in At::ALL {
+                let name = format!("ask-stored-{error}-{at:?}");
+                let state = ask_with_a_refused_password(&name, make, at, DeviceMsg::Connect).await;
+                assert_eq!((kept.clone(), Vec::new()), state, "{name}");
+            }
+        }
+    })
+    .await;
+}
+
+/// A command that finds the end of a standby counts as a Remote that asks: a refused stored
+/// password is not sent again.
+#[tokio::test]
+async fn a_standby_end_that_a_command_finds_sends_no_stored_password_again() {
+    local(async {
+        let kept = (Mrp::marked(stored(Some("secret"))), Some(false), false);
+        for at in [At::Connected, At::DisconnectWait] {
+            let name = format!("standby-end-stored-{at:?}");
+            let state =
+                ask_with_a_refused_password(&name, rejected, at, DeviceMsg::StandbyEnded).await;
+            assert_eq!((kept.clone(), Vec::new()), state, "{name}");
+        }
+    })
+    .await;
+}
+
+/// The rule is by the value that was refused, not by the kind of the error: after the error of
+/// a needed password for a connect that had a stored password, a Remote that asks starts no
+/// MRP connect.
+#[tokio::test]
+async fn a_required_error_with_a_stored_password_is_not_tried_when_a_remote_asks() {
+    local(async {
+        let kept = (Mrp::marked(stored(Some("secret"))), Some(false), false);
+        for at in At::ALL {
+            let name = format!("ask-required-stored-{at:?}");
+            let state = ask_with_a_refused_password(&name, required, at, DeviceMsg::Connect).await;
+            assert_eq!((kept.clone(), Vec::new()), state, "{name}");
+        }
+    })
+    .await;
+}
+
+/// The states after `msg` for a device without a stored password whose Apple TV asked for one,
+/// in the state `at`: after the message, with [`first_call_airplay`] and `want`; when the
+/// tries run, which for a connect is at its end; and after the next try ended with the same
+/// error. Also returns the password events of all of it.
+async fn ask_without_a_password(
+    name: &str,
+    at: At,
+    msg: DeviceMsg,
+) -> (((Mrp, Option<bool>, bool), Mrp, Mrp), Vec<bool>) {
+    let (state, seen) = after(
+        name,
+        move |act, ctx| {
+            refuse(act, ctx, None, &required());
+            put(act, at);
+        },
+        move |act, ctx| {
+            act.dispatch(msg, ctx);
+            let asked = (mrp(act), first_call_airplay(act), act.want);
+            if matches!(at, At::NotConnected | At::Connecting) {
+                // The connect ends with a handle without MRP, and the tries start.
+                end_connect(act, ctx);
+                act.start_missing(None, ctx);
+            }
+            let tried = mrp(act);
+            act.missing_failed(&required(), None, false, ctx);
+            let stopped = mrp(act);
+            // Stops what the message started, so the test does no IO.
+            act.close(ctx);
+            (asked, tried, stopped)
+        },
+    )
+    .await;
+    (state, marks(&seen))
+}
+
+/// A Remote that asks for a device without a stored password tries MRP again after a password
+/// error: the connect sends no password. The mark stays during the try, and the same error
+/// stops the tries again.
+#[tokio::test]
+async fn a_remote_that_asks_tries_mrp_of_a_device_without_a_password() {
+    local(async {
+        for at in At::ALL {
+            let name = format!("ask-no-password-{at:?}");
+            let (state, events) = ask_without_a_password(&name, at, DeviceMsg::Connect).await;
+            // A connection tries at once. A connect has the AirPlay endpoint, or gets the try
+            // at its end.
+            let at_once = matches!(at, At::Connected | At::DisconnectWait);
+            let asked = Mrp::allowed(at_once).still_marked();
+            let tried = Mrp::allowed(true).still_marked();
+            assert_eq!(
+                ((asked, Some(true), true), tried, Mrp::marked(None)),
+                state,
+                "{name}"
+            );
+            assert_eq!(Vec::<bool>::new(), events, "{name}: the mark stays");
+        }
+    })
+    .await;
+}
+
+/// A command that finds the end of a standby counts as a Remote that asks: a device without a
+/// stored password tries MRP again.
+#[tokio::test]
+async fn a_standby_end_that_a_command_finds_tries_mrp_of_a_device_without_a_password() {
+    local(async {
+        for at in [At::Connected, At::DisconnectWait] {
+            let name = format!("standby-end-no-password-{at:?}");
+            let (state, events) = ask_without_a_password(&name, at, DeviceMsg::StandbyEnded).await;
+            let tried = || Mrp::allowed(true).still_marked();
+            assert_eq!(
+                ((tried(), Some(true), true), tried(), Mrp::marked(None)),
+                state,
+                "{name}"
+            );
+            assert_eq!(Vec::<bool>::new(), events, "{name}: the mark stays");
+        }
+    })
+    .await;
+}
+
+/// A password that the Apple TV refused is tried again when the user stores it after another
+/// password.
+#[tokio::test]
+async fn a_refused_password_stored_again_is_tried() {
+    local(async {
+        let (state, seen) = after(
+            "stored-again-after-another",
+            |act, ctx| refuse(act, ctx, Some("first"), &rejected()),
+            |act, ctx| {
+                act.update_config(with_password(act, "second"), ctx);
+                let second = mrp(act);
+                // The try with the second password ends.
+                act.missing_failed(&rejected(), stored(Some("second")), false, ctx);
+                let refused = mrp(act);
+                act.update_config(with_password(act, "first"), ctx);
+                (
+                    second,
+                    refused,
+                    mrp(act),
+                    act.mrp_allowed(),
+                    act.missing_step,
+                )
+            },
+        )
+        .await;
+        let refused = Mrp::marked(stored(Some("second")));
+        assert_eq!(
+            (Mrp::allowed(true), refused, Mrp::allowed(true), true, 0),
+            state
+        );
+        assert_eq!(vec![false, true, false], marks(&seen));
+    })
+    .await;
+}
+
+/// The stored password, entered again: the message clears the refused password and the mark,
+/// and the password is tried as the state of the device allows. The configuration stays.
+#[tokio::test]
+async fn the_same_password_stored_again_is_tried() {
+    local(async {
+        // Connected without MRP and wanted: a try now, with the waits from the start. A
+        // password error of it marks the device again and starts no further try.
+        let (state, seen) = after(
+            "same-password-connected",
+            |act, ctx| {
+                refuse(act, ctx, Some("secret"), &rejected());
+                act.missing_step = 4;
+            },
+            |act, ctx| {
+                let version = act.cfg_version;
+                act.dispatch(DeviceMsg::PasswordStored, ctx);
+                let tried = (mrp(act), act.missing_step, act.status);
+                act.missing_failed(&rejected(), stored(Some("secret")), false, ctx);
+                (tried, mrp(act), act.cfg_version == version)
+            },
+        )
+        .await;
+        let tried = (Mrp::allowed(true), 0, DeviceStatus::Connected);
+        let again = Mrp::marked(stored(Some("secret")));
+        assert_eq!((tried, again, true), state);
+        assert_eq!(vec![false, true], marks(&seen));
+
+        // The other states: whether the timer of the tries is set after the message, and the
+        // number of connects started.
+        for (at, running, timer) in [
+            // A try runs: it is the try.
+            (At::Connected, true, false),
+            // No try while not wanted. The timer is for a request or a command in the wait.
+            (At::DisconnectWait, false, true),
+            // The connect gets the join or a try at its end.
+            (At::Connecting, false, false),
+            // The next connect uses the password.
+            (At::NotConnected, false, false),
+        ] {
+            let name = format!("same-password-{at:?}-{running}");
+            let (state, seen) = after(
+                &name,
+                move |act, ctx| {
+                    refuse(act, ctx, Some("secret"), &rejected());
+                    put(act, at);
+                    act.missing_running = running;
+                },
+                |act, ctx| {
+                    act.dispatch(DeviceMsg::PasswordStored, ctx);
+                    (mrp(act), act.connects, first_call_airplay(act))
+                },
+            )
+            .await;
+            assert_eq!((Mrp::allowed(timer), 0, Some(true)), state, "{name}");
+            assert_eq!(vec![false], marks(&seen), "{name}");
+        }
+
+        // MRP open: nothing starts.
+        let (state, _) = after(
+            "same-password-mrp-open",
+            |act, _| connected_without_mrp(act, Some("secret")),
+            |act, ctx| {
+                act.password_stored(true, ctx);
+                (mrp(act), act.connects, act.status)
+            },
+        )
+        .await;
+        assert_eq!((Mrp::allowed(false), 0, DeviceStatus::Connected), state);
+
+        // The play/pause option changes before the message: the device connects again without
+        // MRP, and that connect gets the try at its end.
+        let other_option = |act: &AppleTvActor| DeviceConfig {
+            play_pause_key: !act.cfg.play_pause_key,
+            ..act.cfg.clone()
+        };
+        let (state, seen) = after(
+            "same-password-after-option",
+            |act, ctx| refuse(act, ctx, Some("secret"), &rejected()),
+            move |act, ctx| {
+                act.update_config(other_option(act), ctx);
+                let connecting = (mrp(act), first_call_airplay(act), act.connects);
+                act.dispatch(DeviceMsg::PasswordStored, ctx);
+                let stored = mrp(act);
+                // The connect ends with a handle without MRP.
+                end_connect(act, ctx);
+                act.start_missing(None, ctx);
+                let ended = mrp(act);
+                act.close(ctx);
+                (connecting, stored, ended)
+            },
+        )
+        .await;
+        let connecting = (Mrp::marked(stored(Some("secret"))), Some(false), 1);
+        assert_eq!((connecting, Mrp::allowed(false), Mrp::allowed(true)), state);
+        assert_eq!(vec![false], marks(&seen));
+
+        // The option changes after the message: the connect has the AirPlay endpoint.
+        let (state, seen) = after(
+            "same-password-before-option",
+            |act, ctx| refuse(act, ctx, Some("secret"), &rejected()),
+            move |act, ctx| {
+                act.dispatch(DeviceMsg::PasswordStored, ctx);
+                act.update_config(other_option(act), ctx);
+                let state = (mrp(act), first_call_airplay(act), act.connects);
+                act.close(ctx);
+                state
+            },
+        )
+        .await;
+        assert_eq!((Mrp::allowed(false), Some(true), 1), state);
+        assert_eq!(vec![false], marks(&seen));
+    })
+    .await;
+}
+
+/// Another password together with another address connects again as for a new address, with
+/// the new password, and the mark ends.
+#[tokio::test]
+async fn a_new_password_with_a_new_address_reconnects_and_clears_the_mark() {
+    use ratv::ExposeSecret;
+    local(async {
+        let (state, seen) = after(
+            "new-password-and-address",
+            |act, ctx| refuse(act, ctx, Some("old"), &rejected()),
+            |act, ctx| {
+                let cfg = DeviceConfig {
+                    address: Some("192.0.2.7".parse().expect("ip")),
+                    ..with_password(act, "new")
+                };
+                act.update_config(cfg, ctx);
+                let password = act.client_options().0.airplay_password;
+                let state = (
+                    mrp(act),
+                    act.status,
+                    act.connects,
+                    act.endpoints,
+                    act.connect_plan().second_call(both_endpoints(), false),
+                    password.map(|p| p.expose_secret().to_owned()),
+                );
+                act.close(ctx);
+                state
+            },
+        )
+        .await;
+        let connecting = DeviceStatus::Connecting;
+        let found = Some(both_endpoints());
+        let password = Some("new".to_owned());
+        assert_eq!(
+            (Mrp::allowed(false), connecting, 1, None, found, password),
+            state
+        );
+        assert_eq!(vec![false], marks(&seen));
+    })
+    .await;
+}
+
+/// The configuration of `act` with another pairing id, or with another address.
+fn other_target(act: &AppleTvActor, pairing: bool) -> DeviceConfig {
+    let mut cfg = act.cfg.clone();
+    if pairing {
+        cfg.pairing_id = "aa:bb:cc:dd:ee:ff".into();
+    } else {
+        cfg.address = Some("192.0.2.7".parse().expect("ip"));
+    }
+    cfg
+}
+
+/// Another pairing or address allows MRP for the next connect, which has the AirPlay endpoint.
+/// A password error of that connect marks the device again, and MRP is left out again.
+#[tokio::test]
+async fn a_new_pairing_or_address_tries_mrp_once() {
+    local(async {
+        for pairing in [true, false] {
+            let (state, seen) = after(
+                &format!("new-target-once-{pairing}"),
+                |act, ctx| refuse(act, ctx, Some("secret"), &rejected()),
+                move |act, ctx| {
+                    act.update_config(other_target(act, pairing), ctx);
+                    let found = both_endpoints();
+                    let tried = act.connect_plan().second_call(found, false);
+                    let connects = act.connects;
+                    // The connect ends with a password error of MRP.
+                    end_connect(act, ctx);
+                    let used = act.cfg.airplay_password.clone();
+                    let refusal = act.password_refused(&rejected(), used, false, ctx);
+                    let after = act.connect_plan().second_call(found, false);
+                    let state = (tried, connects, refusal, mrp(act), after);
+                    act.close(ctx);
+                    state
+                },
+            )
+            .await;
+            let both = both_endpoints();
+            let companion = Endpoints::new(both.companion, None);
+            let marked = Mrp::marked(stored(Some("secret")));
+            assert_eq!(
+                (Some(both), 1, Refusal::Marked, marked, Some(companion)),
+                state,
+                "pairing: {pairing}"
+            );
+            assert_eq!(vec![false, true], marks(&seen), "pairing: {pairing}");
+        }
+    })
+    .await;
+}
+
+/// Another pairing or address ends the mark and the refused password, also of a device that is
+/// not wanted.
+#[tokio::test]
+async fn a_new_pairing_or_address_clears_the_mark() {
+    local(async {
+        for pairing in [true, false] {
+            for at in [At::Connected, At::DisconnectWait, At::NotConnected] {
+                let name = format!("new-target-mark-{pairing}-{at:?}");
+                let (state, seen) = after(
+                    &name,
+                    move |act, ctx| {
+                        refuse(act, ctx, Some("secret"), &rejected());
+                        put(act, at);
+                    },
+                    move |act, ctx| {
+                        act.update_config(other_target(act, pairing), ctx);
+                        let state = (mrp(act), act.connects);
+                        act.close(ctx);
+                        state
+                    },
+                )
+                .await;
+                // Only a wanted device connects again.
+                let connects = u64::from(matches!(at, At::Connected));
+                assert_eq!((Mrp::allowed(false), connects), state, "{name}");
+                assert_eq!(vec![false], marks(&seen), "{name}");
+            }
+        }
+    })
+    .await;
+}
+
+/// Another password for a device that is connected without MRP and wanted starts a try of the
+/// missing protocols at once, with the waits from the start. The connection stays: nothing
+/// closes, and no connect starts.
+#[tokio::test]
+async fn a_new_password_tries_mrp_at_once() {
+    local(async {
+        let (state, seen) = after(
+            "new-password-at-once",
+            |act, ctx| {
+                refuse(act, ctx, Some("old"), &rejected());
+                act.missing_step = 4;
+            },
+            |act, ctx| {
+                let before = (act.generation, act.connects, act.close_count());
+                act.update_config(with_password(act, "new"), ctx);
+                let kept = before == (act.generation, act.connects, act.close_count());
+                let shown = *act.status_tx.borrow();
+                (mrp(act), act.missing_step, act.status, shown, kept)
+            },
+        )
+        .await;
+        let connected = DeviceStatus::Connected;
+        assert_eq!((Mrp::allowed(true), 0, connected, connected, true), state);
+        assert_eq!(vec![Seen::PasswordNeeded(false)], seen);
+    })
+    .await;
+}
+
+/// Another password while a try runs: the try goes on. When it ends without MRP, the next try
+/// starts at once with the waits from the start, after a password error and after another
+/// error. Its password error sets no mark.
+#[tokio::test]
+async fn a_new_password_during_a_try_starts_a_new_try() {
+    local(async {
+        for password_error in [true, false] {
+            let (state, seen) = after(
+                &format!("new-password-during-try-{password_error}"),
+                |act, ctx| {
+                    connected_without_mrp(act, Some("old"));
+                    act.missing_running = true;
+                    act.missing_step = 3;
+                    act.schedule_missing(ctx);
+                },
+                move |act, ctx| {
+                    act.update_config(with_password(act, "new"), ctx);
+                    let running = (mrp(act), act.missing_step);
+                    // The try ends.
+                    act.missing_running = false;
+                    let e = if password_error {
+                        rejected()
+                    } else {
+                        ratv::Error::NoEndpoints
+                    };
+                    act.missing_failed(&e, stored(Some("old")), false, ctx);
+                    (running, mrp(act), act.missing_step, act.mrp_allowed())
+                },
+            )
+            .await;
+            let ended = if password_error {
+                Mrp::earlier(stored(Some("old")), true)
+            } else {
+                Mrp::allowed(true)
+            };
+            assert_eq!(
+                ((Mrp::allowed(true), 3), ended, 0, true),
+                state,
+                "password error: {password_error}"
+            );
+            assert_eq!(Vec::<Seen>::new(), seen, "password error: {password_error}");
+        }
+    })
+    .await;
+}
+
+/// Another password while the device connects: the connect goes on. Its password error for
+/// the earlier password sets no mark, and MRP joins with the password of the configuration.
+#[tokio::test]
+async fn a_new_password_during_a_connect_joins_with_it() {
+    local(async {
+        let (state, seen) = after(
+            "new-password-during-connect",
+            |act, _| {
+                connected_without_mrp(act, Some("old"));
+                put(act, At::Connecting);
+            },
+            |act, ctx| {
+                act.update_config(with_password(act, "new"), ctx);
+                let connecting = (act.status, act.connects);
+                // The connect ends with Companion and a password error of MRP.
+                let refusal = act.password_refused(&rejected(), stored(Some("old")), false, ctx);
+                let join = act.join_endpoints(Some(both_endpoints()));
+                (connecting, refusal, join, mrp(act))
+            },
+        )
+        .await;
+        let earlier = Mrp::earlier(stored(Some("old")), false);
+        let join = Some(both_endpoints());
+        assert_eq!(
+            ((DeviceStatus::Connecting, 0), Refusal::Retry, join, earlier),
+            state
+        );
+        assert_eq!(Vec::<Seen>::new(), seen);
+    })
+    .await;
+}
+
+/// A password that is stored while a connect without MRP runs is tried at the end of that
+/// connect: another password, and the stored one entered again.
+#[tokio::test]
+async fn a_password_stored_during_a_connect_without_mrp_is_tried_at_its_end() {
+    local(async {
+        for same in [false, true] {
+            let (state, seen) = after(
+                &format!("stored-during-connect-{same}"),
+                |act, ctx| {
+                    refuse(act, ctx, Some("secret"), &rejected());
+                    put(act, At::Connecting);
+                },
+                move |act, ctx| {
+                    let left_out = first_call_airplay(act);
+                    if same {
+                        act.dispatch(DeviceMsg::PasswordStored, ctx);
+                    } else {
+                        act.update_config(with_password(act, "other"), ctx);
+                    }
+                    let stored = mrp(act);
+                    // The connect ends with a handle without MRP and without a join.
+                    let join = act.join_endpoints(None);
+                    act.start_missing(join, ctx);
+                    (left_out, stored, mrp(act), act.connects)
+                },
+            )
+            .await;
+            assert_eq!(
+                (Some(false), Mrp::allowed(false), Mrp::allowed(true), 0),
+                state,
+                "same: {same}"
+            );
+            assert_eq!(vec![false], marks(&seen), "same: {same}");
+        }
+    })
+    .await;
+}
+
+/// A stored password for a device with MRP open starts nothing: the connection stays, and the
+/// next connect uses the password.
+#[tokio::test]
+async fn a_new_password_with_mrp_open_keeps_the_connection() {
+    use ratv::ExposeSecret;
+    local(async {
+        let (state, seen) = after(
+            "new-password-mrp-open",
+            |act, _| connected_without_mrp(act, Some("old")),
+            |act, ctx| {
+                let before = (act.generation, act.connects, act.close_count());
+                // As `update_config` does for another password, with MRP open in the handle.
+                act.cfg.airplay_password = stored(Some("new"));
+                act.try_password(true, ctx);
+                let kept = before == (act.generation, act.connects, act.close_count());
+                let password = act.client_options().0.airplay_password;
+                let password = password.map(|p| p.expose_secret().to_owned());
+                (mrp(act), act.status, kept, password)
+            },
+        )
+        .await;
+        let password = Some("new".to_owned());
+        assert_eq!(
+            (Mrp::allowed(false), DeviceStatus::Connected, true, password),
+            state
+        );
+        assert_eq!(Vec::<Seen>::new(), seen);
+    })
+    .await;
+}
+
+/// Another password starts no connect of a device that is not wanted.
+#[tokio::test]
+async fn a_new_password_starts_no_connect_of_a_device_that_is_not_wanted() {
+    local(async {
+        let (state, seen) = after(
+            "new-password-not-wanted",
+            |act, _| {
+                connected_without_mrp(act, Some("old"));
+                put(act, At::NotConnected);
+            },
+            |act, ctx| {
+                act.update_config(with_password(act, "new"), ctx);
+                let connect = act.timers.connect.is_some();
+                (mrp(act), act.status, act.want, act.connects, connect)
+            },
+        )
+        .await;
+        let disconnected = DeviceStatus::Disconnected;
+        assert_eq!((Mrp::allowed(false), disconnected, false, 0, false), state);
+        assert_eq!(Vec::<Seen>::new(), seen);
+    })
+    .await;
+}
+
+/// Another password in the wait of a `Disconnect` starts the timer of the tries and no try.
+/// When the device is wanted again in the wait, the timer is there, so MRP is tried.
+#[tokio::test]
+async fn a_new_password_in_the_wait_of_a_disconnect_is_tried_when_wanted_again() {
+    local(async {
+        let (state, seen) = after(
+            "new-password-disconnect-wait",
+            |act, ctx| {
+                refuse(act, ctx, Some("old"), &rejected());
+                put(act, At::DisconnectWait);
+            },
+            |act, ctx| {
+                act.update_config(with_password(act, "new"), ctx);
+                let waiting = (mrp(act), act.missing_running, act.want);
+                act.want_again(ctx);
+                (waiting, mrp(act), act.want, act.mrp_allowed())
+            },
+        )
+        .await;
+        let waiting = (Mrp::allowed(true), false, false);
+        assert_eq!((waiting, Mrp::allowed(true), true, true), state);
+        assert_eq!(vec![false], marks(&seen));
+    })
+    .await;
+}
+
+/// Another password ends the mark of a device that is not connected, and starts nothing.
+#[tokio::test]
+async fn a_new_password_clears_the_mark_of_a_device_that_is_not_connected() {
+    local(async {
+        let (state, seen) = after(
+            "new-password-not-connected",
+            |act, ctx| {
+                refuse(act, ctx, Some("old"), &rejected());
+                put(act, At::NotConnected);
+            },
+            |act, ctx| {
+                act.update_config(with_password(act, "new"), ctx);
+                (mrp(act), act.connects, first_call_airplay(act))
+            },
+        )
+        .await;
+        assert_eq!((Mrp::allowed(false), 0, Some(true)), state);
+        assert_eq!(vec![false], marks(&seen));
+    })
+    .await;
+}
+
+/// The three password errors, each with the stored password of its connect.
+const PASSWORD_ERRORS: [(&str, MakeError, Option<&str>); 3] = [
+    ("required", required, None),
+    ("rejected", rejected, Some("secret")),
+    ("locked", locked, Some("secret")),
+];
+
+/// A password error of a try of the missing protocols stops the tries: the timer ends, the
+/// password of the try is stored as refused, and a later start of the tries starts none.
+#[tokio::test]
+async fn a_password_error_stops_the_missing_tries() {
+    local(async {
+        for (error, make, password) in PASSWORD_ERRORS {
+            let (state, _) = after(
+                &format!("stops-tries-{error}"),
+                move |act, ctx| {
+                    connected_without_mrp(act, password);
+                    act.start_missing(None, ctx);
+                },
+                move |act, ctx| {
+                    let before = mrp(act);
+                    act.missing_failed(&make(), stored(password), false, ctx);
+                    let stopped = mrp(act);
+                    act.start_missing(None, ctx);
+                    (before, stopped, mrp(act))
+                },
+            )
+            .await;
+            let marked = Mrp::marked(stored(password));
+            assert_eq!(
+                (Mrp::allowed(true), marked.clone(), marked),
+                state,
+                "{error}"
+            );
+        }
+    })
+    .await;
+}
+
+/// A password error of MRP keeps the connection: the status stays `Connected`, the device
+/// stays wanted, and nothing closes.
+#[tokio::test]
+async fn a_password_error_keeps_the_status_connected() {
+    local(async {
+        for (error, make, password) in PASSWORD_ERRORS {
+            let (state, _) = after(
+                &format!("keeps-status-{error}"),
+                move |act, _| connected_without_mrp(act, password),
+                move |act, ctx| {
+                    let counts = |act: &AppleTvActor| {
+                        (act.generation, act.close_count(), act.disconnect_count())
+                    };
+                    let before = counts(act);
+                    act.missing_failed(&make(), stored(password), false, ctx);
+                    let shown = *act.status_tx.borrow();
+                    (act.status, shown, act.want, before == counts(act))
+                },
+            )
+            .await;
+            let connected = DeviceStatus::Connected;
+            assert_eq!((connected, connected, true, true), state, "{error}");
+        }
+    })
+    .await;
+}
+
+/// A password error sends one mark event and no status. The same error again sends nothing.
+#[tokio::test]
+async fn a_password_error_sends_the_mark_event_and_no_status() {
+    local(async {
+        for (error, make, password) in PASSWORD_ERRORS {
+            let ((), seen) = after(
+                &format!("mark-event-{error}"),
+                move |act, _| connected_without_mrp(act, password),
+                move |act, ctx| {
+                    act.missing_failed(&make(), stored(password), false, ctx);
+                    act.missing_failed(&make(), stored(password), false, ctx);
+                },
+            )
+            .await;
+            assert_eq!(vec![Seen::PasswordNeeded(true)], seen, "{error}");
+        }
+    })
+    .await;
+}
+
+/// A disconnect keeps the refused password and the mark: the next connect leaves out MRP.
+#[tokio::test]
+async fn a_disconnect_keeps_the_mark() {
+    local(async {
+        let (state, seen) = after(
+            "disconnect-keeps-mark",
+            |act, ctx| refuse(act, ctx, Some("secret"), &rejected()),
+            |act, ctx| {
+                act.dispatch(DeviceMsg::Disconnect, ctx);
+                // The end of the wait of the disconnect.
+                act.disconnect(ctx);
+                (mrp(act), act.status, first_call_airplay(act))
+            },
+        )
+        .await;
+        let marked = Mrp::marked(stored(Some("secret")));
+        assert_eq!((marked, DeviceStatus::Disconnected, Some(false)), state);
+        assert_eq!(Vec::<bool>::new(), marks(&seen));
+    })
+    .await;
+}
+
+/// The values that a connect or a try found on the network keep the refused password and the
+/// mark: they are not a change of the configuration by the user.
+#[tokio::test]
+async fn found_values_keep_the_refused_password() {
+    local(async {
+        let (state, seen) = after(
+            "found-values",
+            |act, ctx| refuse(act, ctx, Some("secret"), &rejected()),
+            |act, _| {
+                let mut found = act.cfg.clone();
+                found.address = Some("192.0.2.7".parse().expect("ip"));
+                found.known_ids.push("UUID-2".into());
+                // As the end of a connect and of a try does with a found configuration.
+                act.set_config(found);
+                let addr = |s: &str| Some(s.parse().expect("address"));
+                act.endpoints = Some(Endpoints::new(
+                    addr("192.0.2.7:49153"),
+                    addr("192.0.2.7:7000"),
+                ));
+                (mrp(act), first_call_airplay(act))
+            },
+        )
+        .await;
+        assert_eq!((Mrp::marked(stored(Some("secret"))), Some(false)), state);
+        assert_eq!(Vec::<bool>::new(), marks(&seen));
+    })
+    .await;
+}
+
+/// While the password is refused, a start of the tries of the missing protocols starts none:
+/// Companion that is open again in a new handle starts no MRP try.
+#[tokio::test]
+async fn companion_back_after_a_password_error_starts_no_mrp_try() {
+    local(async {
+        let (state, seen) = after(
+            "companion-back",
+            |act, ctx| {
+                refuse(act, ctx, Some("secret"), &rejected());
+                act.missing_step = 2;
+            },
+            |act, ctx| {
+                act.start_missing(None, ctx);
+                (mrp(act), act.missing_running, act.missing_step)
+            },
+        )
+        .await;
+        assert_eq!((Mrp::marked(stored(Some("secret"))), false, 2), state);
+        assert_eq!(Vec::<Seen>::new(), seen);
+    })
+    .await;
+}
+
+/// While the password is refused, no call of a connect has the AirPlay endpoint. So a slow
+/// Companion starts no MRP connect next to it, and no MRP join follows.
+#[tokio::test]
+async fn a_slow_companion_starts_no_mrp_while_the_password_is_refused() {
+    local(async {
+        let (state, _) = after(
+            "slow-companion-refused",
+            |act, ctx| refuse(act, ctx, Some("secret"), &rejected()),
+            |act, _| {
+                let plan = act.connect_plan();
+                let both = both_endpoints();
+                let join = act.join_endpoints(Some(both));
+                (plan.first_call(), plan.second_call(both, false), join)
+            },
+        )
+        .await;
+        let companion = Some(Endpoints::new(both_endpoints().companion, None));
+        assert_eq!((companion, companion, None), state);
+    })
+    .await;
+}
+
+/// A command for the remote entity.
+fn cursor_up() -> Command {
+    command(
+        EntityKind::Remote,
+        "send_cmd",
+        serde_json::json!({ "command": "CURSOR_UP" }),
+    )
+}
+
+/// A command for a device that is not connected starts a connect without MRP while the
+/// password is refused, also for a device without a stored password: the refused value and
+/// the mark stay.
+#[tokio::test]
+async fn a_command_that_starts_a_connect_sends_no_refused_password() {
+    local(async {
+        for (error, make, password) in PASSWORD_ERRORS {
+            let (state, seen) = after(
+                &format!("command-connect-{error}"),
+                move |act, ctx| {
+                    refuse(act, ctx, password, &make());
+                    put(act, At::NotConnected);
+                },
+                |act, ctx| {
+                    // Without a connection the command itself fails later.
+                    let _ = act.command(cursor_up(), ctx);
+                    let state = (mrp(act), first_call_airplay(act), act.connects, act.want);
+                    // Stops the connect, so the test does no IO.
+                    act.close(ctx);
+                    state
+                },
+            )
+            .await;
+            let marked = Mrp::marked(stored(password));
+            assert_eq!((marked, Some(false), 1, true), state, "{error}");
+            assert_eq!(Vec::<bool>::new(), marks(&seen), "{error}");
+        }
+    })
+    .await;
+}
+
+/// A command in the wait of a disconnect keeps the connection and starts no MRP try while the
+/// password is refused.
+#[tokio::test]
+async fn a_command_in_the_wait_of_a_disconnect_sends_no_refused_password() {
+    local(async {
+        for (error, make, password) in PASSWORD_ERRORS {
+            let (state, seen) = after(
+                &format!("command-wait-{error}"),
+                move |act, ctx| {
+                    refuse(act, ctx, password, &make());
+                    put(act, At::DisconnectWait);
+                },
+                |act, ctx| {
+                    // Without a handle the command itself fails later.
+                    let _ = act.command(cursor_up(), ctx);
+                    (mrp(act), act.missing_running, act.connects, act.want)
+                },
+            )
+            .await;
+            let marked = Mrp::marked(stored(password));
+            assert_eq!((marked, false, 0, true), state, "{error}");
+            assert_eq!(Vec::<bool>::new(), marks(&seen), "{error}");
+        }
+    })
+    .await;
+}
+
+/// A new actor has no refused password: the first connect, which a command starts, has the
+/// AirPlay endpoint in its calls.
+#[tokio::test]
+async fn a_new_actor_has_no_refused_password() {
+    local(async {
+        let (state, seen) = after(
+            "new-actor-password",
+            |_, _| {},
+            |act, ctx| {
+                let new = mrp(act);
+                let _ = act.command(cursor_up(), ctx);
+                let both = both_endpoints();
+                // After a search, and at endpoints that are known.
+                let found = act.connect_plan().second_call(both, false);
+                act.endpoints = Some(both);
+                let state = (new, act.connects, found, first_call_airplay(act));
+                // Stops the connect, so the test does no IO.
+                act.close(ctx);
+                state
+            },
+        )
+        .await;
+        let both = Some(both_endpoints());
+        assert_eq!((Mrp::allowed(false), 1, both, Some(true)), state);
+        assert_eq!(Vec::<bool>::new(), marks(&seen));
+    })
+    .await;
+}
+
+/// A change of another option while a try runs does not allow the password again: the try
+/// ends with a password error for the password that the configuration still has, so the
+/// device is marked and no new try starts.
+#[tokio::test]
+async fn another_option_during_a_try_sends_no_refused_password() {
+    local(async {
+        let (state, seen) = after(
+            "option-during-try",
+            |act, ctx| {
+                connected_without_mrp(act, Some("secret"));
+                act.missing_running = true;
+                act.schedule_missing(ctx);
+            },
+            |act, ctx| {
+                let version = act.cfg_version;
+                let cfg = DeviceConfig {
+                    global_volume: !act.cfg.global_volume,
+                    ..act.cfg.clone()
+                };
+                act.update_config(cfg, ctx);
+                let changed = act.cfg_version != version;
+                // The try ends.
+                act.missing_running = false;
+                act.missing_failed(&rejected(), stored(Some("secret")), false, ctx);
+                (changed, mrp(act), act.mrp_allowed())
+            },
+        )
+        .await;
+        assert_eq!((true, Mrp::marked(stored(Some("secret"))), false), state);
+        assert_eq!(vec![true], marks(&seen));
+    })
+    .await;
+}
+
+/// A pairing error is not a password error, and a password error is not a pairing error. A
+/// pairing error of a try stops the tries and refuses no password: the device gets no mark,
+/// and MRP stays allowed.
+#[tokio::test]
+async fn a_pairing_error_is_not_a_password_error() {
+    use crate::device::{pairing_not_valid, password_error};
+    let pairing = || {
+        ratv::Error::Hap(ratv_hap::Error::Device(
+            ratv_hap::DeviceError::Authentication,
+        ))
+    };
+    assert!(pairing_not_valid(&pairing()));
+    assert!(!password_error(&pairing()));
+    assert!(!password_error(&ratv::Error::NoEndpoints));
+    for (error, make, _) in PASSWORD_ERRORS {
+        assert!(password_error(&make()), "{error}");
+        assert!(!pairing_not_valid(&make()), "{error}");
+    }
+    local(async {
+        let (state, seen) = after(
+            "pairing-error",
+            |act, ctx| {
+                connected_without_mrp(act, Some("secret"));
+                act.start_missing(None, ctx);
+            },
+            move |act, ctx| {
+                act.missing_failed(&pairing(), stored(Some("secret")), false, ctx);
+                (mrp(act), act.mrp_allowed(), first_call_airplay(act))
+            },
+        )
+        .await;
+        assert_eq!((Mrp::allowed(false), true, Some(true)), state);
+        assert_eq!(Vec::<bool>::new(), marks(&seen));
     })
     .await;
 }

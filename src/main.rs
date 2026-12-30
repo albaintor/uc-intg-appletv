@@ -27,7 +27,7 @@ use crate::config_store::FileStore;
 use crate::configuration::Settings;
 use crate::device::DeviceContext;
 use crate::driver::host;
-use crate::driver::lost_pairing::LostPairings;
+use crate::driver::lost_pairing::{LostPairings, PasswordMarks};
 use crate::driver::manager::{self, Manager};
 use crate::setup::Ratv;
 use log::{error, info, warn};
@@ -94,13 +94,22 @@ async fn run() -> io::Result<()> {
     };
     // The links of the device manager set it, and the setup flow reads it.
     let lost_pairings = LostPairings::default();
+    // The devices that need an AirPlay password. The links of the device manager set it, and
+    // the setup flow reads it.
+    let password_marks = PasswordMarks::default();
     // The setup flow asks the device manager to start a device without an actor.
     let (host, requests) = host::host();
     // The menu of the advanced setup offers the log level.
-    let flow = setup::apple_tv_flow(network, devices.clone(), lost_pairings.clone(), host)
-        .inspect_err(|e| error!("Cannot read the setup texts: {e}"))
-        .map_err(io::Error::other)?
-        .with_log_level(log);
+    let flow = setup::apple_tv_flow(
+        network,
+        devices.clone(),
+        lost_pairings.clone(),
+        password_marks.clone(),
+        host,
+    )
+    .inspect_err(|e| error!("Cannot read the setup texts: {e}"))
+    .map_err(io::Error::other)?
+    .with_log_level(log);
     let integration = configuration::builder(metadata)
         .setup(flow)
         .artwork(ArtworkConfig::new().cache_size_mb(ARTWORK_CACHE_MB))
@@ -122,6 +131,7 @@ async fn run() -> io::Result<()> {
         devices,
         Box::new(manager::make_apple_tv),
         lost_pairings,
+        password_marks,
     )
     .await
     .inspect_err(|e| error!("Cannot add the devices: {e}"))

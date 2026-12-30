@@ -222,7 +222,7 @@ impl AppleTvActor {
     }
 
     /// True if MRP is open in the handle.
-    fn mrp_open(&self) -> bool {
+    pub(super) fn mrp_open(&self) -> bool {
         self.tv.as_ref().is_some_and(|tv| tv.is_open(Protocol::Mrp))
     }
 
@@ -784,6 +784,7 @@ mod tests {
                     let link = Link::New {
                         via: "test",
                         join: None,
+                        refused: false,
                     };
                     act.count_handle(link, true);
                     // Starts no load.

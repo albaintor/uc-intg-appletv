@@ -82,9 +82,9 @@ See proposal.md, Why. Current State Analysis against commit `0077d66`:
   replaces the values of password fields with `***`
   (`crates/ucr-integration/src/integration.rs:407`).
 
-Facts about ratv at `0825af3` (on `main`), as the ratv maintainers reported them. This change
-could read the ratv source only at `055ef42`, which has none of these. So no fact of this list is
-checked here; task 1.3 checks each one against the source of the pinned revision:
+Facts about ratv at `0825af3` (on `main`), as the ratv maintainers reported them. Task 1.3
+checked each one against the source of the pinned revision `9f9202e`, and each holds; tasks.md
+has the places in the source:
 
 - `ClientOptions::airplay_password: Option<SecretString>`, default `None`
   (`crates/ratv/src/options.rs`). `ratv` gives `SecretString` and `ExposeSecret`
@@ -237,7 +237,8 @@ as empty. The driver sends no value for the field, also when the page shows agai
 The PIN page gets one text line, a label field of the library: `If the Apple TV shows no PIN,
 "Require Password" is on in its AirPlay settings. Start the setup again, or turn the setting off
 for the pairing.` It is for an Apple TV whose mDNS record does not have the flag yet. It needs
-no logic.
+no logic. A label field of the library needs an id and a label, which the spec does not name:
+the field has the id `info` and the label `Note`, below the PIN field.
 
 Alternatives:
 
@@ -326,7 +327,8 @@ After `refused` is set, `mrp_allowed` decides what follows:
   are logged. This is the same in each path, also when the connect failed and the connects after
   a failed connect go on for Companion.
 - It is true (the config has another password since the connect started): no mark and no log
-  line of a password error. With a connection without MRP, a missing-protocol try starts at once.
+  line about the password. The warning of a failed MRP join is still logged. With a connection
+  without MRP, a missing-protocol try starts at once.
 
 So the comparison is by the password, not by `cfg_version`: a change of another option during a
 try does not send the refused password again.
@@ -378,6 +380,10 @@ tests of `stop_missing` do:
 
 - One function takes the MRP error of a connect or try and the password that it used, sets
   `refused`, and returns what follows: mark and stop, a new try, or nothing.
+- The end of a device connect and the end of a missing-protocol try are functions of the actor
+  that take the result and the password that the connect or try started with. One function
+  gives the options of a connect together with the password in them. So a test reaches each
+  end that has no handle (a failed connect or try) and sees which password it stores.
 - One function runs when MRP opens: it clears `refused` and the mark.
 - The choice of the endpoints of a connect, with and without the AirPlay endpoint, is a function
   without IO.
@@ -419,13 +425,17 @@ and when the setup stored the same password again (Decision 6), also for a devic
 wanted. `connect_asked` clears `refused` of a device without a stored password and keeps the
 mark, so the mark stays while the try runs.
 
-The link keeps the mark in a second set of the type of `LostPairings`. `main` makes it, and the
+The link keeps the mark in a second set, `PasswordMarks`, a type of its own around the set logic
+of `LostPairings`, with its own mark type `PasswordMark`: a swap of the two sets, or of the two
+marks, must not compile. `main` makes it, and the
 manager makes the mark of each link and removes it when the device is removed and after a panic,
 as for the pairing mark. `apple_tv_flow` gets the set. `attention` returns `Pair again` first,
 then `AirPlay password needed`.
 
 `Configure <name>` shows the text of the spec above the password field while the device is in
-the set, because a setup with one configured device shows no device list.
+the set, because a setup with one configured device shows no device list. The text is a label
+field with the id `info` and the label `Note`, as on the PIN page (Decision 2). The text and the
+password field follow the list of the Apple TVs and come before the other options.
 
 Alternatives:
 
@@ -466,7 +476,8 @@ way that it has (`src/driver/host.rs`):
 - `HostRequest` (`src/driver/host.rs:11`) gets a second kind, `PasswordStored(key)`, and
   `ManagerHost` gets `password_stored(key)` next to `start_again` (`:49`).
 - `configure_device` (`src/setup/mod.rs:777`) sends it when the password field is not empty and
-  the entered password equals the stored one of the device. In every other case it sends
+  the entered password equals the stored one of the device, before the `StartAgain` request
+  of `to_store`, so that a device without an actor gets no message. In every other case it sends
   no `password_stored` request (`to_store` still sends `StartAgain`, `:747`): an empty field stores no password and starts nothing, and another password reaches
   the actor as a config change.
 - The manager reads the request next to `StartAgain` (`src/driver/manager.rs:529`) and sends a

@@ -9,10 +9,39 @@ use crate::config_store::{DeviceConfig, SiriMode};
 use strum::VariantArray;
 use ucr_integration::setup::{Field, Form};
 
-/// The PIN that the Apple TV `name` shows. A text field keeps a leading zero.
+/// The id of the AirPlay password field, on the password page and on the options page of a
+/// configured device.
+pub const PASSWORD: &str = "airplay_password";
+
+/// The text of the PIN page for an Apple TV that shows no PIN.
+const NO_PIN: &str = "If the Apple TV shows no PIN, \"Require Password\" is on in its AirPlay \
+                      settings. Start the setup again, or turn the setting off for the pairing.";
+
+/// The text of the options page of a device that needs an AirPlay password.
+const PASSWORD_ASKED: &str = "The Apple TV asks for an AirPlay password.";
+
+/// The PIN that the Apple TV `name` shows. A text field keeps a leading zero. The text below it
+/// is for an Apple TV that requires an AirPlay password and did not announce it in the search:
+/// it shows no PIN.
 pub fn pin(name: &str) -> Form {
     Form::new("Enter the PIN")
         .field(Field::text("pin", format!("Enter the PIN shown on {name}")).pattern("^[0-9]{4}$"))
+        .field(note(NO_PIN))
+}
+
+/// The AirPlay password of the Apple TV `name`, in place of the PIN page for an Apple TV that
+/// announces that it requires one. The field has no pattern, because the flow checks the length
+/// in characters, and no value.
+pub fn password(name: &str) -> Form {
+    Form::new("AirPlay password").field(Field::password(
+        PASSWORD,
+        format!("Enter the AirPlay password of {name}"),
+    ))
+}
+
+/// A text line of a page.
+fn note(text: &str) -> Field {
+    Field::label("info", "Note", text)
 }
 
 /// The options of a new Apple TV after the pairing. The address, the Siri protocol and the
@@ -25,12 +54,17 @@ pub fn device(cfg: &DeviceConfig, expert: bool) -> Form {
 /// The list has an item that keeps the identifiers only when the device itself is not found.
 /// Without an Apple TV that can be linked, the page has no list. The address, the Siri protocol
 /// and the play/pause option only in the advanced setup (`expert`).
-pub fn configure(cfg: &DeviceConfig, found: &[Found], expert: bool) -> Form {
+///
+/// The page has the AirPlay password field, without a pattern and without a value, when the
+/// Apple TV of the device is in `found` and announces that it requires a password, when the
+/// device needs an AirPlay password (`marked`), or when the device has a stored password. For a
+/// marked device, a text above the field says that the Apple TV asks for the password.
+pub fn configure(cfg: &DeviceConfig, found: &[Found], expert: bool, marked: bool) -> Form {
     let form = Form::new(format!("Configure {}", cfg.name));
+    let current = found.iter().find(|f| cfg.matches_any(f.ids()));
     let form = if found.is_empty() {
         form
     } else {
-        let current = found.iter().find(|f| cfg.matches_any(f.ids()));
         let keep = current
             .is_none()
             .then(|| ("", "Not in the list: no change".to_owned()));
@@ -40,6 +74,17 @@ pub fn configure(cfg: &DeviceConfig, found: &[Found], expert: bool) -> Form {
             .chain(keep);
         let selected = current.map_or("", |f| f.id.as_str());
         form.field(Field::dropdown("device", "Apple TV on the network", items).selected(selected))
+    };
+    let announced = current.is_some_and(|f| f.password_required);
+    let form = if marked || announced || cfg.airplay_password.is_some() {
+        let form = if marked {
+            form.field(note(PASSWORD_ASKED))
+        } else {
+            form
+        };
+        form.field(Field::password(PASSWORD, "AirPlay password"))
+    } else {
+        form
     };
     options(form, cfg, expert)
 }

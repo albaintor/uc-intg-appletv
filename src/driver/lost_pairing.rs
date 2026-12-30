@@ -9,6 +9,15 @@
 //! reads the marks while it builds a page: without a wait and without I/O. The device manager
 //! removes the mark of a removed device, and of a device whose actor or link panicked, see
 //! [`crate::panics`].
+//!
+//! The driver has a second set, [`PasswordMarks`]: the devices whose Apple TV refused the AirPlay
+//! password of the device, or the lack of one, in the last MRP connect. Storing the password in
+//! the setup fixes such a device. The link sets that mark from each
+//! [`DeviceEvent::PasswordNeeded`](crate::device::DeviceEvent::PasswordNeeded) of its actor, and
+//! the device manager removes it in the same two cases.
+//!
+//! The two sets and their marks have types of their own, so that code that mixes them up does
+//! not compile.
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -68,9 +77,60 @@ impl PairingMark {
     }
 }
 
+/// The keys of the devices that need an AirPlay password. Clones share the keys. The set works
+/// as [`LostPairings`] does.
+#[derive(Debug, Clone, Default)]
+pub struct PasswordMarks(LostPairings);
+
+impl PasswordMarks {
+    /// Returns `true` if the device with `key` needs an AirPlay password.
+    pub fn contains(&self, key: &str) -> bool {
+        self.0.contains(key)
+    }
+
+    /// The mark of the device with `key`, for its link. It starts as not set.
+    pub fn mark(&self, key: Arc<str>) -> PasswordMark {
+        PasswordMark(self.0.mark(key))
+    }
+
+    /// Remove the mark of a removed device, or of a device whose actor or link panicked. Its
+    /// link must not run anymore.
+    pub fn remove(&self, key: &str) {
+        self.0.remove(key);
+    }
+}
+
+/// The mark of one device in [`PasswordMarks`].
+#[derive(Debug)]
+pub struct PasswordMark(PairingMark);
+
+impl PasswordMark {
+    /// Set whether the device needs an AirPlay password.
+    pub fn set(&mut self, needed: bool) {
+        self.0.set(needed);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_password_mark_sets_only_its_own_device() {
+        let needed = PasswordMarks::default();
+        let mut tv = needed.mark("tv".into());
+        let mut den = needed.mark("den".into());
+        assert!(!needed.contains("tv"));
+
+        tv.set(true);
+        den.set(true);
+        tv.set(false);
+        assert!(!needed.contains("tv"));
+        assert!(needed.contains("den"));
+
+        needed.remove("den");
+        assert!(!needed.contains("den"));
+    }
 
     #[test]
     fn a_mark_sets_only_its_own_device() {

@@ -42,7 +42,7 @@ no file with 2 to 4 and can be written next to them; task 6.3 checks them agains
     again; that a locked check is handled as a rejected password; and that a device without a
     stored password still tries when a Remote asks. ratv has `is_password_locked()` for status
     453 (`0825af3`)
-- [ ] 1.3 Pin `ratv` and `ratv-hap` in `Cargo.toml`, and `ratv` in `tools/remote-sim/Cargo.toml`,
+- [x] 1.3 Pin `ratv` and `ratv-hap` in `Cargo.toml`, and `ratv` in `tools/remote-sim/Cargo.toml`,
   to `0825af3` or a later commit of ratv `main`. Add `ratv-airplay` at the same revision as a
   dev-dependency (the maintainer approved it on 2026-12-30), and name its license here. Update the
   list of third-party licenses (`tools/third-party-licenses.sh`) for the new crate `md-5`. Read
@@ -59,29 +59,64 @@ no file with 2 to 4 and can be written next to them; task 6.3 checks them agains
   and in `README.md`); how a test of the driver makes a value of each of the three password
   errors (if it cannot, ask ratv). Verify: `cargo check --locked --all-targets` passes for the
   driver and for tools/remote-sim, and the list is written here
+  - Pin: `9f9202e`, the head of ratv `main` on 2026-12-30. It is `0825af3` plus one commit that
+    only moves OpenSpec files. `cargo check --locked --all-targets` passes for the driver and for
+    tools/remote-sim
+  - `ratv-airplay`: MIT OR Apache-2.0 (`license.workspace` of the ratv workspace). `md-5` 0.11.0
+    is in `THIRD-PARTY-LICENSES.md` under the MIT License
+  - What else the range `055ef42` to `9f9202e` changes for the driver: nothing that the driver
+    uses. A connect without a password to an Apple TV that requires one gives
+    `PasswordRequired` in place of `Status(401)`, so the error text in the log differs.
+    `ratv_mrp` compares the tint color by its bits, and `ratv_hap` has a new test helper. The
+    other commits change fuzz targets, tests and docs
+  - Checked against the source, each as design.md, Context, says:
+    `ClientOptions::airplay_password` (`crates/ratv/src/options.rs:128`, default `None`); the
+    getter (`crates/ratv-discovery/src/collector.rs:245`); `finish_with_password` on the three
+    prompts (`crates/ratv/src/apple_tv.rs:188`, `crates/ratv/src/companion/pairing.rs:120`,
+    `crates/ratv/src/mrp.rs:519`); an empty password gives
+    `Error::InvalidArgument(Argument::Password)` before a send (`crates/ratv/src/lib.rs:155`); a
+    wrong password in a pairing gives `Error::Hap(Device(Authentication))` in the tests with the
+    fake devices of ratv, over Companion and over AirPlay, so `is_auth` is true
+  - The three password errors (`crates/ratv/src/error.rs:511`-`:536`): each helper is true for
+    its own error only. For all three, `is_rejected` is true, and `is_auth`, `is_transient`,
+    `is_network_down`, `is_refused` and `is_other_device` are false: the last three match only
+    an IO error or a pairing error
+  - The secret text type: `ratv::SecretString` and `ratv::ExposeSecret`
+    (`crates/ratv/src/lib.rs:174`)
+  - The password text is hashed as it is, with no trim and no change of its Unicode form
+    (`crates/ratv-airplay/src/rtsp.rs:190`)
+  - Logs: ratv logs `password challenge` and `password accepted`, never the password, its hash
+    or the answer to the challenge. The feature `sensitive-logs` adds MRP and Companion
+    messages only, not the requests of a connect or of a pairing. `crates/ratv/tests/logs.rs`
+    checks both cases; its head says that the CI of ratv runs it with and without the feature
+    (not checked here). So the logging spec and `README.md` need no extra text
+  - Error texts: the three password errors have fixed `Display` texts and no data, and `Debug`
+    is derived on variants without data. The pairing errors hold no secret
+  - A test makes each error as `ratv::Error::from(ratv_airplay::Error::PasswordRequired)`, and
+    the same for `PasswordRejected` and `PasswordLocked`
 
 ## 2. Stored password (depends on 1)
 
-- [ ] 2.1 `src/config_store.rs`: `AirplayPassword` (Decision 1 of design.md) and
+- [x] 2.1 `src/config_store.rs`: `AirplayPassword` (Decision 1 of design.md) and
   `DeviceConfig::airplay_password`; one length rule (1 to 255 characters) for the read check,
   for `DeviceConfig::check` (reason `the AirPlay password is empty or longer than 255
   characters`) and for the setup; the read drops a value that is not a text, is empty or is too
   long, and names the field in the line of replaced values; `null` gives no password without a
   warning; `None` is not written. Update every place that builds a `DeviceConfig`
-- [ ] 2.2 Tests in `src/config_store.rs`: `a_device_without_a_password_writes_no_field`,
+- [x] 2.2 Tests in `src/config_store.rs`: `a_device_without_a_password_writes_no_field`,
   `a_password_is_stored_unchanged` (letters outside ASCII, a space at the end, special
   characters, a tab and a line break), `a_bad_password_is_dropped_and_named` (a number, an empty
   text, 256 characters; the list of replaced fields has the field name),
   `a_null_password_gives_none_without_a_warning`, `debug_of_a_device_hides_the_password`,
   `a_password_of_255_characters_outside_ascii_is_kept` (counted as characters),
   `check_refuses_a_password_that_is_too_long` (the exact reason)
-- [ ] 2.3 Test in `src/driver/manager.rs`, next to `found_values_keep_unknown_fields`:
+- [x] 2.3 Test in `src/driver/manager.rs`, next to `found_values_keep_unknown_fields`:
   `found_values_keep_the_password`
 
 ## 3. Connection (depends on 2)
 
-- [ ] 3.1 `src/device/actor/connect.rs`: `client_options` sets the password of the config
-- [ ] 3.2 `src/device/mod.rs`, `src/device/actor/mod.rs` and `src/device/actor/connect.rs`
+- [x] 3.1 `src/device/actor/connect.rs`: `client_options` sets the password of the config
+- [x] 3.2 `src/device/mod.rs`, `src/device/actor/mod.rs` and `src/device/actor/connect.rs`
   (Decision 4): the check for a password error (required, rejected and locked); the value
   `refused` and `mrp_allowed`; `companion_first` and `connect_endpoints` return the MRP error of
   a connect; `connect_device` keeps a password error of its first call and leaves the AirPlay
@@ -89,20 +124,23 @@ no file with 2 to 4 and can be written next to them; task 6.3 checks them agains
   connect that ends with a password error stores the password that it used; the five places
   that clear `refused`, and no other, where `connect_asked` clears only "no password"; the log
   lines of the spec, with their three cases. The rules are in functions that need no Apple TV
-  handle (the four points at the end of Decision 4), so that the tests of 3.5 reach them through
+  handle (the five points at the end of Decision 4), so that the tests of 3.5 reach them through
   `Step` and `Run`
-- [ ] 3.3 `src/device/mod.rs`, `src/device/actor/mod.rs`, `src/driver/link.rs`,
-  `src/driver/manager.rs`, `src/main.rs` and a set next to `src/driver/lost_pairing.rs`
+- [x] 3.3 `src/device/mod.rs`, `src/device/actor/mod.rs`, `src/driver/link.rs`,
+  `src/driver/manager.rs`, `src/main.rs` and a second set, `PasswordMarks` with its mark
+  `PasswordMark` in `src/driver/lost_pairing.rs`: types of their own around the set logic of
+  `LostPairings`, so that a swap of the two sets or marks does not compile
   (Decision 5): `DeviceEvent::PasswordNeeded`, the second set, the mark of each link, its removal
   with the device and after a panic. The module docs of `src/driver/link.rs`, which list each
   `DeviceEvent`, name the new event
-- [ ] 3.4 Decision 6. `src/device/actor/mod.rs`: `update_config` with another password (each row
+  - `main` gives the set to the manager here. Task 4.3 gives it to `apple_tv_flow`
+- [x] 3.4 Decision 6. `src/device/actor/mod.rs`: `update_config` with another password (each row
   of the table). `src/driver/host.rs`: `HostRequest::PasswordStored` and
   `ManagerHost::password_stored`. `src/device/mod.rs`: `DeviceMsg::PasswordStored`.
   `src/driver/manager.rs`: the request sends the message to the actor of the device, and a
   device without an actor gets none. `src/device/actor/mod.rs`: the message is handled as
   another password, without a config change
-- [ ] 3.5 Tests in `src/device/actor/connect.rs` and `src/device/actor/tests.rs`. Actor tests
+- [x] 3.5 Tests in `src/device/actor/connect.rs` and `src/device/actor/tests.rs`. Actor tests
   have no fake Apple TV: each test asserts the value of `refused`, the mark event and whether the
   missing-protocol timer is set, not that a connection opens:
   `the_options_have_the_stored_password`, `a_password_error_stops_the_missing_tries` (required,
@@ -172,7 +210,33 @@ no file with 2 to 4 and can be written next to them; task 6.3 checks them agains
   that `refused` stays and that no mark event goes out, which is where the password lines are
   written. No run of task 6.1 reaches a password error without Companion, so the count of the
   log lines of that case is not tested
-- [ ] 3.6 Tests: in `src/driver/link.rs`, `a_password_event_sets_the_mark_and_keeps_the_hold`
+  - One more test, `a_connect_end_has_its_password_error`: the end of a device connect gives
+    its kept password error, or its own error when that is a password error
+  - Tests of the end of a try and of a device connect, through the functions that the spawned
+    work calls with its result. `the_options_have_the_stored_password` also checks that the
+    password that comes with the options is the one in them
+    - `a_try_that_ends_stores_the_password_that_it_started_with`: the config gets another
+      password while the try runs; `refused` holds the password of the try, no mark, a new try
+    - `a_try_that_ends_with_a_password_error_marks_the_device`: the config is unchanged;
+      `refused` holds its password, the mark event goes out, and the timer is not set
+    - `a_connect_that_ends_stores_the_password_that_it_started_with`: the same as the first,
+      for a failed connect with a kept password error, with one after a search that found
+      nothing, and with a password error of its own; the next connect has the AirPlay endpoint
+    - `a_connect_that_ends_with_a_password_error_marks_the_device`: the config is unchanged;
+      the mark event goes out, and the next connect has no AirPlay endpoint
+    - Not tested, because they need an Apple TV handle: an end with a handle (`Link::New` with
+      `refused`, the join endpoints, and `mrp_opened` in `on_connected`), a try that ends with a
+      new handle or with nothing missing, the warning of a failed MRP join, and the start of a
+      try (`retry_missing_at`), which takes its options and password from the same function as
+      the start of a connect
+    - Not tested, because `connect_device` searches the network: that it keeps the password
+      error of its first call and gives it to the plan of its second call. The tests call the
+      plan functions. Task 7.1 counts the password lines of one connect on a device
+  - These tests guard against designs that were rejected and pass also without the new arm:
+    `a_password_error_keeps_the_status_connected`, `a_new_actor_has_no_refused_password`,
+    `an_ask_with_an_empty_refused_value_starts_no_try` and
+    `a_new_password_starts_no_connect_of_a_device_that_is_not_wanted`
+- [x] 3.6 Tests: in `src/driver/link.rs`, `a_password_event_sets_the_mark_and_keeps_the_hold`
   (the event does not start the connected hold and does not forget the position pair); in
   `src/driver/host.rs`, `a_password_request_has_the_key`; in `src/driver/manager.rs`, next to the
   tests of the pairing mark, `a_removed_device_loses_the_password_mark`,
@@ -182,10 +246,12 @@ no file with 2 to 4 and can be written next to them; task 6.3 checks them agains
 
 ## 4. Setup (depends on 2; 4.3 and 4.4 depend on 3.3; 4.3 depends on 3.4)
 
-- [ ] 4.1 `src/setup/mod.rs`: `Found::password_required` from the ratv getter; `Network` gets
+- [x] 4.1 `src/setup/mod.rs`: `Found::password_required` from the ratv getter; `Network` gets
   `finish_with_password`, and the `Ratv` type calls `finish_with_password` of the ratv prompt
   (Decision 3). `Network` gets no connect
-- [ ] 4.2 `src/setup/pages.rs` and `src/setup/mod.rs` (Decisions 2 and 3): the page
+  - The line of `Found::new` that reads the ratv getter has no unit test: a test of the driver
+    cannot build a ratv `Device` (the type is `non_exhaustive`). Task 7.1 covers it on a device
+- [x] 4.2 `src/setup/pages.rs` and `src/setup/mod.rs` (Decisions 2 and 3): the page
   `AirPlay password` with the password field `airplay_password` (no pattern, empty at first), in
   place of the PIN page in `pair_with` when the flag is set, for `pair` and for `pair_again`; a
   stored password is never used for a pairing; the entered password is stored with the device,
@@ -195,7 +261,7 @@ no file with 2 to 4 and can be written next to them; task 6.3 checks them agains
   text for the last one. The password is not trimmed; a missing value counts as empty; an empty
   or too long password is asked again without a call of ratv. The PIN page gets the label field
   with the text of the spec for an Apple TV that shows no PIN
-- [ ] 4.3 `src/setup/pages.rs`, `src/setup/mod.rs` and `src/main.rs`: the password field
+- [x] 4.3 `src/setup/pages.rs`, `src/setup/mod.rs` and `src/main.rs`: the password field
   of `Configure <name>` and its three reasons to show; the text above it while the device is
   marked; an empty field is always accepted and keeps the stored password; a password that is
   too long is asked again; no connect. When the field is not empty and equals the stored
@@ -203,10 +269,10 @@ no file with 2 to 4 and can be written next to them; task 6.3 checks them agains
   request (the `start_again` request of `to_store` stays)
   (Decision 6). `apple_tv_flow` gets the second set as a new argument, so its call in `main`
   (`src/main.rs:100`) changes too
-- [ ] 4.4 `src/setup/mod.rs`: `attention` returns `Pair again` first, then
+- [x] 4.4 `src/setup/mod.rs`: `attention` returns `Pair again` first, then
   `AirPlay password needed`. `locales/en_US.json`: the backup note
   (`setup.devices.backup.note`)
-- [ ] 4.5 Tests in `src/setup/tests.rs`, with the fake `Network`; a wrong password is the pairing
+- [x] 4.5 Tests in `src/setup/tests.rs`, with the fake `Network`; a wrong password is the pairing
   error of a wrong PIN, made with `ratv-hap`:
   `a_new_device_with_the_flag_gets_the_password_page` (page order: `Connecting to <name>`,
   password, device, and no PIN page; the field is a password field without a pattern and without
@@ -247,9 +313,9 @@ no file with 2 to 4 and can be written next to them; task 6.3 checks them agains
 
 ## 5. Docs
 
-- [ ] 5.1 ADR 0036 and its row in `docs/adr/README.md` exist, and the row of ADR 0006 names the
+- [x] 5.1 ADR 0036 and its row in `docs/adr/README.md` exist, and the row of ADR 0006 names the
   part that ADR 0036 supersedes
-- [ ] 5.2 `README.md`: the setup section names the AirPlay password page, and that it shows in
+- [x] 5.2 `README.md`: the setup section names the AirPlay password page, and that it shows in
   place of the PIN page when the Apple TV announces `Require Password`. The troubleshooting part
   gets two items. One for an Apple TV that shows no PIN: `Require Password` is on; start the
   setup again, or turn the setting off for the pairing. One for missing media info with
@@ -262,17 +328,17 @@ no file with 2 to 4 and can be written next to them; task 6.3 checks them agains
   and after a lock has ended; a device without a stored password tries again when a Remote
   wakes. The backup text, the text about what `config.json` contains and the security text about
   the WebSocket port and the `RUST_LOG` trace name the AirPlay password
-- [ ] 5.3 `docs/ARCHITECTURE.md`: the setup flow (the password page in place of the PIN page,
+- [x] 5.3 `docs/ARCHITECTURE.md`: the setup flow (the password page in place of the PIN page,
   the pairing that ends with the password, the request of the setup for the same password), the
   device connect and the missing-protocol tries (the refused password, the connects without
   MRP, and when a password is sent again), the new event, the new message and the second mark,
   the config fields, the texts about what `config.json` and the backup hold
-- [ ] 5.4 `CHANGELOG.md`, `## [Unreleased]`, `### Added`: support for an Apple TV that requires an
+- [x] 5.4 `CHANGELOG.md`, `## [Unreleased]`, `### Added`: support for an Apple TV that requires an
   AirPlay password
 
 ## 6. Test tool and checks (depends on 2 to 5)
 
-- [ ] 6.1 `tools/remote-sim`. It reads the AirPlay password from an environment variable and
+- [x] 6.1 `tools/remote-sim`. It reads the AirPlay password from an environment variable and
   never logs it. Its oracle connection sends that password
   - A guard against a lock of the password check, in every run: after the first password error
     (required, rejected or locked) of its own connection, remote-sim makes no more MRP connect
@@ -321,7 +387,13 @@ no file with 2 to 4 and can be written next to them; task 6.3 checks them agains
   - In each run where the environment variable is set, remote-sim searches the driver log, its
     own log and its results file for the password and for the wrong password: neither is there
   - Add the items to `tools/remote-sim/README.md`, next to `wrong_creds`
-- [ ] 6.2 Break checks in one run, each as its own break: no arm for the password error
+  - Done, with these differences. The variable is `AIRPLAY_PASSWORD`; the driver does not get
+    it. The run stops at the end of the check in which the line shows, not in the middle of it,
+    and the driver is not started again after the line. After its first password error, the
+    second connection goes on with Companion only. `pair-driver --wrong-password` sends nothing
+    when the PIN page shows. The search finds the password as plain text only, not in an escaped
+    form. Not run against an Apple TV: task 7 does that
+- [x] 6.2 Break checks in one run, each as its own break: no arm for the password error
   (`a_password_error_stops_the_missing_tries` fails); a password error check without the locked
   error (the same test fails); a device connect that does not ask `mrp_allowed`
   (`the_connects_after_a_failed_connect_leave_out_mrp` fails); a second call of
@@ -341,16 +413,16 @@ no file with 2 to 4 and can be written next to them; task 6.3 checks them agains
   each password of the configure page
   (`another_or_an_empty_configure_password_sends_no_password_request` fails); a configure page that
   requires the field (`an_empty_configure_field_is_accepted_when_announced_and_not_stored` fails)
-- [ ] 6.3 Check the docs of phase 5 against the code: each page text, log line and field name in
+- [x] 6.3 Check the docs of phase 5 against the code: each page text, log line and field name in
   `README.md`, `docs/ARCHITECTURE.md` and ADR 0036 is the one of the code. ADR 0036 is still
   proposed at this point: where it differs, change the code, the ADR or the other artifacts
-- [ ] 6.4 After 6.3: the status line of ADR 0036 becomes `Accepted, supersedes part of
+- [x] 6.4 After 6.3: the status line of ADR 0036 becomes `Accepted, supersedes part of
   ADR-0006`; in `docs/adr/README.md` the status of the row of ADR 0036 becomes `Accepted,
   supersedes part of 0006 (MRP while the AirPlay password is refused)`, and the row of ADR 0006
   ends with `superseded by 0036`, without `(proposed)`. Verify: the three places show these
   texts. ADR 0036 is not edited after this
-- [ ] 6.5 `tools/fmt-comments.sh --check` and `OPENSPEC_TELEMETRY=0 npx --yes --ignore-scripts @fission-ai/openspec@2.4.1 validate --changes --strict --no-interactive`
-- [ ] 6.6 Run the full check set of README.md, Development, once, with the checks of
+- [x] 6.5 `tools/fmt-comments.sh --check` and `OPENSPEC_TELEMETRY=0 npx --yes --ignore-scripts @fission-ai/openspec@2.4.1 validate --changes --strict --no-interactive`
+- [x] 6.6 Run the full check set of README.md, Development, once, with the checks of
   tools/remote-sim
 
 ## 7. Device tests (depends on 6; each run needs the maintainer's approval)

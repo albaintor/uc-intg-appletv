@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The way from the setup flow to the device manager: the start of a device without an actor
-//! after a setup.
+//! after a setup, and the AirPlay password of a device that the user entered again.
 
 use tokio::sync::mpsc;
 
@@ -11,6 +11,9 @@ use tokio::sync::mpsc;
 pub enum HostRequest {
     /// Start the device with this key again if it has no actor, see [`ManagerHost::start_again`].
     StartAgain(String),
+    /// The setup stored the AirPlay password that the device with this key has, entered again,
+    /// see [`ManagerHost::password_stored`].
+    PasswordStored(String),
 }
 
 /// The handle of the setup flow to the device manager.
@@ -49,6 +52,18 @@ impl ManagerHost {
     pub fn start_again(&self, key: &str) {
         let _ = self.requests.send(HostRequest::StartAgain(key.to_owned()));
     }
+
+    /// Tell the device manager that the user entered the stored AirPlay password of the device
+    /// with `key` again. The stored device does not change, so no configuration reaches the
+    /// actor: this request makes the actor try MRP with the password. Send it only for a
+    /// password that equals the stored one: another password reaches the actor as a changed
+    /// configuration, and a request with it would send one password more. A device without an
+    /// actor gets nothing. Does not wait. Nothing happens if the manager has stopped.
+    pub fn password_stored(&self, key: &str) {
+        let _ = self
+            .requests
+            .send(HostRequest::PasswordStored(key.to_owned()));
+    }
 }
 
 #[cfg(test)]
@@ -67,6 +82,20 @@ mod tests {
         );
         drop(requests);
         host.start_again("A");
+    }
+
+    /// A password request reaches the receiver with its key. A request after the device manager
+    /// stopped is dropped.
+    #[tokio::test]
+    async fn a_password_request_has_the_key() {
+        let (host, mut requests) = host();
+        host.clone().password_stored("A");
+        assert_eq!(
+            Some(HostRequest::PasswordStored("A".into())),
+            requests.next().await
+        );
+        drop(requests);
+        host.password_stored("A");
     }
 
     /// The requests end when each host is gone.

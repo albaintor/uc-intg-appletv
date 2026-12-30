@@ -13,7 +13,7 @@ use crate::logging::{is_one_line, one_line};
 use crate::panics::abort_on_panic;
 use jiff::Timestamp;
 use log::{error, info, warn};
-use ratv::{Credentials, ExposeSecret};
+use ratv::{Credentials, ExposeSecret, SecretString};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
 use std::borrow::Cow;
@@ -61,6 +61,9 @@ pub struct DeviceConfig {
     /// Play/pause presses the Play/Pause key while nothing plays, so it goes to the app on the
     /// screen.
     pub play_pause_key: bool,
+    /// AirPlay password, for an Apple TV with `Require Password` on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub airplay_password: Option<AirplayPassword>,
     /// Stored fields that this version does not know.
     #[serde(flatten)]
     pub unknown: UnknownFields,
@@ -72,20 +75,28 @@ impl DeviceConfig {
         ids.any(|id| id == self.pairing_id || self.known_ids.iter().any(|k| k == id))
     }
 
-    /// Checks a device before it is used: the key belongs to the pairing id, and the name and
-    /// each identifier are on one line with at most 255 characters. The error text does not
-    /// contain the values.
+    /// Checks a device before it is used: the key belongs to the pairing id, the name and each
+    /// identifier are on one line with at most 255 characters, and an AirPlay password has 1 to
+    /// 255 characters. The error text does not contain the values.
     pub fn check(&self) -> Result<(), &'static str> {
         if self.key != device_key(&self.pairing_id) {
             return Err("the key does not belong to the identifier");
         }
         let valid = |text: &str| is_one_line(text, TEXT_CHARS);
-        if valid(&self.name) && valid(&self.pairing_id) && self.known_ids.iter().all(|id| valid(id))
+        if !(valid(&self.name)
+            && valid(&self.pairing_id)
+            && self.known_ids.iter().all(|id| valid(id)))
         {
-            Ok(())
-        } else {
-            Err("a name or an identifier is not one line of at most 255 characters")
+            return Err("a name or an identifier is not one line of at most 255 characters");
         }
+        if self
+            .airplay_password
+            .as_ref()
+            .is_some_and(|p| !p.is_valid())
+        {
+            return Err("the AirPlay password is empty or longer than 255 characters");
+        }
+        Ok(())
     }
 }
 
@@ -99,6 +110,54 @@ pub fn clean_text(text: &str) -> Cow<'_, str> {
 /// and passes [`DeviceConfig::check`].
 pub fn usable_id(id: &str) -> bool {
     !id.is_empty() && is_one_line(id, TEXT_CHARS)
+}
+
+/// The AirPlay password of a device, as the user entered it. `Debug` prints `***`.
+#[derive(Clone)]
+pub struct AirplayPassword(SecretString);
+
+impl AirplayPassword {
+    /// Returns `true` if `text` has 1 to 255 characters. Every character is allowed.
+    pub fn fits(text: &str) -> bool {
+        // A text has at most as many characters as bytes.
+        !text.is_empty() && (text.len() <= TEXT_CHARS || text.chars().count() <= TEXT_CHARS)
+    }
+
+    /// Returns `true` if the password passes [`AirplayPassword::fits`].
+    pub fn is_valid(&self) -> bool {
+        Self::fits(self.0.expose_secret())
+    }
+
+    /// The password for ratv.
+    pub const fn secret(&self) -> &SecretString {
+        &self.0
+    }
+}
+
+impl From<String> for AirplayPassword {
+    fn from(text: String) -> Self {
+        Self(SecretString::from(text))
+    }
+}
+
+impl PartialEq for AirplayPassword {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.expose_secret() == other.0.expose_secret()
+    }
+}
+
+impl Eq for AirplayPassword {}
+
+impl fmt::Debug for AirplayPassword {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("***")
+    }
+}
+
+impl Serialize for AirplayPassword {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(self.0.expose_secret())
+    }
 }
 
 impl ucr_integration::config::DeviceConfig for DeviceConfig {
@@ -178,16 +237,31 @@ fn text(value: Value) -> Option<String> {
 ///   the identifier, and the identifier must be one line of at most 255 characters.
 /// - A name that is missing, not a text or fails [`DeviceConfig::check`] is replaced by the
 ///   identifier. A known identifier that is not a text or fails it is dropped.
-/// - Another field that cannot be used takes its default. A manual address needs an address.
+/// - Another field that cannot be used takes its default. A manual address needs an address. An
+///   AirPlay password that is not a text of 1 to 255 characters is dropped.
 /// - Each replaced or dropped field is logged by name. A `null` field other than the name takes its
 ///   default without a log.
 /// - Fields that are not known are kept.
 impl<'de> Deserialize<'de> for DeviceConfig {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        use serde::de::Error;
+        let (cfg, replaced) = Self::read(Value::deserialize(deserializer)?)?;
+        if !replaced.is_empty() {
+            warn!(
+                "[{}] stored values that cannot be used were replaced or dropped: {}",
+                cfg.name,
+                replaced.join(", ")
+            );
+        }
+        Ok(cfg)
+    }
+}
 
-        let Value::Object(object) = Value::deserialize(deserializer)? else {
-            return Err(D::Error::custom("a device that is not an object"));
+impl DeviceConfig {
+    /// Reads a device from `value`, with the rules of the [`Deserialize`] implementation. Also
+    /// returns the names of the fields that were replaced or dropped.
+    fn read<E: serde::de::Error>(value: Value) -> Result<(Self, Vec<&'static str>), E> {
+        let Value::Object(object) = value else {
+            return Err(E::custom("a device that is not an object"));
         };
         let mut fields = Fields {
             object,
@@ -196,22 +270,20 @@ impl<'de> Deserialize<'de> for DeviceConfig {
         let mut required = |name: &'static str| {
             fields
                 .text(name)
-                .ok_or_else(|| D::Error::custom(format_args!("a device without the text `{name}`")))
+                .ok_or_else(|| E::custom(format_args!("a device without the text `{name}`")))
         };
         let pairing_id = required("id")?;
         let key = required("key")?;
         let credentials = required("credentials")?
             .parse::<Credentials>()
-            .map_err(D::Error::custom)?;
+            .map_err(E::custom)?;
         if !is_one_line(&pairing_id, TEXT_CHARS) {
-            return Err(D::Error::custom(
+            return Err(E::custom(
                 "an identifier is not one line of at most 255 characters",
             ));
         }
         if key != device_key(&pairing_id) {
-            return Err(D::Error::custom(
-                "the key does not belong to the identifier",
-            ));
+            return Err(E::custom("the key does not belong to the identifier"));
         }
         let valid = |text: &String| is_one_line(text, TEXT_CHARS);
         let name = fields.text("name").filter(valid).unwrap_or_else(|| {
@@ -251,6 +323,11 @@ impl<'de> Deserialize<'de> for DeviceConfig {
         let play_pause_key = fields
             .get("play_pause_key", |v| v.as_bool())
             .unwrap_or(true);
+        let airplay_password = fields.get("airplay_password", |v| {
+            text(v)
+                .filter(|text| AirplayPassword::fits(text))
+                .map(AirplayPassword::from)
+        });
         let cfg = Self {
             pairing_id,
             key,
@@ -262,17 +339,11 @@ impl<'de> Deserialize<'de> for DeviceConfig {
             global_volume,
             siri_mode,
             play_pause_key,
+            airplay_password,
             unknown: UnknownFields(fields.object),
         };
         debug_assert_eq!(Ok(()), cfg.check());
-        if !fields.replaced.is_empty() {
-            warn!(
-                "[{}] stored values that cannot be used were replaced or dropped: {}",
-                cfg.name,
-                fields.replaced.join(", ")
-            );
-        }
-        Ok(cfg)
+        Ok((cfg, fields.replaced))
     }
 }
 
@@ -615,8 +686,18 @@ pub(crate) mod tests {
             global_volume: true,
             siri_mode: SiriMode::Auto,
             play_pause_key: true,
+            airplay_password: None,
             unknown: UnknownFields::default(),
         }
+    }
+
+    /// `text` as an AirPlay password.
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "the value of the config field, which is an Option"
+    )]
+    pub(crate) fn password(text: &str) -> Option<AirplayPassword> {
+        Some(AirplayPassword::from(text.to_owned()))
     }
 
     /// `cfg` with the field `later`, which this version does not know.
@@ -899,6 +980,96 @@ pub(crate) mod tests {
         assert!(!debug.contains("secret-marker"), "{debug}");
     }
 
+    /// A device without an AirPlay password has no such field in the file.
+    #[test]
+    fn a_device_without_a_password_writes_no_field() {
+        let v = serde_json::to_value(device()).expect("json");
+        assert!(v.get("airplay_password").is_none(), "{v}");
+    }
+
+    /// Every character of the password is written and read back.
+    #[test]
+    fn a_password_is_stored_unchanged() {
+        for text in ["Blåbär & grädde 100%", "ends with a space ", "a\tb\nc\"\\"] {
+            let d = DeviceConfig {
+                airplay_password: password(text),
+                ..device()
+            };
+            let v = serde_json::to_value(&d).expect("json");
+            assert_eq!(text, v["airplay_password"]);
+            let (read, replaced) = DeviceConfig::read::<serde_json::Error>(v).expect("device");
+            assert_eq!(d, read);
+            assert_eq!(Vec::<&str>::new(), replaced);
+        }
+    }
+
+    /// A password that is not a text, is empty or is too long is dropped, and the list of
+    /// replaced fields names the field.
+    #[test]
+    fn a_bad_password_is_dropped_and_named() {
+        let good = serde_json::to_value(device()).expect("json");
+        for value in [
+            Value::from(12),
+            Value::from(""),
+            Value::from("x".repeat(TEXT_CHARS + 1)),
+        ] {
+            let mut v = good.clone();
+            v["airplay_password"] = value;
+            let (read, replaced) = DeviceConfig::read::<serde_json::Error>(v).expect("device");
+            assert_eq!(device(), read);
+            assert_eq!(["airplay_password"], replaced.as_slice());
+        }
+    }
+
+    #[test]
+    fn a_null_password_gives_none_without_a_warning() {
+        let mut v = serde_json::to_value(device()).expect("json");
+        v["airplay_password"] = Value::Null;
+        let (read, replaced) = DeviceConfig::read::<serde_json::Error>(v).expect("device");
+        assert_eq!(device(), read);
+        assert_eq!(Vec::<&str>::new(), replaced);
+    }
+
+    #[test]
+    fn debug_of_a_device_hides_the_password() {
+        let d = DeviceConfig {
+            airplay_password: password("secret-marker"),
+            ..device()
+        };
+        let debug = format!("{d:?}");
+        assert!(debug.contains("airplay_password: Some(***)"), "{debug}");
+        assert!(!debug.contains("secret-marker"), "{debug}");
+    }
+
+    /// The length is counted in characters, not in bytes.
+    #[test]
+    fn a_password_of_255_characters_outside_ascii_is_kept() {
+        let text = "å".repeat(TEXT_CHARS);
+        assert!(text.len() > TEXT_CHARS);
+        let d = DeviceConfig {
+            airplay_password: password(&text),
+            ..device()
+        };
+        assert_eq!(Ok(()), d.check());
+        let v = serde_json::to_value(&d).expect("json");
+        let (read, replaced) = DeviceConfig::read::<serde_json::Error>(v).expect("device");
+        assert_eq!(d, read);
+        assert_eq!(Vec::<&str>::new(), replaced);
+        assert!(!AirplayPassword::fits(&"å".repeat(TEXT_CHARS + 1)));
+    }
+
+    #[test]
+    fn check_refuses_a_password_that_is_too_long() {
+        let reason = Err("the AirPlay password is empty or longer than 255 characters");
+        for text in [String::new(), "x".repeat(TEXT_CHARS + 1)] {
+            let d = DeviceConfig {
+                airplay_password: password(&text),
+                ..device()
+            };
+            assert_eq!(reason, d.check());
+        }
+    }
+
     /// The files in `dir` that a read error moved there.
     fn bad_files(dir: &Path) -> Vec<PathBuf> {
         fs::read_dir(dir)
@@ -1175,6 +1346,16 @@ pub(crate) mod tests {
             prop_assert_eq!(Some(d.clone()), read(&d));
         }
 
+        /// An AirPlay password of 1 to 255 characters, with any characters, is read back as it
+        /// was written.
+        #[proptest]
+        fn password_round_trip(#[strategy("(.|\\n){1,255}")] text: String) {
+            let mut d = device();
+            d.airplay_password = super::password(&text);
+            prop_assert_eq!(Ok(()), d.check());
+            prop_assert_eq!(Some(d.clone()), read(&d));
+        }
+
         #[proptest]
         fn reading_any_text_never_panics(text: String) {
             let _ = serde_json::from_str::<Vec<DeviceConfig>>(&text);
@@ -1191,7 +1372,8 @@ pub(crate) mod tests {
         }
 
         /// The fields that take a default when they cannot be used.
-        const LENIENT: [&str; 7] = [
+        const LENIENT: [&str; 8] = [
+            "airplay_password",
             "name",
             "known_ids",
             "address",

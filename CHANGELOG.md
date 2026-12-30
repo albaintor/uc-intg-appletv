@@ -25,6 +25,8 @@ their notes only on GitHub.
   the iPhone remote. Add the entities again to see it.
 - New simple command `CLEAR_IMAGE_CACHE`: it makes the driver forget the images that it
   remembers for titles, for when a wrong image shows. Add the entities again to see it.
+- Support for an Apple TV that requires an AirPlay password. The setup asks for the password,
+  and the media info shows for such an Apple TV.
 
 ### Changed
 

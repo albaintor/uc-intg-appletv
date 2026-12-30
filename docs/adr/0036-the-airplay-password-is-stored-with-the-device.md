@@ -2,7 +2,7 @@
 
 |                |                                                                                    |
 | -------------- | ---------------------------------------------------------------------------------- |
-| **Status**     | Proposed, until change `airplay-password` is implemented (its task 6.4). Then: accepted, supersedes part of ADR-0006 |
+| **Status**     | Accepted, supersedes part of ADR-0006                                              |
 | **Supersedes** | [ADR 0006](0006-companion-connects-first-and-mrp-joins-after.md), only this part: while the Apple TV refused the AirPlay password of the device, MRP does not join in the background, and MRP alone is not tried when Companion fails or is slow. |
 | **Date**       | 2026-12-30                                                                         |
 | **Deciders**   | uc-intg-appletv maintainers                                                        |
