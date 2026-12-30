@@ -58,6 +58,9 @@ the tool has guards:
   results for the password and for the wrong password of `--wrong-password`. The report gets a
   `password_search` line. A found password fails the run, and it is replaced with `***` in the
   results file.
+- In every run, the `log` step searches the driver log for each AirPlay password that the
+  config files store. A short or common password, for example `1234`, can also be part of a time
+  or a port number in the log. Then the step fails though no password was logged.
 
 What the commands do with the password:
 
