@@ -174,15 +174,28 @@ last.
 The person changes `Allow Access` on the Apple TV on each cue, because no command can do it.
 Write each result here.
 
-- [ ] 6.1 remote-sim `--only home_only_access`, part 1, with a paired device and the setting off at
+- [x] 6.1 remote-sim `--only home_only_access`, part 1, with a paired device and the setting off at
   the start: MRP is connected. Cue: turn the setting on. Record whether the open MRP connection
   closes. If it stays open, the script sends a disconnect and a connect: the MRP join is refused,
   and the log has the warning of the join and the info line. A Remote request then gives one
   refused MRP try, the warning of Decision 5, and the text on `Configure <name>`. A second Remote
   request gives one more line and keeps the mark. `Pair a device again` ends with the text and
   without the page `Connecting to <name>`
-- [ ] 6.2 Part 2. Cue: turn the setting off. A Remote request connects MRP, and the mark is
+  - Result 2026-12-30, tvOS 27.3, `home_only_access` passed. Before the change: MRP open, no
+    mark. After the setting was turned on, the open MRP connection stayed for the 5 s that the
+    step waits
+  - Each of the two Remote requests (a standby and a wake) gave the warning of the failed MRP
+    join and one info line, no full connect, the mark on the remove page and the text on the
+    configure page. The refusal came in the MRP join both times, so the warning outside the
+    join (`MRP not connected, ...`) was not seen on the device
+  - `Pair a device again` ended with `AUTHORIZATION_ERROR`, showed no page and logged
+    `pairing not started`
+- [x] 6.2 Part 2. Cue: turn the setting off. A Remote request connects MRP, and the mark is
   gone
-- [ ] 6.3 On the Remote, after the maintainer's approval, with the setting on: a setup with
+  - Result 2026-12-30: MRP open 102 ms after the wake, no line of a refusal, the mark ended
+- [x] 6.3 On the Remote, after the maintainer's approval, with the setting on: a setup with
   `Pair a device again` shows the text of the spec in full on the screen of the Remote. Then
   the setting is turned off again
+  - Result 2026-12-30, on the Remote: `Pair a device again` showed the text in full, `The Apple
+    TV allows only people of its home. Change "Allow Access" in its AirPlay settings and try
+    again.`
