@@ -287,7 +287,9 @@ Some checks in detail:
   text says so. A person changes the setting on the Apple TV, only on a cue of the tool, because
   no command can do it. The tool sends each standby and wake of the Remote and each setup step
   itself, and logs each action with its time. It starts the driver with a copy of `config.json`
-  without the password and sets the file back at the end, also after a failure. The second
+  without the password and sets the file back at the end, also after a failure. A run with
+  `--only airplay_password_setting` also gives the driver no stored password in its start steps,
+  so a run that starts with the setting on and another password sends no wrong one. The second
   connection uses Companion only from the start of this check to the end of the run. It sends no
   wrong password when the Apple TV gets the password of `AIRPLAY_PASSWORD` at each cue. The
   steps, each with a note in the result:

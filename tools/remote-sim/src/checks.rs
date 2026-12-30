@@ -1165,6 +1165,10 @@ async fn content_found(ctx: &mut Ctx, need: Content, seen: PlaybackSeen) -> Resu
 }
 
 /// The driver config with the pairing, as backup text.
+///
+/// A run with `--only airplay_password_setting` gets the text without the stored AirPlay
+/// passwords: the person may start that run with `Require Password` on and another password,
+/// and each driver start with a stored password would then send a wrong one.
 fn backup_text(ctx: &Ctx) -> Result<String, Fail> {
     let text = std::fs::read_to_string(&ctx.opt.config).map_err(|e| {
         Fail::new(format!(
@@ -1172,13 +1176,20 @@ fn backup_text(ctx: &Ctx) -> Result<String, Fail> {
             ctx.opt.config.display()
         ))
     })?;
-    let devices: Value = serde_json::from_str(&text)
+    let mut devices: Value = serde_json::from_str(&text)
         .map_err(|e| Fail::new(format!("{}: {e}", ctx.opt.config.display())))?;
     ensure!(
         devices.as_array().is_some_and(|d| !d.is_empty()),
         "no devices in {}",
         ctx.opt.config.display()
     );
+    if ctx.opt.only.iter().any(|n| n == "airplay_password_setting") {
+        for device in devices.as_array_mut().into_iter().flatten() {
+            if let Some(device) = device.as_object_mut() {
+                device.remove(PASSWORD_FIELD);
+            }
+        }
+    }
     Ok(devices.to_string())
 }
 
