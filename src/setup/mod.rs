@@ -962,6 +962,9 @@ impl<N: Network> AppleTvSetup<N> {
         })
         .await?;
         configure(&mut cfg, &found, &values, address);
+        // Checked before the password request: no request is sent for a device that cannot be
+        // stored.
+        let mut cfg = checked(cfg)?;
         if let Some(password) = password {
             if cfg.airplay_password.as_ref() == Some(&password) {
                 // Before the request of `to_store`: a device without an actor gets no message,

@@ -3527,6 +3527,27 @@ async fn the_stored_password_entered_again_sends_the_request() {
     .await;
 }
 
+/// A device that fails the store check ends the setup before the password request: the actor of
+/// the device gets no `PasswordStored`.
+#[tokio::test]
+async fn a_device_that_cannot_be_stored_sends_no_password_request() {
+    local(async {
+        let cfg = device_with_password(ENTERED);
+        // The check refuses an identifier with a line break.
+        let other = found("OTHER-1", None, &["OTHER-1", "bad\nid"]);
+        let setup = Setup::start("password-not-stored", &[&cfg], vec![other]).await;
+        let mut remote = setup.remote().await;
+        let mut session = start(&mut remote, true).await;
+        menu_action(&mut session, CONFIGURE_DEVICE, OPTIONS).await;
+        let values = json!({ "device": "OTHER-1", "airplay_password": ENTERED });
+        let result = last(&mut session, values).await;
+        assert_eq!(SetupResult::Failed("OTHER".into()), result);
+        assert_eq!(vec![cfg], setup.stored());
+        assert_eq!(Vec::<String>::new(), actor_messages(&setup).await);
+    })
+    .await;
+}
+
 /// Another password than the stored one reaches the actor only as a changed configuration, and
 /// an empty or missing field sends nothing: the setup sends no password request for them.
 #[tokio::test]
