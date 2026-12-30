@@ -520,8 +520,9 @@ password check after 7. The approval of a repeated run names the count so far.
     worked, and the media info showed after it
   - A new setup with the setting off: the PIN page showed with the text for an Apple TV that
     shows no PIN, the Apple TV showed the PIN, and one PIN was enough
-  - Not seen: whether the Remote shows the typed password again when the password page shows
-    again after a wrong password. No wrong password was typed
+  - A later run on the Remote with one wrong password: the password page showed again with
+    `The Apple TV did not accept the AirPlay password.`, and its field was empty. It sent 1
+    wrong password
 
 ## Workflow follow-up
 
