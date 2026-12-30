@@ -33,11 +33,26 @@ context in [openspec/config.yaml](openspec/config.yaml) first. The durable decis
   say that code work is ready.
 - Add a line under `## [Unreleased]` in `CHANGELOG.md` for a change that users notice: one short
   line, in words that users of the Remote understand.
+- Update the docs in the same commit when a change makes them wrong or adds something that
+  belongs in them: the doc comments, `README.md`, `docs/ARCHITECTURE.md`,
+  `tools/remote-sim/README.md` and each other doc that the change makes wrong (for example
+  `CONTRIBUTING.md` when a check changes). ADRs, OpenSpec changes and `openspec/specs/` have
+  their own rules ([docs/workflow.md](docs/workflow.md)).
 - Follow
   [ADR 0019](docs/adr/0019-a-fix-for-an-unseen-apple-tv-case-waits-for-device-evidence.md) for a
   fix for an Apple TV or tvOS case.
-- Write code, comments and docs in short, simple American English. Comments describe the code as
-  it is; they never refer to chats or to earlier versions of the code.
+- Write code, comments, docs, issues, pull request texts and reviews in short, simple American
+  English. Comments describe the code as it is; they never refer to chats or to earlier versions
+  of the code.
+- In issues, pull request texts and reviews, start each point with what goes wrong and why, then
+  the ask. Write each paragraph of them as one line: GitHub wraps the text.
+- Use modern language features that `rust-version` in `Cargo.toml` allows.
+- Make one commit per logical change. [Commit Messages](CONTRIBUTING.md#commit-messages) has the
+  form of the message.
+- A pull request says so when AI was used to write the change. Whether a commit message says so
+  is the choice of the developer.
+- When the work is done, delete what you made for it: scratch clones, temporary probe files,
+  helper scripts, temporary target folders, finished worktrees. Delete only what you made.
 - Test what the driver decides. Do not test again what `ucr-integration` or `ratv` do; their own
   tests cover it.
 
@@ -63,6 +78,47 @@ context in [openspec/config.yaml](openspec/config.yaml) first. The durable decis
 - Edit an accepted ADR; supersede it with a new one instead.
 - Put a link to a session of a coding agent, or the id of one, into a commit message, a pull
   request or a comment.
+
+### Reviews
+
+The first rule, the review checklist, and the last rule, the stop rule, are for every review. The
+other rules are for work with AI agents; for a contributor, the review of the pull request is
+the review.
+
+- Review Rust code for: bugs, inconsistencies (docs and comments against code, parallel code
+  paths), edge cases, whether fuzzing is needed or a fuzz target needs an update, APIs that are
+  hard to use, performance and allocations. Read the full diff, tests included. Report each point,
+  also a point with no findings. This covers driver code, tests and fake devices. A change to a
+  test tool gets the smaller review in [Tests and test tools](#tests-and-test-tools).
+- Get a review before you offer a commit. After each fix round, get a full review again, until a
+  full review finds nothing new. Each review is done by a reviewer who did not write the change.
+  When the same kind of finding comes again, find and fix its cause. A change that only touches
+  a test tool gets one review and no more rounds.
+- A reviewer changes no file and runs no build or test. The reviewer checks each finding against
+  the spec and the code before reporting it.
+- Reviews of ADRs, docs and specs have a
+  [stop rule](docs/workflow.md#reviews-of-adrs-docs-and-specs).
+
+### Checks
+
+These rules are for work with AI agents. For a contributor, step 6 of the
+[Suggested Workflow](CONTRIBUTING.md#suggested-workflow) has the checks.
+
+- Do not run cargo build, test or clippy while code is still being edited. During review rounds,
+  run only the checks for what changed. Run the full check set
+  ([README.md](README.md#development)) once, after a full review finds nothing new. A failure
+  there starts one more fix round.
+- Build with the dev profile. Use a release build only when the result depends on it. Run the
+  touched tests in one call per crate.
+- A change that only touches `.md` files needs no build or test run. It still needs
+  `python3 tools/openspec-version.py`, a change to `CHANGELOG.md` also
+  `tools/release.sh --check-notes`, and a change under `openspec/` the OpenSpec validate commands
+  ([README.md](README.md#development)).
+- A change that only touches comments in a `.rs` file still needs `tools/fmt-comments.sh --check`
+  (the wrap), `cargo clippy` and `cargo doc` (the lints and the links of doc comments), and
+  `cargo test` when the comment is in test code: `waits_use_the_wait_limit` checks the labels of
+  waits. A change to the header comment of a file also needs `tools/spdx-check.sh`.
+- A git worktree uses the target folder of the main checkout (`CARGO_TARGET_DIR`).
 
 ---
 
@@ -111,6 +167,8 @@ artifact.
 ### Think Before Coding
 
 - State your assumptions. If uncertain, ask.
+- Check a claim before you state it or act on it, also a claim from another agent, a README or a
+  doc. Until then, mark it as "not checked" and name its source.
 - If there are several readings of a request, present them; do not pick one silently.
 - If a simpler approach exists, say so and propose it.
 

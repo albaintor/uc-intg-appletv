@@ -25,6 +25,11 @@ Please do:
 - **DO** run `tools/fmt-comments.sh` (needs nightly rustfmt, see the README) and `cargo clippy`
   before you push.
 - **DO** keep discussions focused. For a new topic, open a new issue.
+- **DO** update the docs in the same commit when a change makes them wrong or adds something that
+  belongs in them: the doc comments, `README.md`, `docs/ARCHITECTURE.md`,
+  `tools/remote-sim/README.md` and each other doc that the change makes wrong (for example
+  `CONTRIBUTING.md` when a check changes). ADRs, OpenSpec changes and `openspec/specs/` have
+  their own rules ([docs/workflow.md](docs/workflow.md)).
 
 Please do not:
 
@@ -68,6 +73,8 @@ why they are needed.
     - Follow [Commit Messages](#commit-messages).
 8. Create a PR against the **main** branch.
     - Describe the issue or improvement, the type of change and linked issues.
+    - If AI was used to write the change, say so in the PR. Whether a commit message says so is
+      your choice.
     - Check that all CI checks pass.
 9. Wait for feedback from the maintainers.
 10. When the maintainers approve and all checks pass, the PR is merged.
@@ -153,6 +160,10 @@ it and how to install [cargo-about](https://github.com/EmbarkStudios/cargo-about
 Some changes need a real Apple TV and Remote. `tools/manual_test.sh` runs the manual tests step by step. Run `tools/remote-sim` for the automatic checks; it asks on the terminal when it needs you. In your PR, say which devices and software versions you tested with.
 
 A new or changed device test script sends each action itself when a command can do it, and logs each command with its time. A person acts only where no command can do it, and only on a cue from the script, because a person cannot time an action to the second.
+
+Before a manual test run or a device test run, tell the person who runs it what to watch for and
+when. A longer manual run uses a guided script: the script shows one step at a time and waits for
+the person before it goes on.
 
 ## Commit Messages
 
