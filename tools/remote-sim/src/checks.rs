@@ -427,7 +427,7 @@ const NETWORK_SCAN: &str = "scanning the network";
 /// Apple TV. The driver must find the Apple TV with a query to that address, without a scan of
 /// the network. It notes the time from the address to the next setup page, then aborts the
 /// setup. Only with `--only setup_search`: the next page can be the PIN page, which shows a PIN
-/// on the Apple TV.
+/// on the Apple TV, or the page for the AirPlay password.
 pub async fn setup_search(ctx: &mut Ctx) -> Check {
     let Some(address) = ctx.opt.search_address else {
         return Err(Fail::skip("no --search-address"));
@@ -448,7 +448,9 @@ pub async fn setup_search(ctx: &mut Ctx) -> Check {
         "the driver scanned the network: no answer from the address, page after {took} ms"
     );
     ensure!(
-        fields.iter().any(|f| f == "pin" || f == "uc.choice"),
+        fields
+            .iter()
+            .any(|f| f == "pin" || f == "uc.choice" || f == PASSWORD_FIELD),
         "no Apple TV found, page after {took} ms: {page}"
     );
     Ok(format!(
@@ -10950,6 +10952,7 @@ pub async fn log(ctx: &mut Ctx) -> Check {
     let text = RawLog::whole(&ctx.driver);
     // After a failed setup the driver may have no config, so also use the source file.
     let mut secrets = Vec::new();
+    let mut passwords = Vec::new();
     for path in [ctx.driver.config_file(), ctx.opt.config.clone()] {
         let text = match tokio::fs::read_to_string(&path).await {
             Ok(text) => text,
@@ -10966,6 +10969,14 @@ pub async fn log(ctx: &mut Ctx) -> Check {
                 .filter_map(|d| d["credentials"].as_str().and_then(secret_part))
                 .map(str::to_owned),
         );
+        passwords.extend(
+            config
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|d| d[PASSWORD_FIELD].as_str())
+                .map(str::to_owned),
+        );
     }
     ensure!(
         !secrets.is_empty(),
@@ -10974,6 +10985,10 @@ pub async fn log(ctx: &mut Ctx) -> Check {
     ensure!(
         !secrets.iter().any(|s| text.contains_anywhere(s)),
         "the log contains the secret key of the credentials"
+    );
+    ensure!(
+        !passwords.iter().any(|s| text.contains_anywhere(s)),
+        "the log contains a stored AirPlay password"
     );
     // The broken file check causes one ERROR line.
     let errors: Vec<&str> = text
@@ -12135,6 +12150,22 @@ mod tests {
             (
                 "PASSWORD_MARK",
                 format!("const PASSWORD_NEEDED: &str = \"{PASSWORD_MARK}\";"),
+                setup,
+            ),
+            (
+                "ACCESS_LINE",
+                format!("] {ACCESS_LINE}. {{ADVICE}}\")"),
+                actor,
+            ),
+            (
+                "ACCESS_MARK",
+                format!("const CHANGE_ACCESS: &str = \"{ACCESS_MARK}\";"),
+                setup,
+            ),
+            ("ACCESS_NOTE", format!("{ACCESS_NOTE}.\";"), pages),
+            (
+                "PAIRING_NOT_STARTED",
+                format!("\"{PAIRING_NOT_STARTED}{{}} allows only people of its home\","),
                 setup,
             ),
             ("PASSWORD_NEEDED", format!("\"{PASSWORD_NEEDED}\","), actor),

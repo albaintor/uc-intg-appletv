@@ -642,8 +642,8 @@ turn it on with your own remote then.
 `--search-address <address>` into the setup, for example an IPv6 address of the Apple TV. The
 driver must find the Apple TV with a query to that address, without a scan of the network. It
 notes the time from the address to the next setup page, then aborts the setup. The next page can
-be the PIN page, so the Apple TV can show a PIN for a moment. It runs only with
-`--only setup_search` and skips without `--search-address`.
+be the PIN page, so the Apple TV can show a PIN for a moment, or the page for the AirPlay
+password. It runs only with `--only setup_search` and skips without `--search-address`.
 
 `siri_remote_wake` tests Siri like a voice button that wakes the Remote, in the _Auto_ mode. The
 Apple TV sleeps, the Remote is in standby and the driver has no connection to the Apple TV. Each
