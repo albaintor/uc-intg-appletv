@@ -26,11 +26,14 @@
 //! - [`DeviceEvent::PasswordNeeded`]: the [`PasswordMark`] of the device is set while the Apple TV
 //!   refuses the AirPlay password of the device, for the setup flow. The connection that is shown
 //!   stays, and a held connection keeps its wait.
+//! - [`DeviceEvent::AccessDenied`]: the [`AccessMark`] of the device is set while the Apple TV
+//!   refuses MRP because it allows only people of its home, for the setup flow. The connection that
+//!   is shown stays, and a held connection keeps its wait.
 //! - [`DeviceEvent::MediaPlayer`]: the new definition goes to [`EntityHandle::redefine`]. It does
 //!   not end the wait of a held connection.
 
 use crate::device::{DeviceAddr, DeviceEvent, DeviceMsg, DeviceStatus};
-use crate::driver::lost_pairing::{PairingMark, PasswordMark};
+use crate::driver::lost_pairing::{AccessMark, PairingMark, PasswordMark};
 use crate::driver::position::PositionFilter;
 use crate::driver::release_gate::{Locked, ReleaseGate, poll_once};
 use crate::entities::{Change, SelectKind, SensorKind};
@@ -130,6 +133,9 @@ pub struct DeviceLink {
     /// Set as the last [`DeviceEvent::PasswordNeeded`] of the actor says: the Apple TV refused
     /// the AirPlay password of the device, or the lack of one.
     password: PasswordMark,
+    /// Set as the last [`DeviceEvent::AccessDenied`] of the actor says: the Apple TV refused the
+    /// last MRP connect because it allows only people of its home.
+    access: AccessMark,
     /// The held [`DeviceStatus::Connected`], see [`Hold`].
     holding: Hold,
     /// Ends a [`Hold::Waiting`].
@@ -140,9 +146,14 @@ impl DeviceLink {
     /// A link for `device`. Take `wanted` with [`DeviceHandle::wanted`] right after the device was
     /// added, before its entities: a Remote can start to use the device as soon as it has an
     /// entity. For a new link of a device that has its entities, take it before the link starts.
-    /// `pairing` is the mark of the device for rejected credentials, and `password` its mark
-    /// for a needed AirPlay password.
+    /// `pairing` is the mark of the device for rejected credentials, `password` its mark for a
+    /// needed AirPlay password, and `access` its mark for an Apple TV that allows only people of
+    /// its home.
     /// Needs a Tokio runtime with time.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "each mark has its own type, so marks in a wrong order do not compile"
+    )]
     pub fn new(
         device: DeviceHandle,
         wanted: Wanted,
@@ -151,6 +162,7 @@ impl DeviceLink {
         events: mpsc::UnboundedReceiver<DeviceEvent>,
         pairing: PairingMark,
         password: PasswordMark,
+        access: AccessMark,
     ) -> Self {
         Self {
             device,
@@ -161,6 +173,7 @@ impl DeviceLink {
             position: PositionFilter::default(),
             pairing,
             password,
+            access,
             holding: Hold::Off,
             hold: Box::pin(tokio::time::sleep(Duration::ZERO)),
         }
@@ -306,6 +319,8 @@ impl DeviceLink {
             // Not a status: the connection that is shown and a held `Connected` stay, and the
             // position pair is kept.
             DeviceEvent::PasswordNeeded(needed) => self.password.set(needed),
+            // Not a status: as for `PasswordNeeded`.
+            DeviceEvent::AccessDenied(denied) => self.access.set(denied),
             // Not a state change: a held `Connected` keeps waiting for the changes.
             DeviceEvent::MediaPlayer(entity) => {
                 self.entities.media_player.redefine(*entity).await?;
@@ -338,7 +353,7 @@ mod tests {
     use crate::config_store::DeviceConfig;
     use crate::device::{EventSink, local};
     use crate::driver::handlers::RemoteHandler;
-    use crate::driver::lost_pairing::{LostPairings, PasswordMarks};
+    use crate::driver::lost_pairing::{AccessMarks, LostPairings, PasswordMarks};
     use crate::entities::media_player::{PlayerChange, Position};
     use crate::entities::{EntityKind, media_player, remote, select, sensor, voice};
     use crate::panics::{PanicReport, Part};
@@ -482,6 +497,9 @@ mod tests {
         wanted: Wanted,
         /// The devices that need an AirPlay password: the link sets the mark of its device.
         passwords: PasswordMarks,
+        /// The devices whose Apple TV allows only people of its home: the link sets the mark of
+        /// its device.
+        access: AccessMarks,
         run: tokio::task::JoinHandle<()>,
     }
 
@@ -503,10 +521,19 @@ mod tests {
             let pairing = LostPairings::default().mark(device.id().into());
             let passwords = PasswordMarks::default();
             let password = passwords.mark(device.id().into());
+            let access = AccessMarks::default();
+            let access_mark = access.mark(device.id().into());
             let actor = DeviceAddr::new(tx);
             let probe = wanted.clone();
             let link = DeviceLink::new(
-                device, wanted, entities, actor, events_rx, pairing, password,
+                device,
+                wanted,
+                entities,
+                actor,
+                events_rx,
+                pairing,
+                password,
+                access_mark,
             );
             let (paused, mut pause) = tokio::sync::watch::channel(false);
             let run = tokio::spawn(async move {
@@ -531,6 +558,7 @@ mod tests {
                 paused,
                 wanted: probe,
                 passwords,
+                access,
                 run,
             }
         }
@@ -723,6 +751,7 @@ mod tests {
             let (events, events_rx) = sink();
             let pairing = LostPairings::default().mark(cfg.key.as_str().into());
             let password = PasswordMarks::default().mark(cfg.key.as_str().into());
+            let access = AccessMarks::default().mark(cfg.key.as_str().into());
             let link = DeviceLink::new(
                 device,
                 wanted,
@@ -731,6 +760,7 @@ mod tests {
                 events_rx,
                 pairing,
                 password,
+                access,
             );
             let key: Arc<str> = cfg.key.as_str().into();
             let (tx, mut panics) = mpsc::unbounded_channel();
@@ -1308,6 +1338,7 @@ mod tests {
         let mut actor = FakeActor(rx);
         let pairing = LostPairings::default().mark(device.id().into());
         let password = PasswordMarks::default().mark(device.id().into());
+        let access = AccessMarks::default().mark(device.id().into());
         let (_events, events_rx) = sink();
         let link = DeviceLink::new(
             device,
@@ -1317,6 +1348,7 @@ mod tests {
             events_rx,
             pairing,
             password,
+            access,
         );
         let mut remote = driver.remote().await;
         let player = EntityKind::MediaPlayer.entity_id(&cfg.key);
@@ -1358,10 +1390,11 @@ mod tests {
         let (tx, rx) = mpsc::unbounded_channel();
         let pairing = LostPairings::default().mark(device.id().into());
         let password = PasswordMarks::default().mark(device.id().into());
+        let access = AccessMarks::default().mark(device.id().into());
         let (_events, events_rx) = sink();
         let actor = DeviceAddr::new(tx);
         let link = DeviceLink::new(
-            device, wanted, entities, actor, events_rx, pairing, password,
+            device, wanted, entities, actor, events_rx, pairing, password, access,
         );
         (link, FakeActor(rx))
     }
@@ -1698,6 +1731,62 @@ mod tests {
         assert_eq!("PLAYING", state(&mut remote, &player).await);
         assert!(held.elapsed() >= CONNECTED_HOLD, "{:?}", held.elapsed());
         assert!(!link.passwords.contains(&cfg.key));
+        stop(driver, [remote]).await;
+    }
+
+    /// An access event sets and clears the mark of the device, and not the mark of a needed
+    /// AirPlay password. It is not a new connection: a held `Connected` still waits for
+    /// [`CONNECTED_HOLD`], and a pair with the same start stays filtered.
+    #[tokio::test]
+    async fn an_access_event_sets_the_mark_and_keeps_the_hold() {
+        let cfg = device();
+        let (driver, link) = linked(&cfg).await;
+        let mut remote = driver.remote().await;
+        let player = EntityKind::MediaPlayer.entity_id(&cfg.key);
+        subscribe(&mut remote, &[&player]).await;
+        let start: jiff::Timestamp = "2026-12-11T10:00:00Z".parse().expect("time");
+        // A pair at `seconds` with the start of the first pair.
+        let playing = |seconds: u32| PlayerChange {
+            state: Some(S::Playing),
+            duration: Some(300),
+            position: Some(Position {
+                seconds,
+                at: Some(
+                    start
+                        .checked_add(jiff::SignedDuration::from_secs(i64::from(seconds)))
+                        .expect("time"),
+                ),
+            }),
+            ..PlayerChange::default()
+        };
+        link.player(playing(10));
+        assert_eq!(
+            json!(10),
+            change(&mut remote, &player).await["media_position"]
+        );
+        assert!(!link.access.contains(&cfg.key));
+
+        // The event while nothing is held: the pair with the same start is still filtered, so
+        // the next change of the player is the title.
+        link.send(DeviceEvent::AccessDenied(true));
+        link.player(playing(11));
+        link.player(with_title("Song"));
+        assert_eq!(
+            json!({ "media_title": "Song" }),
+            change(&mut remote, &player).await
+        );
+        assert!(link.access.contains(&cfg.key));
+        assert!(!link.passwords.contains(&cfg.key), "its own set");
+
+        // The event during a hold: the connection is shown after the full hold.
+        link.status(DeviceStatus::Disconnected, true);
+        assert_eq!("UNAVAILABLE", state(&mut remote, &player).await);
+        let held = std::time::Instant::now();
+        link.status(DeviceStatus::Connected, true);
+        link.send(DeviceEvent::AccessDenied(false));
+        assert_eq!("PLAYING", state(&mut remote, &player).await);
+        assert!(held.elapsed() >= CONNECTED_HOLD, "{:?}", held.elapsed());
+        assert!(!link.access.contains(&cfg.key));
         stop(driver, [remote]).await;
     }
 

@@ -454,17 +454,18 @@ fn no_link() -> mpsc::UnboundedSender<DeviceEvent> {
     mpsc::unbounded_channel().0
 }
 
-/// A device event without its data. A status has its `wanted` flag, and a password event its
-/// value.
+/// A device event without its data. A status has its `wanted` flag, and a password event and an
+/// access event their value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Seen {
     Status(DeviceStatus, bool),
     Changes,
     MediaPlayer,
     PasswordNeeded(bool),
+    AccessDenied(bool),
 }
 
-/// The status, change, definition and password events that are queued, without their data.
+/// The status, change, definition, password and access events that are queued, without their data.
 /// Changes in a row count once.
 pub(super) fn take_seen(events: &mut mpsc::UnboundedReceiver<DeviceEvent>) -> Vec<Seen> {
     let mut seen: Vec<_> = std::iter::from_fn(|| events.try_recv().ok())
@@ -473,6 +474,7 @@ pub(super) fn take_seen(events: &mut mpsc::UnboundedReceiver<DeviceEvent>) -> Ve
             DeviceEvent::Change(_) => Some(Seen::Changes),
             DeviceEvent::MediaPlayer(_) => Some(Seen::MediaPlayer),
             DeviceEvent::PasswordNeeded(needed) => Some(Seen::PasswordNeeded(needed)),
+            DeviceEvent::AccessDenied(denied) => Some(Seen::AccessDenied(denied)),
             // An actor does not send it: only tests send it to a link.
             DeviceEvent::Panic => None,
         })
@@ -521,6 +523,7 @@ async fn status_tells_whether_the_connection_is_wanted() {
                 DeviceEvent::Change(_)
                 | DeviceEvent::MediaPlayer(_)
                 | DeviceEvent::PasswordNeeded(_)
+                | DeviceEvent::AccessDenied(_)
                 | DeviceEvent::Panic => None,
             })
             .collect();
@@ -565,6 +568,7 @@ async fn pairing_error_tells_whether_the_credentials_were_rejected() {
                     DeviceEvent::Change(_)
                     | DeviceEvent::MediaPlayer(_)
                     | DeviceEvent::PasswordNeeded(_)
+                    | DeviceEvent::AccessDenied(_)
                     | DeviceEvent::Panic => None,
                 })
                 .collect();
@@ -1676,6 +1680,11 @@ pub(super) fn locked() -> ratv::Error {
     ratv_airplay::Error::PasswordLocked.into()
 }
 
+/// The error of an MRP connect to an Apple TV that allows only people of its home.
+pub(super) fn access_denied() -> ratv::Error {
+    ratv::Error::Airplay(ratv_airplay::Error::AccessDenied)
+}
+
 /// Makes one of the password errors.
 pub(super) type MakeError = fn() -> ratv::Error;
 
@@ -1762,6 +1771,71 @@ pub(super) fn marks(seen: &[Seen]) -> Vec<bool> {
             _ => None,
         })
         .collect()
+}
+
+/// What the access tests read of an actor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Access {
+    /// The Apple TV refused the access, and no MRP connect starts.
+    denied: bool,
+    /// The mark of the device.
+    marked: bool,
+    /// The timer of the tries of the missing protocols is set.
+    timer: bool,
+}
+
+impl Access {
+    /// Nothing is refused, and the device has no mark.
+    pub(super) const fn allowed(timer: bool) -> Self {
+        Self {
+            denied: false,
+            marked: false,
+            timer,
+        }
+    }
+
+    /// The Apple TV refused the access: the device is marked, and no try is planned.
+    pub(super) const MARKED: Self = Self {
+        denied: true,
+        marked: true,
+        timer: false,
+    };
+
+    /// MRP is tried again after a refusal: the mark stays.
+    pub(super) const fn tried(timer: bool) -> Self {
+        Self {
+            denied: false,
+            marked: true,
+            timer,
+        }
+    }
+}
+
+/// The values of [`Access`] of `act`.
+pub(super) fn access(act: &AppleTvActor) -> Access {
+    Access {
+        denied: act.access_denied,
+        marked: act.access_marked,
+        timer: act.timers.missing.is_some(),
+    }
+}
+
+/// The values of the access events in `seen`.
+pub(super) fn access_marks(seen: &[Seen]) -> Vec<bool> {
+    seen.iter()
+        .filter_map(|event| match event {
+            Seen::AccessDenied(denied) => Some(*denied),
+            _ => None,
+        })
+        .collect()
+}
+
+/// [`connected_without_mrp`], then a try of MRP ends with an access refusal: the device is
+/// marked.
+pub(super) fn deny(act: &mut AppleTvActor, ctx: &mut Ctx<AppleTvActor>, password: Option<&str>) {
+    connected_without_mrp(act, password);
+    act.missing_failed(&access_denied(), stored(password), false, ctx);
+    assert_eq!(Access::MARKED, access(act));
 }
 
 /// Whether the first call of a connect that starts now has the AirPlay endpoint. `None`: the
@@ -2886,6 +2960,281 @@ async fn a_pairing_error_is_not_a_password_error() {
         .await;
         assert_eq!((Mrp::allowed(false), true, Some(true)), state);
         assert_eq!(Vec::<bool>::new(), marks(&seen));
+    })
+    .await;
+}
+
+/// The states after `msg` for a connected device whose Apple TV refused the access, in the
+/// state `at`: after the message, with [`first_call_airplay`] and `want`; when the tries run,
+/// which for a connect is at its end; and after the next try ended with the same refusal. Also
+/// returns the access events of all of it.
+async fn ask_after_an_access_refusal(
+    name: &str,
+    at: At,
+    msg: DeviceMsg,
+) -> (((Access, Option<bool>, bool), Access, Access), Vec<bool>) {
+    let (state, seen) = after(
+        name,
+        move |act, ctx| {
+            deny(act, ctx, None);
+            put(act, at);
+        },
+        move |act, ctx| {
+            act.dispatch(msg, ctx);
+            let asked = (access(act), first_call_airplay(act), act.want);
+            if matches!(at, At::NotConnected | At::Connecting) {
+                // The connect ends with a handle without MRP, and the tries start.
+                end_connect(act, ctx);
+                act.start_missing(None, ctx);
+            }
+            let tried = access(act);
+            act.missing_failed(&access_denied(), None, false, ctx);
+            let stopped = access(act);
+            // Stops what the message started, so the test does no IO.
+            act.close(ctx);
+            (asked, tried, stopped)
+        },
+    )
+    .await;
+    (state, access_marks(&seen))
+}
+
+/// A Remote that asks for a device tries MRP again after an access refusal. The mark stays
+/// during the try, and the same refusal stops the tries again without a second mark event.
+#[tokio::test]
+async fn a_remote_that_asks_tries_mrp_after_an_access_refusal() {
+    local(async {
+        for at in At::ALL {
+            let name = format!("ask-access-{at:?}");
+            let (state, events) = ask_after_an_access_refusal(&name, at, DeviceMsg::Connect).await;
+            // A connection tries at once. A connect has the AirPlay endpoint, or gets the try
+            // at its end.
+            let at_once = matches!(at, At::Connected | At::DisconnectWait);
+            let asked = (Access::tried(at_once), Some(true), true);
+            assert_eq!(
+                (asked, Access::tried(true), Access::MARKED),
+                state,
+                "{name}"
+            );
+            assert_eq!(Vec::<bool>::new(), events, "{name}: the mark stays");
+        }
+        // A command that finds the end of a standby counts as a Remote that asks.
+        for at in [At::Connected, At::DisconnectWait] {
+            let name = format!("standby-end-access-{at:?}");
+            let (state, events) =
+                ask_after_an_access_refusal(&name, at, DeviceMsg::StandbyEnded).await;
+            let asked = (Access::tried(true), Some(true), true);
+            assert_eq!(
+                (asked, Access::tried(true), Access::MARKED),
+                state,
+                "{name}"
+            );
+            assert_eq!(Vec::<bool>::new(), events, "{name}: the mark stays");
+        }
+    })
+    .await;
+}
+
+/// A disconnect keeps the access refusal and the mark: no mark event goes out.
+#[tokio::test]
+async fn a_disconnect_keeps_the_access_mark() {
+    local(async {
+        let (state, seen) = after(
+            "disconnect-keeps-access-mark",
+            |act, ctx| deny(act, ctx, None),
+            |act, ctx| {
+                act.dispatch(DeviceMsg::Disconnect, ctx);
+                // The end of the wait of the disconnect.
+                act.disconnect(ctx);
+                (access(act), act.status)
+            },
+        )
+        .await;
+        assert_eq!((Access::MARKED, DeviceStatus::Disconnected), state);
+        assert_eq!(Vec::<bool>::new(), access_marks(&seen));
+    })
+    .await;
+}
+
+/// Another pairing or address ends the access refusal and the mark, also of a device that is
+/// not wanted.
+#[tokio::test]
+async fn a_new_target_ends_the_access_mark() {
+    local(async {
+        for pairing in [true, false] {
+            for at in [At::Connected, At::DisconnectWait, At::NotConnected] {
+                let name = format!("new-target-access-mark-{pairing}-{at:?}");
+                let (state, seen) = after(
+                    &name,
+                    move |act, ctx| {
+                        deny(act, ctx, None);
+                        put(act, at);
+                    },
+                    move |act, ctx| {
+                        act.update_config(other_target(act, pairing), ctx);
+                        let state = (access(act), act.connects);
+                        act.close(ctx);
+                        state
+                    },
+                )
+                .await;
+                // Only a wanted device connects again.
+                let connects = u64::from(matches!(at, At::Connected));
+                assert_eq!((Access::allowed(false), connects), state, "{name}");
+                assert_eq!(vec![false], access_marks(&seen), "{name}");
+            }
+        }
+    })
+    .await;
+}
+
+/// A password error of an MRP connect ends the access mark: when the device is marked for the
+/// password, and when the configuration has another password since the try started.
+#[tokio::test]
+async fn a_password_error_ends_the_access_mark() {
+    local(async {
+        // The Apple TV asks for a password that the device does not have.
+        let (state, seen) = after(
+            "password-error-access-mark",
+            |act, ctx| deny(act, ctx, None),
+            |act, ctx| {
+                // A Remote asks: MRP is tried again.
+                act.dispatch(DeviceMsg::Connect, ctx);
+                act.missing_failed(&required(), None, false, ctx);
+                (access(act), mrp(act))
+            },
+        )
+        .await;
+        assert_eq!((Access::allowed(false), Mrp::marked(None)), state);
+        assert_eq!(
+            vec![Seen::AccessDenied(false), Seen::PasswordNeeded(true)],
+            seen
+        );
+
+        // The try started with a password, and the configuration has another one at its end.
+        let (state, seen) = after(
+            "earlier-password-error-access-mark",
+            |act, ctx| deny(act, ctx, Some("old")),
+            |act, ctx| {
+                act.dispatch(DeviceMsg::Connect, ctx);
+                act.update_config(with_password(act, "new"), ctx);
+                act.missing_failed(&rejected(), stored(Some("old")), false, ctx);
+                (access(act), mrp(act))
+            },
+        )
+        .await;
+        let earlier = Mrp::earlier(stored(Some("old")), true);
+        assert_eq!((Access::allowed(true), earlier), state);
+        assert_eq!(vec![Seen::AccessDenied(false)], seen);
+    })
+    .await;
+}
+
+/// A stored AirPlay password starts an MRP try on a connected device after an access refusal:
+/// the stored password entered again, and another password. The mark stays, and the same
+/// refusal stops the tries again.
+#[tokio::test]
+async fn a_stored_password_tries_mrp_after_an_access_refusal() {
+    local(async {
+        for same in [true, false] {
+            let (state, seen) = after(
+                &format!("stored-password-access-{same}"),
+                |act, ctx| {
+                    deny(act, ctx, Some("secret"));
+                    act.missing_step = 4;
+                },
+                move |act, ctx| {
+                    if same {
+                        act.dispatch(DeviceMsg::PasswordStored, ctx);
+                    } else {
+                        act.update_config(with_password(act, "other"), ctx);
+                    }
+                    let tried = (access(act), act.missing_step, act.mrp_allowed());
+                    let used = act.cfg.airplay_password.clone();
+                    act.missing_failed(&access_denied(), used, false, ctx);
+                    (tried, access(act))
+                },
+            )
+            .await;
+            let tried = (Access::tried(true), 0, true);
+            assert_eq!((tried, Access::MARKED), state, "same: {same}");
+            assert_eq!(Vec::<Seen>::new(), seen, "same: {same}");
+        }
+    })
+    .await;
+}
+
+/// A try that started with an earlier password ends with an access refusal: the next try starts
+/// at once with the password of the configuration. Its refusal stops the tries and marks the
+/// device.
+#[tokio::test]
+async fn a_refusal_of_a_try_with_an_earlier_password_starts_one_more_try() {
+    local(async {
+        let (state, seen) = after(
+            "access-refusal-earlier-password",
+            |act, ctx| {
+                connected_without_mrp(act, Some("old"));
+                act.missing_step = 3;
+                act.schedule_missing(ctx);
+            },
+            |act, ctx| {
+                act.update_config(with_password(act, "new"), ctx);
+                act.missing_failed(&access_denied(), stored(Some("old")), false, ctx);
+                let next = (access(act), act.missing_step, act.mrp_allowed());
+                act.missing_failed(&access_denied(), stored(Some("new")), false, ctx);
+                (next, access(act), act.mrp_allowed())
+            },
+        )
+        .await;
+        let next = (Access::allowed(true), 0, true);
+        assert_eq!((next, Access::MARKED, false), state);
+        assert_eq!(vec![Seen::AccessDenied(true)], seen);
+    })
+    .await;
+}
+
+/// An access refusal keeps the mark of a needed AirPlay password: a device without a stored
+/// password can have both marks.
+#[tokio::test]
+async fn an_access_refusal_keeps_the_password_mark() {
+    local(async {
+        let (state, seen) = after(
+            "access-refusal-password-mark",
+            |act, ctx| refuse(act, ctx, None, &required()),
+            |act, ctx| {
+                // A Remote asks: MRP is tried again without a password.
+                act.dispatch(DeviceMsg::Connect, ctx);
+                act.missing_failed(&access_denied(), None, false, ctx);
+                (mrp(act), access(act))
+            },
+        )
+        .await;
+        let password = Mrp::allowed(false).still_marked();
+        assert_eq!((password, Access::MARKED), state);
+        assert_eq!(vec![Seen::AccessDenied(true)], seen);
+    })
+    .await;
+}
+
+/// Another error than an access refusal keeps the tries of the missing protocols: a timeout of
+/// a try stops nothing and marks nothing.
+#[tokio::test]
+async fn another_error_keeps_the_tries() {
+    local(async {
+        let (state, seen) = after(
+            "access-other-error",
+            |act, ctx| {
+                connected_without_mrp(act, None);
+                act.start_missing(None, ctx);
+            },
+            |act, ctx| {
+                act.missing_failed(&ratv::Error::Timeout, None, false, ctx);
+                (access(act), mrp(act), act.mrp_allowed())
+            },
+        )
+        .await;
+        assert_eq!((Access::allowed(true), Mrp::allowed(true), true), state);
+        assert_eq!(Vec::<Seen>::new(), seen);
     })
     .await;
 }

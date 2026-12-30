@@ -14,8 +14,9 @@
 //! until it is removed. After a panic of the link, the old actor can still be stopping, see
 //! [`crate::panics`]. A changed device keeps its actor, if it has one: the actor gets the new
 //! configuration. The link marks the device in the [`LostPairings`] of the setup flow while the
-//! device rejects the credentials, and in the [`PasswordMarks`] while the Apple TV refuses
-//! the AirPlay password of the device; the manager removes both marks of a removed device.
+//! device rejects the credentials, in the [`PasswordMarks`] while the Apple TV refuses
+//! the AirPlay password of the device, and in the [`AccessMarks`] while the Apple TV allows only
+//! people of its home; the manager removes the three marks of a removed device.
 //!
 //! For a panic of the actor, the link or the manager, see [`crate::panics`]. A device that
 //! panics too often has no actor. The setup flow asks the manager to start it again
@@ -53,7 +54,7 @@ use crate::device::{
 use crate::driver::handlers::{MediaPlayerHandler, RemoteHandler, SelectHandler};
 use crate::driver::host::{HostRequest, HostRequests};
 use crate::driver::link::{DeviceLink, Entities, connection};
-use crate::driver::lost_pairing::{LostPairings, PasswordMarks};
+use crate::driver::lost_pairing::{AccessMarks, LostPairings, PasswordMarks};
 use crate::driver::release_gate::ReleaseGate;
 use crate::driver::voice::SiriVoice;
 use crate::entities::media_player::MediaFeatures;
@@ -422,6 +423,8 @@ pub struct Manager {
     /// The devices whose Apple TV refused the AirPlay password of the device, or the lack of
     /// one.
     passwords: PasswordMarks,
+    /// The devices whose Apple TV allows only people of its home.
+    access: AccessMarks,
 }
 
 #[allow(
@@ -431,7 +434,8 @@ pub struct Manager {
 impl Manager {
     /// A manager with the devices of `store`, each with its saved cache. `make_actor` makes
     /// each device actor, see [`make_apple_tv`]. The links mark the devices that rejected the
-    /// credentials in `lost`, and the devices that need an AirPlay password in `passwords`.
+    /// credentials in `lost`, the devices that need an AirPlay password in `passwords`, and the
+    /// devices whose Apple TV allows only people of its home in `access`.
     ///
     /// # Errors
     ///
@@ -443,6 +447,7 @@ impl Manager {
         make_actor: MakeActor,
         lost: LostPairings,
         passwords: PasswordMarks,
+        access: AccessMarks,
     ) -> Result<Self, Error> {
         let (configs, configs_rx) = mpsc::unbounded_channel();
         let (panics, panics_rx) = mpsc::unbounded_channel();
@@ -467,6 +472,7 @@ impl Manager {
             store,
             lost,
             passwords,
+            access,
         };
         for cfg in devices {
             let cache = manager
@@ -693,7 +699,8 @@ impl Manager {
     /// Remove a device: remove it from the library, then stop its link and its actor, which
     /// deletes its cache file. So a command handler rarely meets a stopped actor. The actor
     /// stops also when the library call fails. Then remove the marks of the device in the
-    /// [`LostPairings`] and the [`PasswordMarks`] and its images from the artwork store. The
+    /// [`LostPairings`], the [`PasswordMarks`] and the [`AccessMarks`], and its images from the
+    /// artwork store. The
     /// manager deletes the cache file of a device without an actor. A key that is not configured
     /// changes nothing.
     async fn remove(&mut self, key: &str) -> Result<(), Error> {
@@ -708,6 +715,7 @@ impl Manager {
         // The stopped link does not run again, so it cannot set a mark after this.
         self.lost.remove(key);
         self.passwords.remove(key);
+        self.access.remove(key);
         // After the entities are removed: no entity reports an image that is removed here.
         if let Err(e) = self.ctx.artwork.scoped(key).clear().await {
             warn!("[{}] cannot remove the artwork: {e}", device.cfg.name);
@@ -745,6 +753,7 @@ impl Manager {
             events_rx,
             self.lost.mark(key.clone()),
             self.passwords.mark(key.clone()),
+            self.access.mark(key.clone()),
         );
         let link = self.panic_report(&key).spawn_local(Part::Link, link.run());
         Run {
@@ -780,6 +789,7 @@ impl Manager {
         // not restarted has no link that clears them.
         self.lost.remove(&key);
         self.passwords.remove(&key);
+        self.access.remove(&key);
         let minutes = RESTART_WINDOW.as_secs() / 60;
         let Some(count) = device.restarts.add(tokio::time::Instant::now()) else {
             error!(
@@ -1157,6 +1167,8 @@ pub(crate) mod tests {
         pub(crate) lost: LostPairings,
         /// The devices that need an AirPlay password.
         pub(crate) passwords: PasswordMarks,
+        /// The devices whose Apple TV allows only people of its home.
+        pub(crate) access: AccessMarks,
         /// A drop keeps the manager running.
         pub(crate) manager: ManagerTask,
     }
@@ -1227,11 +1239,13 @@ pub(crate) mod tests {
             let (reader, reads) = reader();
             let pairings = LostPairings::default();
             let passwords = PasswordMarks::default();
+            let access = AccessMarks::default();
             let flow = apple_tv_flow(
                 network,
                 store.clone(),
                 pairings.clone(),
                 passwords.clone(),
+                access.clone(),
                 host.clone(),
             )
             .expect("texts");
@@ -1249,6 +1263,7 @@ pub(crate) mod tests {
                 make,
                 pairings.clone(),
                 passwords.clone(),
+                access.clone(),
             )
             .await
             .expect("load the devices");
@@ -1263,6 +1278,7 @@ pub(crate) mod tests {
                 files,
                 lost: pairings,
                 passwords,
+                access,
                 manager,
             }
         }
@@ -2247,8 +2263,8 @@ pub(crate) mod tests {
         .await;
     }
 
-    /// A panic removes the mark of a needed AirPlay password. A password event of the new actor
-    /// sets it again.
+    /// A panic removes the mark of a needed AirPlay password and the mark for home-only access.
+    /// A password event and an access event of the new actor set them again.
     #[tokio::test]
     async fn a_panic_clears_the_password_mark() {
         local(async {
@@ -2256,25 +2272,30 @@ pub(crate) mod tests {
             let cfg = device();
             let running = Running::start("panic-password", &[&cfg], &[], start).await;
             let needed = |index: usize| {
-                actors.borrow()[index]
-                    .sink
-                    .send_event(DeviceEvent::PasswordNeeded(true));
+                let actors = actors.borrow();
+                let sink = &actors[index].sink;
+                sink.send_event(DeviceEvent::PasswordNeeded(true));
+                sink.send_event(DeviceEvent::AccessDenied(true));
             };
+            let marked =
+                || running.passwords.contains(&cfg.key) && running.access.contains(&cfg.key);
+            let no_mark =
+                || !running.passwords.contains(&cfg.key) && !running.access.contains(&cfg.key);
             needed(0);
-            until("the mark", || running.passwords.contains(&cfg.key)).await;
+            until("the marks", marked).await;
             fake_panic(&actors, 0).await;
             until("the new actor", || actors.borrow().len() == 2).await;
-            until("no mark", || !running.passwords.contains(&cfg.key)).await;
+            until("no mark", no_mark).await;
             needed(1);
-            until("the mark again", || running.passwords.contains(&cfg.key)).await;
+            until("the marks again", marked).await;
             assert!(!running.lost.contains(&cfg.key), "its own set");
             running.stop([]).await;
         })
         .await;
     }
 
-    /// A removed device loses its mark of a needed AirPlay password. The mark of another device
-    /// stays.
+    /// A removed device loses its mark of a needed AirPlay password and its mark for home-only
+    /// access. The marks of another device stay.
     #[tokio::test]
     async fn a_removed_device_loses_the_password_mark() {
         local(async {
@@ -2283,14 +2304,17 @@ pub(crate) mod tests {
             let running = Running::start("remove-password", &[&a, &b], &[], start).await;
             for actor in actors.borrow().iter() {
                 actor.sink.send_event(DeviceEvent::PasswordNeeded(true));
+                actor.sink.send_event(DeviceEvent::AccessDenied(true));
             }
-            until("the marks", || {
-                running.passwords.contains(&a.key) && running.passwords.contains(&b.key)
+            let marked =
+                |key: &str| running.passwords.contains(key) && running.access.contains(key);
+            until("the marks", || marked(&a.key) && marked(&b.key)).await;
+            running.devices.remove(&a.key).await.expect("removed");
+            until("no mark", || {
+                !running.passwords.contains(&a.key) && !running.access.contains(&a.key)
             })
             .await;
-            running.devices.remove(&a.key).await.expect("removed");
-            until("no mark", || !running.passwords.contains(&a.key)).await;
-            assert!(running.passwords.contains(&b.key));
+            assert!(marked(&b.key));
             running.stop([]).await;
         })
         .await;

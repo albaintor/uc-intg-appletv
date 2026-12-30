@@ -287,6 +287,15 @@ pub struct AppleTvActor {
     /// The mark of the device for a needed AirPlay password, as the last
     /// [`DeviceEvent::PasswordNeeded`] told it. Set with [`Self::set_password_needed`].
     password_needed: bool,
+    /// The Apple TV refused an MRP connect because it allows only people of its home. While it
+    /// is set, no MRP connect starts, see [`Self::mrp_allowed`]. Cleared by
+    /// [`Self::connect_now`], [`Self::connect_asked`], [`Self::update_config`] (another
+    /// password, pairing, address or identifiers), [`Self::password_stored`] and
+    /// [`Self::mrp_opened`].
+    access_denied: bool,
+    /// The mark of the device for an Apple TV that allows only people of its home, as the last
+    /// [`DeviceEvent::AccessDenied`] told it. Set with [`Self::set_access_marked`].
+    access_marked: bool,
     /// A Remote or a command wants a connection. False while `Connected` only in the wait
     /// of a [`DeviceMsg::Disconnect`].
     want: bool,
@@ -454,6 +463,8 @@ impl AppleTvActor {
             rejected: false,
             refused: None,
             password_needed: false,
+            access_denied: false,
+            access_marked: false,
             want: false,
             shown_want: false,
             remove_cache: false,
@@ -605,6 +616,15 @@ impl AppleTvActor {
         if self.password_needed != needed {
             self.password_needed = needed;
             self.sink.send_event(DeviceEvent::PasswordNeeded(needed));
+        }
+    }
+
+    /// Set the mark of the device for an Apple TV that allows only people of its home and tell
+    /// the link, if it changed.
+    fn set_access_marked(&mut self, marked: bool) {
+        if self.access_marked != marked {
+            self.access_marked = marked;
+            self.sink.send_event(DeviceEvent::AccessDenied(marked));
         }
     }
 
@@ -937,11 +957,14 @@ impl AppleTvActor {
         // A connect without a password that ended with a password error is tried again: the
         // setting of the Apple TV may be off now, and the connect sends no password. A refused
         // password stays, so it is not sent again.
-        let retry_mrp = matches!(self.refused, Some(Refused(None)));
+        let no_password = matches!(self.refused, Some(Refused(None)));
+        // An access refusal is tried again too: the user may have changed the setting.
+        let retry_mrp = no_password || self.access_denied;
         let left_out = !self.mrp_allowed();
-        if retry_mrp {
+        if no_password {
             self.refused = None;
         }
+        self.access_denied = false;
         self.start_connect_for_remote(ctx);
         // A connection without MRP tries it now. A connect that runs gets the join or a try at
         // its end.
@@ -1060,6 +1083,12 @@ impl AppleTvActor {
         if target || password {
             self.refused = None;
             self.set_password_needed(false);
+            self.access_denied = false;
+        }
+        // The mark for home-only access stays for another password: the try that follows tells
+        // whether the Apple TV still refuses the access.
+        if target {
+            self.set_access_marked(false);
         }
         let reconnect = target || option;
         if reconnect && self.want {
@@ -1077,11 +1106,13 @@ impl AppleTvActor {
         }
     }
 
-    /// See [`DeviceMsg::PasswordStored`]. MRP is allowed again, the mark ends, and the password
-    /// is tried, see [`Self::try_password`]. `mrp_open`: MRP is open in the handle.
+    /// See [`DeviceMsg::PasswordStored`]. MRP is allowed again, the mark of a needed password
+    /// ends, and the password is tried, see [`Self::try_password`]. The mark for home-only
+    /// access stays. `mrp_open`: MRP is open in the handle.
     fn password_stored(&mut self, mrp_open: bool, ctx: &mut Ctx<Self>) {
         self.refused = None;
         self.set_password_needed(false);
+        self.access_denied = false;
         self.try_password(mrp_open, ctx);
     }
 

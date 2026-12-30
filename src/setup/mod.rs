@@ -11,8 +11,10 @@
 //! restore pages, and stores the devices in the [`DeviceStore`]. [`AppleTvSetup`] finds and pairs
 //! Apple TVs through a [`Network`], shows the options of a new Apple TV after the pairing, and
 //! runs the own actions of the menu. The choice of a configured device marks a device that
-//! rejected the credentials, and a device that needs an AirPlay password, see [`LostPairings`] and
-//! [`PasswordMarks`]. With a log handle, the library flow also offers the log level in the menu of
+//! rejected the credentials, a device that needs an AirPlay password, and a device whose Apple TV
+//! allows only people of its home, see [`LostPairings`], [`PasswordMarks`] and [`AccessMarks`].
+//! A pairing does not start with an Apple TV that announces that it allows only people of its
+//! home. With a log handle, the library flow also offers the log level in the menu of
 //! the advanced setup.
 //! The library runs one setup at a time and ends a setup that takes longer than
 //! `UC_SETUP_TIMEOUT`, if it is set.
@@ -24,7 +26,7 @@ use crate::config_store::{
 };
 use crate::device::discovery;
 use crate::driver::host::ManagerHost;
-use crate::driver::lost_pairing::{LostPairings, PasswordMarks};
+use crate::driver::lost_pairing::{AccessMarks, LostPairings, PasswordMarks};
 use crate::logging::RemoteText;
 use log::{info, warn};
 use ratv::discovery::{Address, Device};
@@ -55,6 +57,10 @@ const PAIR_AGAIN: &str = "Pair again";
 /// did not have, did not accept the stored one, or locked its password check. The choice of a
 /// configured device shows it after the name of the device.
 const PASSWORD_NEEDED: &str = "AirPlay password needed";
+/// What the user does for a device whose Apple TV refused the last MRP connect because it allows
+/// only people of its home. The choice of a configured device shows it after the name of the
+/// device.
+const CHANGE_ACCESS: &str = "Change Allow Access on the Apple TV";
 /// How long the start of a pairing may take, until the Apple TV shows the PIN or the password
 /// page can show. With the default
 /// options of ratv (5 s for each step), a pairing start ends with a ratv error after about 15 s
@@ -190,12 +196,16 @@ pub struct Found {
     /// The Apple TV announces that it requires an AirPlay password (`Require Password` in its
     /// AirPlay settings). The value is from the search and can be old.
     password_required: bool,
+    /// The Apple TV announces that it allows only people of its home (`Allow Access` in its
+    /// AirPlay settings). The value is from the search and can be old.
+    home_only: bool,
 }
 
 impl Found {
     /// `typed`: the IP address that the user entered for the discovery. `None` for a device
     /// that [`Self::from_parts`] leaves out. A device whose password setting ratv cannot read
-    /// counts as one that requires no AirPlay password.
+    /// counts as one that requires no AirPlay password, and a device whose access setting ratv
+    /// cannot read as one that allows the driver.
     fn new(device: &Device, typed: Option<IpAddr>) -> Option<Self> {
         let mut found = Self::from_parts(
             device.identifier(),
@@ -207,6 +217,7 @@ impl Found {
             || Endpoints::from(device),
         )?;
         found.password_required = device.airplay_password_required().unwrap_or(false);
+        found.home_only = device.pairing_disabled().unwrap_or(false);
         Some(found)
     }
 
@@ -217,7 +228,7 @@ impl Found {
     /// identifiers stay as the network has them: `None` for a device whose main identifier is not
     /// a [`usable_id`], and each other identifier that is not one is left out. An empty identifier
     /// is also the "no change" item of the options page. The device requires no AirPlay
-    /// password.
+    /// password and allows the driver.
     fn from_parts<'a>(
         id: Option<&str>,
         name: &str,
@@ -238,6 +249,7 @@ impl Found {
             endpoints: endpoints(),
             known_ids: ids.filter(|id| usable_id(id)).map(str::to_string).collect(),
             password_required: false,
+            home_only: false,
         })
     }
 
@@ -533,8 +545,9 @@ fn checked(cfg: DeviceConfig) -> Result<DeviceConfig, SetupError> {
 }
 
 /// The setup flow of the driver: the library flow with [`AppleTvSetup`] and the texts of the
-/// driver. `lost` has the devices that rejected the credentials, and `passwords` the devices
-/// that need an AirPlay password, see [`DeviceSetup::attention`]. `host` asks the device manager
+/// driver. `lost` has the devices that rejected the credentials, `passwords` the devices
+/// that need an AirPlay password, and `access` the devices whose Apple TV allows only people of
+/// its home, see [`DeviceSetup::attention`]. `host` asks the device manager
 /// to start a device without an actor, see [`ManagerHost::start_again`], and tells it that the
 /// user entered the stored AirPlay password again, see [`ManagerHost::password_stored`].
 ///
@@ -546,6 +559,7 @@ pub fn apple_tv_flow<N: Network>(
     store: DeviceStore<DeviceConfig>,
     lost: LostPairings,
     passwords: PasswordMarks,
+    access: AccessMarks,
     host: ManagerHost,
 ) -> Result<DeviceSetupFlow<AppleTvSetup<N>>, CatalogError> {
     let texts = Catalog::builder().language("en_US", TEXTS).build()?;
@@ -554,6 +568,7 @@ pub fn apple_tv_flow<N: Network>(
         store: store.clone(),
         lost,
         passwords,
+        access,
         host,
     };
     Ok(DeviceSetupFlow::new(setup, store).with_texts(&texts))
@@ -695,6 +710,8 @@ mod error_texts {
     pub const PASSWORD_TOO_LONG: &str =
         "The AirPlay password is too long (255 characters at most).";
     pub const PAIRING_FAILED: &str = "The pairing with the Apple TV failed. Try again later.";
+    pub const HOME_ONLY: &str = "The Apple TV allows only people of its home. Change \"Allow \
+                                 Access\" in its AirPlay settings and try again.";
     pub const ENDED: &str = "The Apple TV ended the pairing. Try again.";
     pub const TIMEOUT: &str = "The Apple TV did not answer in time. Make sure it is on.";
     pub const UNREACHABLE: &str =
@@ -705,10 +722,13 @@ mod error_texts {
 }
 
 /// The setup error of a failed pairing, with a text for the user. `secret` is the secret that
-/// the pairing ends with: an error of a secret that the Apple TV did not accept names it.
+/// the pairing ends with: an error of a secret that the Apple TV did not accept names it. An
+/// error of an Apple TV that allows only people of its home names the setting. That check comes
+/// first, because it reads the whole error, also inside a pairing step.
 fn setup_error(e: &ratv::Error, secret: Secret) -> SetupError {
     use error_texts as t;
     match e {
+        e if e.is_access_denied() => SetupError::authorization(t::HOME_ONLY),
         e if e.is_auth() => SetupError::authorization(secret.wrong_text()),
         e if e.is_closed() => SetupError::other(t::ENDED),
         ratv::Error::PairingStep { source, .. } => setup_error(source, secret),
@@ -760,6 +780,9 @@ pub struct AppleTvSetup<N = Ratv> {
     lost: LostPairings,
     /// The devices that need an AirPlay password, set by the links of the devices.
     passwords: PasswordMarks,
+    /// The devices whose Apple TV allows only people of its home, set by the links of the
+    /// devices.
+    access: AccessMarks,
     /// Asks the device manager to start a device without an actor, see [`Self::to_store`], and
     /// tells it that the user entered the stored AirPlay password again, see
     /// [`Self::configure_device`].
@@ -778,11 +801,21 @@ impl<N: Network> AppleTvSetup<N> {
     /// password. A stored password is never used. A wrong password follows the rules of a wrong
     /// PIN. An empty or too long password is asked again and is not given to the network.
     /// Returns the credentials, and the password if the password page asked for it.
+    ///
+    /// For an Apple TV that announces that it allows only people of its home, no pairing
+    /// starts and no page shows: the setup ends with [`error_texts::HOME_ONLY`].
     async fn pair_with(
         &self,
         ui: &mut SetupUi,
         found: &Found,
     ) -> Result<(Credentials, Option<AirplayPassword>), SetupError> {
+        if found.home_only {
+            warn!(
+                "pairing not started: {} allows only people of its home",
+                RemoteText(&found.name)
+            );
+            return Err(SetupError::authorization(error_texts::HOME_ONLY));
+        }
         let endpoints = &found.endpoints;
         let at = endpoints.companion.or(endpoints.airplay);
         info!(
@@ -934,6 +967,9 @@ impl<N: Network> AppleTvSetup<N> {
     /// stored one is stored with the device. The stored password, entered again, changes
     /// nothing in the store, so the device manager is told with
     /// [`ManagerHost::password_stored`]. That request is sent in no other case.
+    ///
+    /// For a device whose Apple TV allows only people of its home, the page names the setting,
+    /// see [`pages::configure`].
     async fn configure_device(
         &self,
         ui: &mut SetupUi,
@@ -952,7 +988,8 @@ impl<N: Network> AppleTvSetup<N> {
             cfg.matches_any(f.ids()) || !devices.iter().any(|c| c.matches_any(f.ids()))
         });
         let marked = self.passwords.contains(&cfg.key);
-        let page = pages::configure(&cfg, &found, ui.expert(), marked);
+        let home_only = self.access.contains(&cfg.key);
+        let page = pages::configure(&cfg, &found, ui.expert(), marked, home_only);
         let values = ui.ask(page).await?;
         let ((address, password), values) = ask_until_valid(ui, values, |values| {
             Ok((
@@ -1055,11 +1092,17 @@ impl<N: Network> DeviceSetup for AppleTvSetup<N> {
     /// A device that needs an AirPlay password has a second mark, from the last
     /// [`DeviceEvent::PasswordNeeded`](crate::device::DeviceEvent::PasswordNeeded) that its link
     /// got. A device with both marks shows the mark of the rejected credentials.
+    ///
+    /// A device whose Apple TV allows only people of its home has a third mark, from the last
+    /// [`DeviceEvent::AccessDenied`](crate::device::DeviceEvent::AccessDenied) that its link
+    /// got. It shows only for a device without the other two marks.
     fn attention(&self, cfg: &DeviceConfig) -> Option<Text> {
         if self.lost.contains(&cfg.key) {
             Some(Text::from(PAIR_AGAIN))
         } else if self.passwords.contains(&cfg.key) {
             Some(Text::from(PASSWORD_NEEDED))
+        } else if self.access.contains(&cfg.key) {
+            Some(Text::from(CHANGE_ACCESS))
         } else {
             None
         }

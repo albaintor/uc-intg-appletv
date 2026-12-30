@@ -110,6 +110,11 @@ pub enum DeviceEvent {
     /// ended with a password error (see [`password_error`]), and MRP is left out. It is not a
     /// status: the device stays connected with Companion.
     PasswordNeeded(bool),
+    /// The mark of the device for an Apple TV that allows only people of its home changed.
+    /// `true`: the Apple TV refused the last MRP connect because of its `Allow Access` setting
+    /// (see [`ratv::Error::is_access_denied`]). It is not a status: the device stays connected
+    /// with Companion.
+    AccessDenied(bool),
     /// Makes the link panic.
     #[cfg(test)]
     Panic,

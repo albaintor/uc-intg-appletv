@@ -27,7 +27,7 @@ use crate::config_store::FileStore;
 use crate::configuration::Settings;
 use crate::device::DeviceContext;
 use crate::driver::host;
-use crate::driver::lost_pairing::{LostPairings, PasswordMarks};
+use crate::driver::lost_pairing::{AccessMarks, LostPairings, PasswordMarks};
 use crate::driver::manager::{self, Manager};
 use crate::setup::Ratv;
 use log::{error, info, warn};
@@ -97,6 +97,9 @@ async fn run() -> io::Result<()> {
     // The devices that need an AirPlay password. The links of the device manager set it, and
     // the setup flow reads it.
     let password_marks = PasswordMarks::default();
+    // The devices whose Apple TV allows only people of its home. The links of the device manager
+    // set it, and the setup flow reads it.
+    let access_marks = AccessMarks::default();
     // The setup flow asks the device manager to start a device without an actor.
     let (host, requests) = host::host();
     // The menu of the advanced setup offers the log level.
@@ -105,6 +108,7 @@ async fn run() -> io::Result<()> {
         devices.clone(),
         lost_pairings.clone(),
         password_marks.clone(),
+        access_marks.clone(),
         host,
     )
     .inspect_err(|e| error!("Cannot read the setup texts: {e}"))
@@ -132,6 +136,7 @@ async fn run() -> io::Result<()> {
         Box::new(manager::make_apple_tv),
         lost_pairings,
         password_marks,
+        access_marks,
     )
     .await
     .inspect_err(|e| error!("Cannot add the devices: {e}"))

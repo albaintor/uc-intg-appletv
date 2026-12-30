@@ -8,7 +8,7 @@ use crate::config_store::{SiriMode, UnknownFields};
 use crate::device::{DeviceEvent, DeviceStatus, local};
 use crate::driver::manager::tests::{Actors, Running, fake_actors, other, past_the_limit};
 use crate::panics::RESTARTS;
-use crate::test_support::{until, until_async};
+use crate::test_support::{keep_logs, take_logs, until, until_async};
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -357,6 +357,7 @@ fn found(id: &str, address: Option<IpAddr>, known_ids: &[&str]) -> Found {
         endpoints: Endpoints::default(),
         known_ids: known_ids.iter().map(|k| (*k).to_owned()).collect(),
         password_required: false,
+        home_only: false,
     }
 }
 
@@ -710,6 +711,7 @@ fn matching_config_prefers_the_pairing_id() {
         endpoints: Endpoints::default(),
         known_ids: vec![exact.pairing_id.clone(), "UUID-1".into()],
         password_required: false,
+        home_only: false,
     };
     let configs = [linked.clone(), other.clone(), exact.clone()];
     assert_eq!(Some(&exact), matching_config(configs.iter(), &found));
@@ -771,7 +773,8 @@ fn own_field_ids_have_no_library_prefix() {
         pages::pin("Living Room"),
         pages::password("Living Room"),
         pages::device(&cfg, true),
-        pages::configure(&cfg, &[new_found()], true, true),
+        pages::configure(&cfg, &[new_found()], true, true, false),
+        pages::configure(&cfg, &[new_found()], true, false, true),
     ];
     let library = format!("id: \"{PREFIX}");
     for form in forms {
@@ -829,6 +832,7 @@ mod props {
                 endpoints: Endpoints::default(),
                 known_ids: Vec::new(),
                 password_required: false,
+                home_only: false,
             })
     }
 
@@ -889,6 +893,8 @@ enum Pairing {
     Fail,
     /// Fails with an error that is not transient: the Apple TV allows no more tries.
     MaxTries,
+    /// Fails with the error of an Apple TV that allows only people of its home.
+    HomeOnly,
     /// Starts when the test notifies.
     Gate(Arc<tokio::sync::Notify>),
 }
@@ -988,6 +994,7 @@ impl Network for Arc<FakeNetwork> {
             Pairing::MaxTries => Err(ratv::Error::Hap(ratv_hap::Error::Device(
                 ratv_hap::DeviceError::MaxTries,
             ))),
+            Pairing::HomeOnly => Err(home_only_error()),
             Pairing::Gate(gate) => {
                 gate.notified().await;
                 Ok(())
@@ -1127,6 +1134,7 @@ fn new_found() -> Found {
         endpoints: Endpoints::default(),
         known_ids: vec!["02:00:00:00:00:02".into()],
         password_required: false,
+        home_only: false,
     }
 }
 
@@ -1141,6 +1149,7 @@ fn found_again() -> Found {
         endpoints: Endpoints::default(),
         known_ids: vec!["UUID-1".into(), "NEW-ID".into()],
         password_required: false,
+        home_only: false,
     }
 }
 
@@ -2708,6 +2717,7 @@ async fn attention_marks_only_a_lost_pairing() {
         store: open_devices(&dir).await.expect("open"),
         lost: lost.clone(),
         passwords: PasswordMarks::default(),
+        access: AccessMarks::default(),
         host: crate::driver::host::host().0,
     };
     let (cfg, den) = (device(), other());
@@ -3736,6 +3746,316 @@ async fn the_backup_note_names_the_passwords() {
             field_value(&backup, "uc.info")["en"]
         );
         session.abort().await.expect("abort");
+    })
+    .await;
+}
+
+/// The text of a setup that ends because the Apple TV allows only people of its home.
+const HOME_ONLY_TEXT: &str = "The Apple TV allows only people of its home. Change \"Allow \
+                              Access\" in its AirPlay settings and try again.";
+
+/// The error of a pairing start with an Apple TV that allows only people of its home.
+fn home_only_error() -> ratv::Error {
+    ratv::Error::Airplay(ratv_airplay::Error::AccessDenied)
+}
+
+/// `found` that announces that it allows only people of its home.
+fn home_only(found: Found) -> Found {
+    Found {
+        home_only: true,
+        ..found
+    }
+}
+
+/// The warnings that the test thread logged since the last call, see [`keep_logs`].
+fn warnings() -> Vec<String> {
+    take_logs()
+        .into_iter()
+        .filter(|(level, _)| *level == log::Level::Warn)
+        .map(|(_, line)| line)
+        .collect()
+}
+
+/// Marks the device with `key` as one whose Apple TV allows only people of its home, as its
+/// actor does.
+#[allow(clippy::future_not_send, reason = "the fake actors are in an `Rc`")]
+async fn mark_access(setup: &Setup, key: &str) {
+    {
+        let actors = setup.actors.borrow();
+        let actor = actors.iter().find(|a| *a.key == *key);
+        let actor = actor.expect("the actor");
+        actor.sink.send_event(DeviceEvent::AccessDenied(true));
+    }
+    until("the access mark", || setup.running.access.contains(key)).await;
+}
+
+/// A new Apple TV that announces that it allows only people of its home is not paired: the
+/// setup ends with an authorization error and the warning, without a start of a pairing and
+/// without a page, and nothing is stored.
+#[tokio::test]
+async fn an_apple_tv_that_allows_only_its_home_is_not_paired() {
+    keep_logs();
+    local(async {
+        let found = vec![home_only(new_found())];
+        let setup = Setup::start("home-only-new", &[], found).await;
+        let mut remote = setup.remote().await;
+        let mut session = start(&mut remote, false).await;
+        page(&mut session, CHOICE).await;
+        let key = device_key(&new_found().id);
+        warnings();
+        // A page in place of the result fails here.
+        let result = last(&mut session, json!({ "uc.choice": key })).await;
+        assert_eq!(SetupResult::Failed("AUTHORIZATION_ERROR".into()), result);
+        assert_eq!(0, setup.network.pairs.load(Ordering::Relaxed));
+        assert_eq!(Vec::<DeviceConfig>::new(), setup.stored());
+        assert_eq!(
+            vec!["pairing not started: \"Bedroom\" allows only people of its home"],
+            warnings()
+        );
+    })
+    .await;
+    assert_eq!(HOME_ONLY_TEXT, error_texts::HOME_ONLY);
+}
+
+/// `Pair a device again` of an Apple TV that announces that it allows only people of its home
+/// ends the same way, and the stored device is unchanged.
+#[tokio::test]
+async fn pair_again_stops_for_home_only_access() {
+    keep_logs();
+    local(async {
+        let cfg = device();
+        let setup = Setup::start("home-only-pair-again", &[&cfg], Vec::new()).await;
+        *setup.network.again.lock().expect("lock") = Some(home_only(found_again()));
+        let mut remote = setup.remote().await;
+        let mut session = start_expert(&mut remote, true).await;
+        page(&mut session, MENU).await;
+        warnings();
+        // One device: no device page. A page in place of the result fails here.
+        let result = last(&mut session, json!({ "uc.action": PAIR })).await;
+        assert_eq!(SetupResult::Failed("AUTHORIZATION_ERROR".into()), result);
+        assert_eq!(1, setup.network.finds.load(Ordering::Relaxed));
+        assert_eq!(0, setup.network.pairs.load(Ordering::Relaxed));
+        assert_eq!(vec![cfg], setup.stored());
+        assert_eq!(
+            vec!["pairing not started: \"Living Room\" allows only people of its home"],
+            warnings()
+        );
+    })
+    .await;
+}
+
+/// A pairing start that the Apple TV refuses because it allows only people of its home, for an
+/// Apple TV that did not announce the setting, ends the setup with an authorization error and
+/// the text of the setting. Nothing is stored.
+#[tokio::test]
+async fn a_refused_pairing_start_names_the_setting() {
+    use ucr_integration::setup::SetupErrorKind as K;
+    keep_logs();
+    local(async {
+        let setup = Setup::start("home-only-refused", &[], vec![new_found()]).await;
+        setup.set_pairing(Pairing::HomeOnly);
+        let mut remote = setup.remote().await;
+        let mut session = start(&mut remote, false).await;
+        page(&mut session, CHOICE).await;
+        let key = device_key(&new_found().id);
+        warnings();
+        let result = last(&mut session, json!({ "uc.choice": key })).await;
+        assert_eq!(SetupResult::Failed("AUTHORIZATION_ERROR".into()), result);
+        assert_eq!(1, setup.network.pairs.load(Ordering::Relaxed));
+        assert_eq!(Vec::<DeviceConfig>::new(), setup.stored());
+        let failed = format!("pairing failed: {}", home_only_error());
+        assert_eq!(vec![failed], warnings());
+    })
+    .await;
+
+    // The text of the error that ends the setup: the error as it is, and as the cause of a
+    // pairing step. The secret of the pairing does not change it.
+    let step = ratv::Error::PairingStep {
+        step: "pair-setup M1",
+        skipped: Vec::new(),
+        source: Box::new(home_only_error()),
+    };
+    for e in [home_only_error(), step] {
+        for secret in [Secret::Pin, Secret::Password] {
+            let error = setup_error(&e, secret);
+            assert_eq!(K::AuthorizationError, error.kind(), "{e}");
+            assert_eq!(Some(&Text::en(HOME_ONLY_TEXT)), error.message(), "{e}");
+        }
+    }
+}
+
+/// After a wrong PIN, a start of the next pairing that the Apple TV refuses because it allows
+/// only people of its home ends the setup at once: the start is not tried again.
+#[tokio::test]
+async fn a_refused_start_after_a_wrong_pin_is_not_tried_again() {
+    local(async {
+        let setup = Setup::start("home-only-after-wrong-pin", &[], vec![new_found()]).await;
+        setup.network.wrong_pins.store(1, Ordering::Relaxed);
+        let mut remote = setup.remote().await;
+        let mut session = start(&mut remote, false).await;
+        to_pin_page(&mut session, &device_key(&new_found().id)).await;
+        let before = setup.network.pairs.load(Ordering::Relaxed);
+        setup.set_pairing(Pairing::HomeOnly);
+        let result = last(&mut session, json!({ "pin": "1111" })).await;
+        assert_eq!(SetupResult::Failed("AUTHORIZATION_ERROR".into()), result);
+        assert_eq!(1, setup.network.pairs.load(Ordering::Relaxed) - before);
+        assert_eq!(Vec::<DeviceConfig>::new(), setup.stored());
+    })
+    .await;
+}
+
+/// An Apple TV whose access setting the search does not tell counts as one that allows the
+/// driver: the pairing starts, and the PIN page shows.
+#[tokio::test]
+async fn an_unknown_search_value_starts_the_pairing() {
+    // The values of a found Apple TV before the search values are read.
+    let id = "02:00:00:00:00:02";
+    let found = Found::from_parts(
+        Some(id),
+        "Bedroom",
+        "",
+        std::iter::once(id),
+        &[],
+        None,
+        Endpoints::default,
+    )
+    .expect("a usable id");
+    assert!(!found.home_only);
+    local(async {
+        let setup = Setup::start("home-only-unknown", &[], vec![found]).await;
+        let mut remote = setup.remote().await;
+        let mut session = start(&mut remote, false).await;
+        to_pin_page(&mut session, &device_key(id)).await;
+        assert_eq!(1, setup.network.pairs.load(Ordering::Relaxed));
+        session.abort().await.expect("abort");
+    })
+    .await;
+}
+
+/// The mark for home-only access shows only for a device without the other two marks: the
+/// mark of the rejected credentials comes first, then the mark of a needed AirPlay password.
+/// The list of configured devices shows the mark, and an own action has the device selected.
+#[tokio::test]
+async fn the_access_mark_shows_after_the_other_marks() {
+    let dir = test_dir("setup-access-mark-hook");
+    let (lost, passwords, access) = (
+        LostPairings::default(),
+        PasswordMarks::default(),
+        AccessMarks::default(),
+    );
+    let setup = AppleTvSetup {
+        network: Arc::<FakeNetwork>::default(),
+        store: open_devices(&dir).await.expect("open"),
+        lost: lost.clone(),
+        passwords: passwords.clone(),
+        access: access.clone(),
+        host: crate::driver::host::host().0,
+    };
+    let cfg = device();
+    let key: Arc<str> = cfg.key.as_str().into();
+    let (mut pairing, mut password, mut home) = (
+        lost.mark(key.clone()),
+        passwords.mark(key.clone()),
+        access.mark(key),
+    );
+    // Each set of marks, with the mark that shows.
+    for (is_lost, needs_password, denied, shown) in [
+        (false, false, false, None),
+        (false, false, true, Some(CHANGE_ACCESS)),
+        (false, true, false, Some(PASSWORD_NEEDED)),
+        (false, true, true, Some(PASSWORD_NEEDED)),
+        (true, false, false, Some(PAIR_AGAIN)),
+        (true, false, true, Some(PAIR_AGAIN)),
+        (true, true, false, Some(PAIR_AGAIN)),
+        (true, true, true, Some(PAIR_AGAIN)),
+    ] {
+        pairing.set(is_lost);
+        password.set(needs_password);
+        home.set(denied);
+        assert_eq!(
+            shown.map(Text::from),
+            setup.attention(&cfg),
+            "{is_lost} {needs_password} {denied}"
+        );
+    }
+    assert_eq!("Change Allow Access on the Apple TV", CHANGE_ACCESS);
+    let _ = std::fs::remove_dir_all(&dir);
+
+    local(async {
+        let (cfg, den) = (device(), other());
+        let setup = Setup::start("access-mark", &[&cfg, &den], Vec::new()).await;
+        mark_access(&setup, &den.key).await;
+        let mut remote = setup.remote().await;
+        let keys = [cfg.key.as_str(), den.key.as_str()];
+        let change = format!("! Den ({}): Change Allow Access on the Apple TV", den.key);
+        let plain = format!("Living Room ({})", cfg.key);
+        let ([living_room, marked], selected) =
+            device_list(&mut remote, CONFIGURE_DEVICE, "Configure a device", keys).await;
+        assert_eq!(plain, living_room);
+        assert_eq!(change, marked);
+        assert_eq!(den.key, selected);
+
+        // The device also needs an AirPlay password.
+        mark_password(&setup, &den.key).await;
+        assert!(setup.running.access.contains(&den.key));
+        let ([_, marked], selected) =
+            device_list(&mut remote, CONFIGURE_DEVICE, "Configure a device", keys).await;
+        let needed = format!("! Den ({}): AirPlay password needed", den.key);
+        assert_eq!(needed, marked);
+        assert_eq!(den.key, selected);
+    })
+    .await;
+}
+
+/// The options page of the one configured device [`device`], in a new driver for the test
+/// `name` whose scan finds the Apple TV of the device. With `access`, the device has the mark
+/// for home-only access, and with `password` the mark of a needed AirPlay password.
+#[allow(clippy::future_not_send, reason = "the fake actors are in an `Rc`")]
+async fn marked_configure_page(name: &str, access: bool, password: bool) -> SetupPage {
+    let cfg = device();
+    let setup = Setup::start(name, &[&cfg], vec![found_again()]).await;
+    if access {
+        mark_access(&setup, &cfg.key).await;
+    }
+    if password {
+        mark_password(&setup, &cfg.key).await;
+    }
+    let mut remote = setup.remote().await;
+    let mut session = start(&mut remote, true).await;
+    let options = menu_action(&mut session, CONFIGURE_DEVICE, OPTIONS).await;
+    session.abort().await.expect("abort");
+    options
+}
+
+/// The options page of a device with the mark for home-only access names the setting in its
+/// first field. A device without the mark has no such text, and a device that also needs an
+/// AirPlay password has only the text of the password.
+#[tokio::test]
+async fn the_configure_page_names_allow_access_for_a_marked_device() {
+    local(async {
+        let marked = marked_configure_page("access-text", true, false).await;
+        assert_eq!(
+            ["info", "device", "global_volume"],
+            marked.field_ids().as_slice()
+        );
+        assert_eq!(
+            "The Apple TV allows only people of its home. Change \"Allow Access\" in its \
+             AirPlay settings to get media info, volume and outputs.",
+            field_value(&marked, "info")["en"]
+        );
+
+        let plain = marked_configure_page("access-no-text", false, false).await;
+        assert_eq!(["device", "global_volume"], plain.field_ids().as_slice());
+
+        let both = marked_configure_page("access-and-password-text", true, true).await;
+        assert_eq!(
+            ["device", "info", "airplay_password", "global_volume"],
+            both.field_ids().as_slice()
+        );
+        assert_eq!(
+            "The Apple TV asks for an AirPlay password.",
+            field_value(&both, "info")["en"]
+        );
     })
     .await;
 }

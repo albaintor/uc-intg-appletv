@@ -9,7 +9,7 @@ last.
 
 ## 1. ratv
 
-- [ ] 1.1 Pin `ratv`, `ratv-hap` and `ratv-airplay` in `Cargo.toml`, and `ratv` in
+- [x] 1.1 Pin `ratv`, `ratv-hap` and `ratv-airplay` in `Cargo.toml`, and `ratv` in
   `tools/remote-sim/Cargo.toml`, to `0efb7a1` or a later commit of ratv `main`. Read the ratv
   changelog from `9f9202e` to that commit and list here what else changes for the driver. Check
   against the source of that commit, and write the result here: each ratv fact of design.md, Context
@@ -22,21 +22,56 @@ last.
   text each form of the error gets at `2e27e49`; whether `tools/third-party-licenses.sh --check`
   still passes. Verify: `cargo check --locked --all-targets`
   passes for the driver and for tools/remote-sim
+  - Pin: `0efb7a1`, the head of ratv `main` on 2026-12-30
+  - What else the range `9f9202e` to `0efb7a1` changes for the driver: nothing that the driver
+    uses. An MRP connect that the setting refuses gives `AccessDenied` in place of a pairing
+    error with an unexpected state, so the error text in the log differs. The other commits
+    change the Companion pairing errors, tests, examples, fuzz targets and docs
+  - Checked against the source of `0efb7a1`: `is_access_denied` (`crates/ratv/src/error.rs:558`)
+    is true for `Error::Airplay(AccessDenied)` and for a `PairingStep` whose root cause is the
+    Companion device error 58760, also nested, and false for that device error without a
+    pairing step. The getter (`crates/ratv-discovery/src/collector.rs:265`) gives the AirPlay
+    value `acl` when it is `0` or `1`, else bit `0x04` of the Companion value `rpFl`, else
+    `None`
+  - For both forms, `is_auth`, `is_transient`, `is_network_down`, `is_refused` and
+    `is_other_device` are false: none of them matches an AirPlay error without a pairing error
+    inside, or a Companion device error. `network_down` of the driver is false: the root cause
+    is not an IO error. The three password helpers match only their own AirPlay error, so
+    `password_error` of the driver is false. `is_rejected` is true for the AirPlay form and
+    false for the Companion form. The tests of ratv assert these
+    (`airplay_access_denied` and `companion_access_denied` in `crates/ratv/src/error.rs`)
+  - The text of the AirPlay form is `the device allows access only to people who share its
+    home`
+  - The setup text at `2e27e49`: both forms get the text of the library for an unexpected
+    failure. The AirPlay form matches no arm before the last one. For the Companion form the
+    `PairingStep` arm reads the source, a Companion device error, which matches no arm before
+    the last one either
+  - When Companion fails and MRP is refused, `connect_endpoints` of the driver returns the
+    Companion error as its result and the MRP error as its second value
+    (`src/device/actor/connect.rs`, `companion_first`). `connect_device` keeps that MRP error
+  - Not checked against the source: that ratv keeps no cache between scans, and that
+    `AppleTv::connect` with both protocols gives a handle with Companion only and the error in
+    `connect_error(Protocol::Mrp)`. The driver connects each protocol with its own call and
+    does not use that path
+  - `tools/third-party-licenses.sh --check` passes with the new pin: no new crate
+  - Tests of the driver make the AirPlay form with the dev-dependency `ratv-airplay`. The
+    Companion form needs the crate `ratv-companion`, which is not a dependency of the driver:
+    the tests use the AirPlay form only
 
 ## 2. Connection (depends on 1)
 
-- [ ] 2.1 `src/device/actor/mod.rs` and `src/device/actor/connect.rs` (Decision 3 of design.md):
+- [x] 2.1 `src/device/actor/mod.rs` and `src/device/actor/connect.rs` (Decision 3 of design.md):
   the fields `access_denied` and `access_marked`; `mrp_allowed` reads `access_denied`;
   `access_refused` next to `password_refused`; the calls in `missing_failed` and `connect_done`;
   the 4 places that filter with `password_error` keep an access refusal; the clears in
   `connect_now`, `connect_asked`, `password_stored`, `update_config` and `mrp_opened`;
   `password_refused` clears the mark of this change.
   `access_line` (Decision 5)
-- [ ] 2.2 `src/device/mod.rs`, `src/device/actor/mod.rs`, `src/driver/link.rs`,
+- [x] 2.2 `src/device/mod.rs`, `src/device/actor/mod.rs`, `src/driver/link.rs`,
   `src/driver/lost_pairing.rs`, `src/driver/manager.rs` and `src/main.rs` (Decision 4):
   `DeviceEvent::AccessDenied(bool)`, `set_access_marked`, `AccessMarks` and `AccessMark`, the
   link arm, the two removes in the device manager, and the set in `main.rs`
-- [ ] 2.3 Tests in `src/device/actor/connect.rs` and `src/device/actor/tests.rs`, next to the
+- [x] 2.3 Tests in `src/device/actor/connect.rs` and `src/device/actor/tests.rs`, next to the
   tests of the password error and with their helpers:
   - `a_try_that_ends_with_an_access_refusal_marks_the_device`: the timer of the tries is
     stopped, one `AccessDenied(true)` is sent, and `mrp_allowed` is false
@@ -69,17 +104,17 @@ last.
   - `an_access_line_names_the_setting`: both forms of `access_line`
   - `another_error_keeps_the_tries`: a timeout of a try stops nothing and marks nothing (fails
     when the new arm matches each error)
-- [ ] 2.4 Tests: in `src/driver/link.rs`, `an_access_event_sets_the_mark_and_keeps_the_hold`; in
+- [x] 2.4 Tests: in `src/driver/link.rs`, `an_access_event_sets_the_mark_and_keeps_the_hold`; in
   `src/driver/lost_pairing.rs`, `an_access_mark_sets_only_its_own_device`; in
   `src/driver/manager.rs`, the remove and the panic tests of the password mark also check the
   access mark
 
 ## 3. Setup (depends on 1; 3.3 depends on 2.2)
 
-- [ ] 3.1 `src/setup/mod.rs` (Decisions 1 and 2): `Found::home_only` from the ratv getter;
+- [x] 3.1 `src/setup/mod.rs` (Decisions 1 and 2): `Found::home_only` from the ratv getter;
   `error_texts::HOME_ONLY`; the check at the start of `pair_with` with its warning; the first arm
   of `setup_error`
-- [ ] 3.2 Tests in `src/setup/tests.rs`, with the fake `Network`:
+- [x] 3.2 Tests in `src/setup/tests.rs`, with the fake `Network`:
   - `an_apple_tv_that_allows_only_its_home_is_not_paired`: the setup ends with
     `AUTHORIZATION_ERROR` and the text, `pair` of the network is not called, no page is asked,
     nothing is stored, and the warning of Decision 1 is logged
@@ -91,7 +126,7 @@ last.
   - `a_refused_start_after_a_wrong_pin_is_not_tried_again`: one call of `pair` after the wrong
     PIN
   - `an_unknown_search_value_starts_the_pairing`: `home_only` is false, the PIN page shows
-- [ ] 3.3 `src/setup/mod.rs`, `src/setup/pages.rs` and `src/main.rs` (Decision 4): the setup gets
+- [x] 3.3 `src/setup/mod.rs`, `src/setup/pages.rs` and `src/main.rs` (Decision 4): the setup gets
   the `AccessMarks`; `attention` returns the third mark last; `pages::configure` shows the text as
   its first field for a device with this mark and without the password mark. Tests in
   `src/setup/tests.rs`: `the_access_mark_shows_after_the_other_marks` (each pair of marks, and all
@@ -100,38 +135,38 @@ last.
 
 ## 4. Docs
 
-- [ ] 4.1 `README.md`: the requirements list says that `Allow Access` must not be
+- [x] 4.1 `README.md`: the requirements list says that `Allow Access` must not be
   `Only People Sharing This Home`; the setup section names the text of a pairing that is not
   started; Troubleshooting gets an entry for no artist, album, volume or outputs with the mark
   `Change Allow Access on the Apple TV`, and the entry `The pairing does not work` names the
   text. The list and the entry name the two values that work, `Everyone` and
   `Anyone on the Same Network` (design.md, Decision 2)
-- [ ] 4.2 `docs/ARCHITECTURE.md`: the event `AccessDenied` in the diagram and in the list of the
+- [x] 4.2 `docs/ARCHITECTURE.md`: the event `AccessDenied` in the diagram and in the list of the
   link, the third mark set, and a short part next to `Refused AirPlay password` with the rule of
   Decision 3
-- [ ] 4.3 `CHANGELOG.md`, `## [Unreleased]`: one line under `### Added` or `### Changed`, in user
+- [x] 4.3 `CHANGELOG.md`, `## [Unreleased]`: one line under `### Added` or `### Changed`, in user
   words: the setup and the device list say when `Allow Access` of the Apple TV blocks the driver
 
 ## 5. Test tool and checks (depends on 2 to 4)
 
-- [ ] 5.1 `tools/remote-sim`: a step list `--only home_only_access` for phase 6. It gives a cue
+- [x] 5.1 `tools/remote-sim`: a step list `--only home_only_access` for phase 6. It gives a cue
   for each change of the setting, logs each command and each cue with its time, sends each
   Remote request itself, and reads the driver log lines and the mark. With one configured
   device the setup shows no device list: the step list reads the text of `Configure <name>`. No
   step can lock the Apple TV. `tools/remote-sim/README.md` names the step list
-- [ ] 5.2 Break checks in one run, each as its own break: no arm for the access error in
+- [x] 5.2 Break checks in one run, each as its own break: no arm for the access error in
   `missing_failed` (`a_try_that_ends_with_an_access_refusal_marks_the_device` fails); no clear
   in `connect_asked` (`a_remote_that_asks_tries_mrp_after_an_access_refusal` fails); no check in
   `pair_with` (`an_apple_tv_that_allows_only_its_home_is_not_paired` fails); no first arm in
   `setup_error` (`a_refused_pairing_start_names_the_setting` fails)
-- [ ] 5.3 Check the docs of phase 4 and ADR 0037 against the code: each page text, log line and
+- [x] 5.3 Check the docs of phase 4 and ADR 0037 against the code: each page text, log line and
   mark text in them is the one of the code
-- [ ] 5.4 After 5.3: the status line of ADR 0037 becomes `Accepted, supersedes part of
+- [x] 5.4 After 5.3: the status line of ADR 0037 becomes `Accepted, supersedes part of
   ADR-0006`. In `docs/adr/README.md`, its row starts with `Accepted, supersedes part of 0006`,
   and the row of ADR 0006 ends with `superseded by 0037` without `(proposed)`
-- [ ] 5.5 `tools/fmt-comments.sh --check` and `OPENSPEC_TELEMETRY=0 npx --yes --ignore-scripts
+- [x] 5.5 `tools/fmt-comments.sh --check` and `OPENSPEC_TELEMETRY=0 npx --yes --ignore-scripts
   @fission-ai/openspec@2.4.1 validate --changes --strict --no-interactive` pass
-- [ ] 5.6 Run the full check set of README.md, Development, once, with the checks of
+- [x] 5.6 Run the full check set of README.md, Development, once, with the checks of
   tools/remote-sim
 
 ## 6. Device tests (depends on 5; each run needs the maintainer's approval)

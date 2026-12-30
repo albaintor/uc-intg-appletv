@@ -36,7 +36,7 @@ in force. See [docs/workflow.md](../workflow.md) and
 | [0003](0003-each-apple-tv-is-one-actor-task-on-one-thread.md) | Each Apple TV is one actor task on a single-thread runtime | Accepted |
 | [0004](0004-ratv-stays-a-generic-apple-tv-library.md) | ratv stays a generic Apple TV library; driver policy stays in the driver | Accepted |
 | [0005](0005-the-actor-keeps-its-own-connect-loop.md) | The device actor keeps its own connect loop instead of the library Supervisor | Accepted, longest wait superseded by 0018 |
-| [0006](0006-companion-connects-first-and-mrp-joins-after.md) | Companion connects first; MRP joins in the background | Accepted, the MRP join and the MRP connect alone while the AirPlay password is refused superseded by 0036, the MRP join and the missing-protocol tries after a refusal for home-only access superseded by 0037 (proposed) |
+| [0006](0006-companion-connects-first-and-mrp-joins-after.md) | Companion connects first; MRP joins in the background | Accepted, the MRP join and the MRP connect alone while the AirPlay password is refused superseded by 0036, the MRP join and the missing-protocol tries after a refusal for home-only access superseded by 0037 |
 | [0007](0007-a-device-connects-while-a-remote-uses-it-or-a-command-needs-it.md) | A device connects only while a Remote uses it or a command needs it | Accepted |
 | [0008](0008-a-panic-restarts-only-its-device.md) | A panic restarts only its device; a panic of shared tasks stops the driver | Accepted |
 | [0009](0009-setup-runs-on-the-library-device-setup-flow.md) | The setup runs on the library device setup flow and device store | Accepted |
@@ -67,4 +67,4 @@ in force. See [docs/workflow.md](../workflow.md) and
 | [0034](0034-the-command-that-finds-the-end-of-a-standby-first-sends-standbyended-before-itself.md) | The command that finds the end of a standby first sends `StandbyEnded` before itself | Accepted |
 | [0035](0035-the-media-player-features-follow-what-the-apple-tv-reports.md) | The media player features follow what the Apple TV reports | Accepted, supersedes part of 0032 and 0033 (the fixed volume, shuffle and repeat features) |
 | [0036](0036-the-airplay-password-is-stored-with-the-device.md) | The AirPlay password is stored with the device, and a missing one is not an error state | Accepted, supersedes part of 0006 (MRP while the AirPlay password is refused) |
-| [0037](0037-home-only-access-is-not-an-error-state.md) | An Apple TV that allows only its home is not an error state, and the setup trusts the search value | Proposed, supersedes part of 0006 (MRP after a refusal for home-only access) |
+| [0037](0037-home-only-access-is-not-an-error-state.md) | An Apple TV that allows only its home is not an error state, and the setup trusts the search value | Accepted, supersedes part of 0006 (MRP after a refusal for home-only access) |

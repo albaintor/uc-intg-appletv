@@ -20,6 +20,10 @@ const NO_PIN: &str = "If the Apple TV shows no PIN, \"Require Password\" is on i
 /// The text of the options page of a device that needs an AirPlay password.
 const PASSWORD_ASKED: &str = "The Apple TV asks for an AirPlay password.";
 
+/// The text of the options page of a device whose Apple TV allows only people of its home.
+const HOME_ONLY: &str = "The Apple TV allows only people of its home. Change \"Allow Access\" in \
+                         its AirPlay settings to get media info, volume and outputs.";
+
 /// The PIN that the Apple TV `name` shows. A text field keeps a leading zero. The text below it
 /// is for an Apple TV that requires an AirPlay password and did not announce it in the search:
 /// it shows no PIN.
@@ -59,8 +63,23 @@ pub fn device(cfg: &DeviceConfig, expert: bool) -> Form {
 /// Apple TV of the device is in `found` and announces that it requires a password, when the
 /// device needs an AirPlay password (`marked`), or when the device has a stored password. For a
 /// marked device, a text above the field says that the Apple TV asks for the password.
-pub fn configure(cfg: &DeviceConfig, found: &[Found], expert: bool, marked: bool) -> Form {
+///
+/// For a device whose Apple TV allows only people of its home (`home_only`), the first field of
+/// the page is a text that names the setting. A device that is also `marked` has only the text
+/// of the password: the page has one text for a mark.
+pub fn configure(
+    cfg: &DeviceConfig,
+    found: &[Found],
+    expert: bool,
+    marked: bool,
+    home_only: bool,
+) -> Form {
     let form = Form::new(format!("Configure {}", cfg.name));
+    let form = if home_only && !marked {
+        form.field(note(HOME_ONLY))
+    } else {
+        form
+    };
     let current = found.iter().find(|f| cfg.matches_any(f.ids()));
     let form = if found.is_empty() {
         form

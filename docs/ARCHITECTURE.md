@@ -40,7 +40,7 @@ flowchart LR
     lnk -- "Panicked" --> mgr
     cmd -- "Command, Browse,<br/>StandbyEnded" --> dev
     vh -- "VoiceStart, VoiceAbort,<br/>audio (queue of the session)" --> dev
-    dev -- "DeviceEvent:<br/>Change, Status, MediaPlayer,<br/>PasswordNeeded" --> lnk
+    dev -- "DeviceEvent:<br/>Change, Status, MediaPlayer,<br/>PasswordNeeded, AccessDenied" --> lnk
     lnk -- "Connect, Disconnect,<br/>StandbyEnded" --> dev
     lnk -- "updates, connection" --> lib
     dev -- "save cache" --> store
@@ -76,7 +76,9 @@ flowchart LR
   setup flow reads. A second set, `PasswordMarks` in the same file, holds the devices that need
   an AirPlay password: the link sets and clears that mark from
   `DeviceEvent::PasswordNeeded(bool)`, see
-  [Refused AirPlay password](#refused-airplay-password).
+  [Refused AirPlay password](#refused-airplay-password). A third set, `AccessMarks`, holds the
+  devices whose Apple TV allows only people of its home: the link sets and clears that mark
+  from `DeviceEvent::AccessDenied(bool)`, see [Home-only access](#home-only-access).
 - The command handlers (`driver/handlers.rs`) parse each command of the library and send it to
   the actor. The command handlers of a device and its link share a release gate
   (`driver/release_gate.rs`), see [Connection in the library](#connection-in-the-library).
@@ -270,6 +272,18 @@ For an Apple TV that announces `Require Password`, the page `AirPlay password` t
   the stored one, entered again), and when a setup or a restore stores another AirPlay password,
   pairing, address or ids. The manager removes it with the device and after a panic of the
   device. A disconnect keeps it. See [Refused AirPlay password](#refused-airplay-password).
+- A third mark is for a device whose Apple TV allows only people of its home:
+  `! <name> (<key>): Change Allow Access on the Apple TV`. It is set when the Apple TV refused
+  an MRP connect of the device because of its `Allow Access` setting. `attention` reads it from
+  `AccessMarks` and returns it last, so a device that also has another mark shows that one. See
+  [Home-only access](#home-only-access).
+- A pairing does not start with a found Apple TV whose search value says that `Allow Access` is
+  `Only People Sharing This Home` (`Found::home_only`, from `Device::pairing_disabled` of ratv):
+  `pair_with` ends the setup with `AUTHORIZATION_ERROR` and
+  `The Apple TV allows only people of its home. Change "Allow Access" in its AirPlay settings
+  and try again.` before the page `Connecting to <name>`. A value that is not known counts as
+  off. A pairing start that the Apple TV refuses for the setting (`ratv::Error::is_access_denied`)
+  ends with the same kind and text, and is not tried again.
 - The device page (`device`) follows the PIN or the AirPlay password of a new device. It has the
   `global_volume` option, and in the advanced setup the address, the Siri mode and the
   play/pause option (`play_pause_key`). A field that the page does not show keeps its value; the
@@ -298,6 +312,10 @@ For an Apple TV that announces `Require Password`, the page `AirPlay password` t
   shows no choice of the device. An empty field is always accepted and keeps the stored
   password; a device without one stays without one. A password of more than 255 characters shows
   the page again. The setup makes no connect to check the password.
+- While the device has the mark `Change Allow Access on the Apple TV` and not the mark
+  `AirPlay password needed`, the options page shows
+  `The Apple TV allows only people of its home. Change "Allow Access" in its AirPlay settings
+  to get media info, volume and outputs.` as its first field.
 - A password of the options page reaches the actor in one of two ways. Another password than the
   stored one is a store change, and the actor gets it with `UpdateConfig`. The stored password,
   entered again, changes nothing in the store, and an equal configuration is not sent to the
@@ -516,6 +534,8 @@ other stays open (`protocol_lost`). The code is in `src/device/actor/connect.rs`
 - While the network is not ready, a try runs every 50 ms, up to 3 s.
 - A pairing error stops the tries (`stop_missing`) until the next connect.
 - An AirPlay password error stops the tries for MRP, see below.
+- A refusal for home-only access stops the tries for MRP, see
+  [Home-only access](#home-only-access).
 
 ### Refused AirPlay password
 
@@ -528,7 +548,8 @@ password that was not accepted again only when something shows that it may be ri
 
 - The actor keeps one value, `refused`: nothing, or what the MRP connect with the password error
   sent (a password, or no password). `mrp_allowed` is true unless `refused` holds a value that
-  equals the password of the configuration. The comparison is by the password, so a change of
+  equals the password of the configuration, or `access_denied` is set (see
+  [Home-only access](#home-only-access)). The comparison is by the password, so a change of
   another option does not send a refused password again.
 - Each place that can connect MRP asks `mrp_allowed`. While it is false, the connect of the
   device leaves out the AirPlay endpoint, no MRP join starts, and no missing-protocol try runs
@@ -592,6 +613,44 @@ password that was not accepted again only when something shows that it may be ri
   a try that is stopped after it sent the password leaves no `refused` value, so the next connect
   sends the password again. Each start of the driver or of the device sends a stored password
   again.
+
+### Home-only access
+
+An access refusal is an MRP connect that fails because `Allow Access` in the AirPlay settings of
+the Apple TV is `Only People Sharing This Home` (`ratv::Error::is_access_denied`). Companion
+still connects with the pairing key. A new try does not help until the user changes the setting
+([ADR 0037](adr/0037-home-only-access-is-not-an-error-state.md)).
+
+- The actor keeps two values. `access_denied` is the rule: while it is set, `mrp_allowed` is
+  false, so the connect of the device leaves out the AirPlay endpoint, no MRP join starts, and
+  no missing-protocol try runs for MRP, as after a password error. `access_marked` is the last
+  value that `DeviceEvent::AccessDenied` told the link.
+- An access refusal (`access_refused`) sets `access_denied`, stops the missing-protocol timer and
+  sends `DeviceEvent::AccessDenied(true)`. The status stays `Connected`. The link sets the mark
+  of the device, which the setup shows as `Change Allow Access on the Apple TV` (see
+  [Setup pages](#setup-pages)).
+- The connect of the device keeps the MRP error also when Companion is slow or fails, as for a
+  password error. Its second call, after a search of the network, leaves out the AirPlay
+  endpoint.
+- The log: outside the MRP join one warning,
+  `[<name>] MRP not connected, the Apple TV allows only people of its home: <error>.`, then the
+  lost features, `Change "Allow Access" in its AirPlay settings.` and
+  `No more tries until the next connect or until a Remote asks for the device`. In the join it
+  is the warning of a failed join and then, at info level,
+  `[<name>] the Apple TV allows only people of its home.` and the same two sentences.
+- `access_denied` is cleared, so that MRP is tried again, in these places:
+  1. Each new connect of the device.
+  2. A Remote asks for the device (`Connect`, or the end of a standby that a command finds). A
+     connected device without MRP starts a missing-protocol try.
+  3. `DeviceMsg::PasswordStored` and `UpdateConfig` with another password, so that the try of a
+     stored password is not left out.
+  4. `UpdateConfig` with another pairing, address or ids.
+  5. MRP opens.
+
+  Cases 1 to 3 keep the mark, so the device stays marked while the Apple TV refuses each try.
+  Cases 4 and 5 also clear the mark (`DeviceEvent::AccessDenied(false)`). A password error
+  clears the mark too. An access refusal does not clear the mark `AirPlay password needed`.
+- Both values are kept only in the actor. A new actor tries MRP at its first connect.
 
 ## Entities
 

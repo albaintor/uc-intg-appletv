@@ -27,6 +27,8 @@ their notes only on GitHub.
   remembers for titles, for when a wrong image shows. Add the entities again to see it.
 - Support for an Apple TV that requires an AirPlay password. The setup asks for the password,
   and the media info shows for such an Apple TV.
+- The setup and the list of devices say when the AirPlay setting _Allow Access_ of the Apple TV
+  blocks the driver.
 
 ### Changed
 

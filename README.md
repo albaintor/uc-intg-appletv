@@ -90,7 +90,9 @@ from one integration to the other.
 - The Apple TV and the Remote (or the computer that runs the driver) are on the same network or
   use an mDNS reflector.
   Multicast DNS (mDNS) must not be blocked.
-- On the Apple TV, in the AirPlay settings: set _Allow Access_ to _Anyone on the Same Network_.
+- On the Apple TV, in the AirPlay settings: set _Allow Access_ to _Everyone_ or to
+  _Anyone on the Same Network_. With _Only People Sharing This Home_, the Apple TV refuses the
+  driver. See [Troubleshooting](#troubleshooting).
 - For the voice assistant, Siri must be on in the Apple TV settings: Settings > General > Siri.
 - A fixed IP address for the Apple TV (DHCP reservation) is recommended. The driver then finds the
   Apple TV faster after a restart.
@@ -107,7 +109,9 @@ from one integration to the other.
 5. Choose the Apple TV and enter the PIN that the TV shows. When the Apple TV announces that
    _Require Password_ is on in its AirPlay settings, it shows no PIN: the page
    _AirPlay password_ shows in place of the PIN page. Enter the AirPlay password of the Apple TV
-   there. See [AirPlay password](#airplay-password).
+   there. See [AirPlay password](#airplay-password). When the Apple TV announces that
+   _Allow Access_ is _Only People Sharing This Home_ in its AirPlay settings, the setup does not
+   start the pairing and ends with a text that names the setting.
 6. Set the options of the Apple TV. See [Setup options](#setup-options).
 
 Start the setup again to add, remove or configure a device, or to reset the configuration.
@@ -118,6 +122,10 @@ again_ starts a new setup. When an Apple TV is paired in it, all other devices a
 When an Apple TV rejects the pairing of the driver, the list of devices in the setup shows it
 with `!` and _Pair again_. Pair it with _Pair a device again_: tick _Advanced setup_ on the first
 page to see it.
+
+When the Apple TV allows only people of its home, the list of devices in the setup shows the
+device with `!` and _Change Allow Access on the Apple TV_. See
+[Troubleshooting](#troubleshooting).
 
 A first setup replaces the configured devices when it pairs an Apple TV or restores a backup. A
 setup that is canceled keeps them. The devices are listed in the order in which they were added.
@@ -394,7 +402,17 @@ docker run -d --name uc-intg-appletv --network host \
   Apple TV 4K are shown. See [Requirements](#requirements). When you run the setup again, an Apple
   TV that is already configured is not shown.
 - **The pairing does not work**: in the AirPlay settings of the Apple TV, set _Allow Access_ to
-  _Anyone on the Same Network_.
+  _Everyone_ or to _Anyone on the Same Network_. With _Only People Sharing This Home_, the setup
+  ends with
+  _The Apple TV allows only people of its home. Change "Allow Access" in its AirPlay settings
+  and try again._ Change the setting, wait a few seconds and start the setup again.
+- **No artist, album, volume or outputs, and _Allow Access_ is _Only People Sharing This
+  Home_**: the Apple TV refuses the connection for the media info. The keys, the power commands
+  and the apps work. The list of devices in the setup shows the device with `!` and
+  _Change Allow Access on the Apple TV_, and the page of the device in _Configure a device_
+  says so too. Set _Allow Access_ to _Everyone_ or to _Anyone on the Same Network_. The media
+  info comes back the next time the Remote wakes or connects to the Apple TV; no setup is
+  needed.
 - **The Apple TV shows no PIN**: _Require Password_ is on in the AirPlay settings of the Apple
   TV. Start the setup again: it then asks for the AirPlay password in place of the PIN. Or turn
   the setting off for the pairing.

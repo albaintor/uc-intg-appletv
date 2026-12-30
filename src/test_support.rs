@@ -7,8 +7,10 @@
 
 use crate::configuration;
 use serde_json::json;
+use std::cell::RefCell;
 use std::fmt::Debug;
 use std::net::SocketAddr;
+use std::sync::Once;
 use std::time::{Duration, Instant};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
@@ -58,6 +60,49 @@ pub fn artwork_store() -> ArtworkStore {
 pub async fn artwork(key: &str) -> Artwork {
     let source = ArtworkSource::from(PNG).with_key(key);
     artwork_store().load(source).await.expect("a PNG image")
+}
+
+thread_local! {
+    /// The log lines that [`keep_logs`] keeps for the current thread. `None`: not kept.
+    static LOG_LINES: RefCell<Option<Vec<(log::Level, String)>>> = const { RefCell::new(None) };
+}
+
+/// The logger of the test process: it keeps the lines of the threads that called
+/// [`keep_logs`], and drops the others.
+struct KeptLogs;
+
+impl log::Log for KeptLogs {
+    fn enabled(&self, _: &log::Metadata<'_>) -> bool {
+        LOG_LINES.with_borrow(Option::is_some)
+    }
+
+    fn log(&self, record: &log::Record<'_>) {
+        LOG_LINES.with_borrow_mut(|lines| {
+            if let Some(lines) = lines {
+                lines.push((record.level(), record.args().to_string()));
+            }
+        });
+    }
+
+    fn flush(&self) {}
+}
+
+/// Keep the lines that the driver logs with `log` at info level and above on the current thread
+/// from now on, for [`take_logs`]. For a test on a runtime with one thread: the code under test
+/// must log on the thread of the test.
+pub fn keep_logs() {
+    static LOGGER: Once = Once::new();
+    LOGGER.call_once(|| {
+        log::set_logger(&KeptLogs).expect("no other logger in the tests");
+        log::set_max_level(log::LevelFilter::Info);
+    });
+    LOG_LINES.set(Some(Vec::new()));
+}
+
+/// The lines that the current thread logged since [`keep_logs`] or the last call, with their
+/// levels.
+pub fn take_logs() -> Vec<(log::Level, String)> {
+    LOG_LINES.with_borrow_mut(|lines| lines.as_mut().map_or_default(std::mem::take))
 }
 
 /// A command handler that accepts each command.

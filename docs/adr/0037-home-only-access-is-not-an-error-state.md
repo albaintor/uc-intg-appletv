@@ -2,7 +2,7 @@
 
 |                |                                                                                    |
 | -------------- | ---------------------------------------------------------------------------------- |
-| **Status**     | Proposed                                                                           |
+| **Status**     | Accepted, supersedes part of ADR-0006                                              |
 | **Supersedes** | [ADR 0006](0006-companion-connects-first-and-mrp-joins-after.md), only this part: after the Apple TV refused an MRP connect because it allows only people of its home, MRP does not join in the background and is not tried again with growing waits, until the next connect of the device, until a Remote asks for it, or until a setup or a restore stores an AirPlay password, pairing, address or identifiers for it. |
 | **Date**       | 2026-12-30                                                                         |
 | **Deciders**   | uc-intg-appletv maintainers                                                        |

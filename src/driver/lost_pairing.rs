@@ -16,7 +16,13 @@
 //! [`DeviceEvent::PasswordNeeded`](crate::device::DeviceEvent::PasswordNeeded) of its actor, and
 //! the device manager removes it in the same two cases.
 //!
-//! The two sets and their marks have types of their own, so that code that mixes them up does
+//! The driver has a third set, [`AccessMarks`]: the devices whose Apple TV refused the last MRP
+//! connect because it allows only people of its home. A change of `Allow Access` in the AirPlay
+//! settings of the Apple TV fixes such a device. The link sets that mark from each
+//! [`DeviceEvent::AccessDenied`](crate::device::DeviceEvent::AccessDenied) of its actor, and the
+//! device manager removes it in the same two cases.
+//!
+//! The three sets and their marks have types of their own, so that code that mixes them up does
 //! not compile.
 
 use std::collections::HashSet;
@@ -111,9 +117,60 @@ impl PasswordMark {
     }
 }
 
+/// The keys of the devices whose Apple TV allows only people of its home. Clones share the keys.
+/// The set works as [`LostPairings`] does.
+#[derive(Debug, Clone, Default)]
+pub struct AccessMarks(LostPairings);
+
+impl AccessMarks {
+    /// Returns `true` if the Apple TV of the device with `key` allows only people of its home.
+    pub fn contains(&self, key: &str) -> bool {
+        self.0.contains(key)
+    }
+
+    /// The mark of the device with `key`, for its link. It starts as not set.
+    pub fn mark(&self, key: Arc<str>) -> AccessMark {
+        AccessMark(self.0.mark(key))
+    }
+
+    /// Remove the mark of a removed device, or of a device whose actor or link panicked. Its
+    /// link must not run anymore.
+    pub fn remove(&self, key: &str) {
+        self.0.remove(key);
+    }
+}
+
+/// The mark of one device in [`AccessMarks`].
+#[derive(Debug)]
+pub struct AccessMark(PairingMark);
+
+impl AccessMark {
+    /// Set whether the Apple TV of the device allows only people of its home.
+    pub fn set(&mut self, denied: bool) {
+        self.0.set(denied);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_access_mark_sets_only_its_own_device() {
+        let denied = AccessMarks::default();
+        let mut tv = denied.mark("tv".into());
+        let mut den = denied.mark("den".into());
+        assert!(!denied.contains("tv"));
+
+        tv.set(true);
+        den.set(true);
+        tv.set(false);
+        assert!(!denied.contains("tv"));
+        assert!(denied.contains("den"));
+
+        denied.remove("den");
+        assert!(!denied.contains("den"));
+    }
 
     #[test]
     fn a_password_mark_sets_only_its_own_device() {

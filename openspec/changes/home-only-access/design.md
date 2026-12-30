@@ -146,8 +146,8 @@ It is called from:
   error of a connect that failed. An access refusal is kept as a password error is kept, at
   the 4 places that filter with `password_error` today: the 3 in `connect_device`
   (`src/device/actor/connect.rs:1335`, `:1363`, `:1425`) and the one in
-  `ConnectEnd::password_error` (`:1302`). So the call after the search leaves out MRP when the
-  first call was refused.
+  `ConnectEnd::password_error` (`:1302`), which this change names `mrp_refusal`. So the call
+  after the search leaves out MRP when the first call was refused.
 
 `access_denied` is cleared, so that MRP is tried again. The mark stays, except where named:
 
@@ -243,6 +243,9 @@ Failure Mode Analysis (connection and reconnect, pairing):
 - [A try ends with a refusal in the wait of a `Disconnect`] → It is handled as each refusal. A
   connect that is asked for in the wait clears `access_denied` and tries MRP again. Else the
   close drops the connection, and the next connect clears the field.
+- [An AirPlay password is stored while a connect of the device runs, and that connect ends
+  with an access refusal] → The new password is not tried at once: MRP is tried at the next
+  connect or when a Remote asks. Accepted: the try would get the same refusal.
 - [A device that can be reached only over MRP] → Each connect fails and is tried again after
   its wait (5 s at most), without end while the device is wanted. Each one logs the warning of
   the refusal and the line of the failed connect. The device is marked. Accepted: no supported

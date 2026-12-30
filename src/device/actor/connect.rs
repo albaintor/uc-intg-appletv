@@ -39,8 +39,8 @@ pub(super) const FIRST_STATE_WAIT: Duration = Duration::from_secs(1);
 pub(super) enum Link {
     /// A new connect. `via` tells how the address was found. With `join`, the handle has only
     /// Companion, and MRP is connected next at these endpoints. With `refused`, the MRP connect
-    /// ended with a password error that is logged: the line of a connection without MRP is not
-    /// logged for MRP.
+    /// ended with a password error or an access refusal that is logged: the line of a
+    /// connection without MRP is not logged for MRP.
     New {
         via: &'static str,
         join: Option<Endpoints>,
@@ -86,8 +86,9 @@ impl ConnectPlan {
     }
 
     /// The endpoints of the call after the search, which found `ep`. `refused`: the first call
-    /// ended with a password error, so this call sends no password again. `None`: MRP is left
-    /// out and the search found no Companion endpoint.
+    /// ended with a password error or an access refusal, so this call sends no password again
+    /// and makes no MRP connect. `None`: MRP is left out and the search found no Companion
+    /// endpoint.
     pub(super) fn second_call(self, ep: Endpoints, refused: bool) -> Option<Endpoints> {
         call_endpoints(ep, self.mrp && !refused)
     }
@@ -136,6 +137,29 @@ fn password_line(name: &str, e: &ratv::Error, stored: bool, joined: bool) -> Str
     } else {
         format!(
             "[{name}] MRP not connected, {case}: {e}. {}. {advice}",
+            lost_features(Protocol::Mrp)
+        )
+    }
+}
+
+/// The Apple TV refused the MRP connect that ended with `e`: a password error, or an access
+/// refusal because the Apple TV allows only people of its home.
+const fn mrp_refused(e: &ratv::Error) -> bool {
+    password_error(e) || e.is_access_denied()
+}
+
+/// The log line of the access refusal `e` of the device `name`: the Apple TV allows only people
+/// of its home. With `joined`, the line follows the warning of a failed MRP join, which has the
+/// error.
+fn access_line(name: &str, e: &ratv::Error, joined: bool) -> String {
+    const ADVICE: &str = "Change \"Allow Access\" in its AirPlay settings. No more tries until \
+                          the next connect or until a Remote asks for the device";
+    if joined {
+        format!("[{name}] the Apple TV allows only people of its home. {ADVICE}")
+    } else {
+        format!(
+            "[{name}] MRP not connected, the Apple TV allows only people of its home: {e}. {}. \
+             {ADVICE}",
             lost_features(Protocol::Mrp)
         )
     }
@@ -191,13 +215,16 @@ impl AppleTvActor {
     }
 
     /// An MRP connect can start: the Apple TV did not refuse the AirPlay password of the
-    /// configuration, or the lack of one, in an MRP connect, see [`Self::refused`]. The value
-    /// is compared with the password and not with [`Self::cfg_version`], so a change of another
-    /// option does not allow MRP again.
+    /// configuration, or the lack of one, in an MRP connect, see [`Self::refused`], and it did
+    /// not refuse the access, see [`Self::access_denied`]. The refused value is compared with
+    /// the password and not with [`Self::cfg_version`], so a change of another option does not
+    /// allow MRP again.
     pub(super) fn mrp_allowed(&self) -> bool {
-        self.refused
-            .as_ref()
-            .is_none_or(|refused| refused.0 != self.cfg.airplay_password)
+        !self.access_denied
+            && self
+                .refused
+                .as_ref()
+                .is_none_or(|refused| refused.0 != self.cfg.airplay_password)
     }
 
     /// A try of the missing protocols can connect one: MRP is allowed, or Companion is the
@@ -226,13 +253,14 @@ impl AppleTvActor {
 
     /// An MRP connect that used the AirPlay password `used` (`None`: no password) ended with
     /// the error `e`: a connect of the device, the MRP join (`joined`) or a try of the missing
-    /// protocols. A password error sets [`Self::refused`] to `used`. Returns what follows:
+    /// protocols. A password error sets [`Self::refused`] to `used` and ends the mark for
+    /// home-only access. Returns what follows:
     ///
     /// - [`Refusal::Marked`]: the configuration has the refused password. The timer of the tries of
     ///   the missing protocols stops, the device is marked, and the error is logged. No MRP connect
     ///   starts until [`Self::refused`] is cleared.
     /// - [`Refusal::Retry`]: the configuration has another password since the connect started. No
-    ///   mark and no log line. The caller tries MRP with it.
+    ///   password mark and no log line. The caller tries MRP with it.
     /// - [`Refusal::None`]: `e` is not a password error.
     pub(super) fn password_refused(
         &mut self,
@@ -244,6 +272,8 @@ impl AppleTvActor {
         if !password_error(e) {
             return Refusal::None;
         }
+        // The Apple TV answered the connect with a password error, not with an access refusal.
+        self.set_access_marked(false);
         let stored = used.is_some();
         self.refused = Some(Refused(used));
         self.missing_network_end = None;
@@ -264,11 +294,46 @@ impl AppleTvActor {
         Refusal::Marked
     }
 
+    /// An MRP connect ended with the error `e`: a connect of the device, the MRP join
+    /// (`joined`) or a try of the missing protocols. Returns `true` for an access refusal: the
+    /// Apple TV allows only people of its home. Then [`Self::access_denied`] is set, the timer
+    /// of the tries of the missing protocols stops, the device is marked, and the error is
+    /// logged. No MRP connect starts until [`Self::access_denied`] is cleared. Also in the
+    /// wait of a [`Disconnect`].
+    ///
+    /// [`Disconnect`]: crate::device::DeviceMsg::Disconnect
+    pub(super) fn access_refused(
+        &mut self,
+        e: &ratv::Error,
+        joined: bool,
+        ctx: &mut Ctx<Self>,
+    ) -> bool {
+        if !e.is_access_denied() {
+            return false;
+        }
+        self.access_denied = true;
+        self.missing_network_end = None;
+        if let Some(handle) = self.timers.missing.take() {
+            ctx.cancel(handle);
+        }
+        self.set_access_marked(true);
+        let line = access_line(&self.cfg.name, e, joined);
+        if joined {
+            // `mrp_join_failed` has logged the warning with the error.
+            info!("{line}");
+        } else {
+            warn!("{line}");
+        }
+        true
+    }
+
     /// MRP is open in a new handle: the Apple TV accepted the AirPlay password, or asks for
-    /// none. The mark of the device ends.
+    /// none, and it allows the access. The marks of the device end.
     fn mrp_opened(&mut self) {
         self.refused = None;
         self.set_password_needed(false);
+        self.access_denied = false;
+        self.set_access_marked(false);
     }
 
     /// Start a connect if a connection is wanted, and there is no connection and no connect.
@@ -302,6 +367,8 @@ impl AppleTvActor {
         let cfg = self.cfg.clone();
         let version = self.cfg_version;
         let (options, used) = self.client_options();
+        // Each connect of the device tries MRP after an access refusal.
+        self.access_denied = false;
         let plan = self.connect_plan();
         let start = Instant::now();
         let fut = connect_device(plan, cfg, options);
@@ -314,7 +381,8 @@ impl AppleTvActor {
     /// A connect of the device ended with `end`. From its start: `version` is the
     /// [`Self::cfg_version`], `used` the AirPlay password of its options (`None`: no password),
     /// and `start` the time. A password error of an MRP connect of it stores `used` as
-    /// refused, see [`Self::password_refused`].
+    /// refused, see [`Self::password_refused`]. An access refusal of an MRP connect of it
+    /// leaves out MRP and marks the device, see [`Self::access_refused`].
     fn connect_done(
         &mut self,
         end: ConnectEnd,
@@ -325,8 +393,11 @@ impl AppleTvActor {
     ) {
         // The connect has ended: the slot is free for the next one.
         self.timers.connect = None;
-        let refusal = end.password_error().map_or(Refusal::None, |e| {
-            self.password_refused(e, used, false, ctx)
+        let (refusal, denied) = end.mrp_refusal().map_or((Refusal::None, false), |e| {
+            (
+                self.password_refused(e, used, false, ctx),
+                self.access_refused(e, false, ctx),
+            )
         });
         let ConnectEnd { cfg, result, .. } = end;
         if let Some(cfg) = cfg
@@ -345,7 +416,7 @@ impl AppleTvActor {
                 let link = Link::New {
                     via,
                     join: self.join_endpoints(join),
-                    refused: refusal == Refusal::Marked,
+                    refused: refusal == Refusal::Marked || denied,
                 };
                 self.on_connected(tv, link, start, ctx);
             }
@@ -472,7 +543,7 @@ impl AppleTvActor {
     }
 
     /// Log that `protocol` is not connected in the new handle of `link`. Not for MRP after the
-    /// warning of a password error, which names the missing MRP.
+    /// warning of a password error or of an access refusal, which names the missing MRP.
     fn log_missing(&self, link: Link, protocol: Protocol) {
         if protocol == Protocol::Mrp && matches!(link, Link::New { refused: true, .. }) {
             return;
@@ -1126,9 +1197,10 @@ impl AppleTvActor {
     ///
     /// When the configuration has another password since the try started, the next try starts
     /// at once with it, and the waits start again, for each error. Else a password error stops
-    /// the tries and marks the device, see [`Self::password_refused`]; a pairing error stops
-    /// them; a network that is not ready is tried again soon; and after another error the tries
-    /// go on with their waits.
+    /// the tries and marks the device, see [`Self::password_refused`]; an access refusal does
+    /// the same with its own mark, see [`Self::access_refused`]; a pairing error stops them; a
+    /// network that is not ready is tried again soon; and after another error the tries go on
+    /// with their waits.
     pub(super) fn missing_failed(
         &mut self,
         e: &ratv::Error,
@@ -1137,7 +1209,8 @@ impl AppleTvActor {
         ctx: &mut Ctx<Self>,
     ) {
         if used != self.cfg.airplay_password {
-            // A password error only sets `Self::refused` here: MRP stays allowed.
+            // A password error sets `Self::refused` and ends the mark for home-only access
+            // here: MRP stays allowed.
             let _ = self.password_refused(e, used, joined, ctx);
             self.missing_network_end = None;
             if !joined {
@@ -1147,6 +1220,9 @@ impl AppleTvActor {
             return;
         }
         if self.password_refused(e, used, joined, ctx) != Refusal::None {
+            return;
+        }
+        if self.access_refused(e, joined, ctx) {
             return;
         }
         // The ratv check: true also when only the Apple TV cannot be reached.
@@ -1290,16 +1366,18 @@ struct ConnectEnd {
     /// The configuration, if discovery changed it.
     cfg: Option<DeviceConfig>,
     result: ConnectResult,
-    /// A password error of an MRP connect of this connect that is not the error of `result`:
-    /// Companion connected or failed with its own error, or the connect went on with a search.
+    /// A password error or an access refusal of an MRP connect of this connect (see
+    /// [`mrp_refused`]) that is not the error of `result`: Companion connected or failed with
+    /// its own error, or the connect went on with a search.
     refused: Option<ratv::Error>,
 }
 
 impl ConnectEnd {
-    /// The password error of an MRP connect of this connect, if it had one.
-    fn password_error(&self) -> Option<&ratv::Error> {
+    /// The password error or the access refusal of an MRP connect of this connect, if it had
+    /// one.
+    fn mrp_refusal(&self) -> Option<&ratv::Error> {
         self.refused.as_ref().or_else(|| match &self.result {
-            Err(ConnectError::Failed(e)) if password_error(e) => Some(e),
+            Err(ConnectError::Failed(e)) if mrp_refused(e) => Some(e),
             _ => None,
         })
     }
@@ -1317,7 +1395,8 @@ struct MissingEnd {
 
 /// Connect at the last endpoints, else find the device and connect there. No call connects MRP
 /// when `plan` does not allow it, and the call after the search does not connect MRP when the
-/// first call ended with a password error: a connect sends a refused password one time. A call
+/// first call ended with a password error or an access refusal: a connect sends a refused
+/// password one time, and makes one MRP connect that the Apple TV refuses. A call
 /// without MRP needs the Companion endpoint: without it, the first call is left out and the
 /// connect searches, and the second call ends as not found.
 async fn connect_device(
@@ -1328,11 +1407,11 @@ async fn connect_device(
     // A pairing error at the last address can come from another device that has this
     // address now. Then the scan below finds the device by its ids.
     let mut pairing_failed_at = None;
-    // The password error of the first call.
+    // The password error or the access refusal of the first call.
     let mut refused = None;
     if let (Some(ep), Some(call)) = (plan.known, plan.first_call()) {
         let (result, mrp_error) = connect_endpoints(call, &cfg.credentials, &options).await;
-        refused = mrp_error.filter(password_error);
+        refused = mrp_error.filter(mrp_refused);
         match result {
             Ok((tv, join_mrp)) => {
                 let via = "last address";
@@ -1360,7 +1439,7 @@ async fn connect_device(
             Err(e) => {
                 debug!("[{}] last endpoints failed, scanning: {e}", cfg.name);
                 // Only the AirPlay endpoint was known.
-                if password_error(&e) {
+                if mrp_refused(&e) {
                     refused = Some(e);
                 }
             }
@@ -1422,7 +1501,7 @@ async fn connect_device(
                 join: join_mrp.then_some(ep),
             })
             .map_err(ConnectError::Failed),
-        refused: refused.or_else(|| mrp_error.filter(password_error)),
+        refused: refused.or_else(|| mrp_error.filter(mrp_refused)),
     }
 }
 
@@ -1619,13 +1698,16 @@ fn missing_retry_wait(step: usize) -> Duration {
 mod tests {
     use super::*;
     use crate::device::actor::tests::{
-        At, LONG, MakeError, Mrp, Run, RunCtx, Seen, Slot, Step, after, both_endpoints, command,
-        connected_without_mrp, end_connect, first_call_airplay, idle_actor, idle_actor_with, local,
-        locked, marks, mrp as password_state, new_address, put, refuse, rejected, required, step,
-        stored, take_seen, task, with_password,
+        Access, At, LONG, MakeError, Mrp, Run, RunCtx, Seen, Slot, Step, access, access_denied,
+        access_marks, after, both_endpoints, command, connected_without_mrp, deny, end_connect,
+        first_call_airplay, idle_actor, idle_actor_with, local, locked, marks,
+        mrp as password_state, new_address, put, refuse, rejected, required, step, stored,
+        take_seen, task, with_password,
     };
     use crate::device::{DeviceAddr, DeviceMsg};
     use crate::entities::EntityKind;
+    use crate::test_support::{keep_logs, take_logs};
+    use log::Level;
     use std::collections::VecDeque;
     use std::net::SocketAddr;
 
@@ -2719,7 +2801,7 @@ mod tests {
     /// Another error of the connect is not one.
     #[test]
     fn a_connect_end_has_its_password_error() {
-        let kept = |end: &ConnectEnd| end.password_error().map(ToString::to_string);
+        let kept = |end: &ConnectEnd| end.mrp_refusal().map(ToString::to_string);
         let text = |e: ratv::Error| Some(e.to_string());
         assert_eq!(None, kept(&not_found(None)));
         assert_eq!(None, kept(&failed(ratv::Error::NoEndpoints, None)));
@@ -3067,7 +3149,7 @@ mod tests {
                     // The connect ends: the search found nothing.
                     let end = not_found(Some(rejected()));
                     let used = act.cfg.airplay_password.clone();
-                    let e = end.password_error().expect("a password error");
+                    let e = end.mrp_refusal().expect("a password error");
                     let refusal = act.password_refused(e, used, false, ctx);
                     (calls, refusal, password_state(act))
                 },
@@ -3114,7 +3196,7 @@ mod tests {
                 move |act, ctx| {
                     let before = first_call_airplay(act);
                     let used = act.cfg.airplay_password.clone();
-                    let e = end.password_error().expect("a password error");
+                    let e = end.mrp_refusal().expect("a password error");
                     let refusal = act.password_refused(e, used, false, ctx);
                     // The connect failed. The next one starts later.
                     act.connect_failed(Instant::now(), ctx);
@@ -3157,7 +3239,7 @@ mod tests {
                     // The search found the device, and Companion did not connect.
                     let end = failed(ratv::Error::NoEndpoints, Some(rejected()));
                     let used = act.cfg.airplay_password.clone();
-                    let e = end.password_error().expect("a password error");
+                    let e = end.mrp_refusal().expect("a password error");
                     let refusal = act.password_refused(e, used, false, ctx);
                     let next = act.connect_plan().first_call();
                     (calls, refusal, password_state(act), next)
@@ -3225,6 +3307,389 @@ mod tests {
             }
         })
         .await;
+    }
+
+    /// A try ends with an access refusal: the timer of the tries stops, one mark event goes
+    /// out, MRP is left out, and the status stays `Connected`.
+    #[tokio::test]
+    async fn a_try_that_ends_with_an_access_refusal_marks_the_device() {
+        local(async {
+            let (state, seen) = after(
+                "try-end-access",
+                |act, ctx| {
+                    connected_without_mrp(act, None);
+                    act.schedule_missing(ctx);
+                },
+                |act, ctx| {
+                    // The try starts.
+                    let (version, (_, used)) = (act.cfg_version, act.client_options());
+                    act.missing_running = true;
+                    let end = try_failed(access_denied());
+                    act.missing_done(end, version, used, Instant::now(), ctx);
+                    let running = act.missing_running;
+                    (access(act), running, act.status, act.mrp_allowed())
+                },
+            )
+            .await;
+            let connected = DeviceStatus::Connected;
+            assert_eq!((Access::MARKED, false, connected, false), state);
+            assert_eq!(vec![Seen::AccessDenied(true)], seen);
+        })
+        .await;
+    }
+
+    /// Companion is slow and connects, and the MRP connect next to it ends with an access
+    /// refusal: the device is marked, the connect starts no MRP join, and no try of the
+    /// missing protocols starts on the new connection.
+    #[tokio::test(start_paused = true)]
+    async fn a_connect_that_ends_with_an_access_refusal_marks_the_device() {
+        use tokio::sync::oneshot;
+        type Outcome = Result<&'static str, ratv::Error>;
+        let (tx, rx) = oneshot::channel::<Outcome>();
+        let mrp = move || async move {
+            let _ = tx.send(Ok("c"));
+            Err(access_denied())
+        };
+        let head = Duration::from_millis(1);
+        let (result, extra, mrp_error) =
+            companion_first(async { rx.await.unwrap() }, mrp, head, |_| true).await;
+        assert!(matches!(result, Ok(("c", true))), "Companion connected");
+        assert_eq!(None, extra);
+        // As `connect_device` keeps it.
+        let refused = mrp_error.filter(mrp_refused).expect("the MRP error");
+
+        local(async move {
+            let (state, seen) = after(
+                "connect-end-access",
+                |act, _| {
+                    connected_without_mrp(act, None);
+                    put(act, At::Connecting);
+                },
+                move |act, ctx| {
+                    let denied = act.access_refused(&refused, false, ctx);
+                    // The connect ended with a join, because MRP is not in its handle.
+                    let join = act.join_endpoints(Some(both_endpoints()));
+                    // The device is connected, and MRP is missing in the handle.
+                    put(act, At::Connected);
+                    act.start_missing(join, ctx);
+                    (denied, join, access(act), act.missing_running, act.status)
+                },
+            )
+            .await;
+            let connected = DeviceStatus::Connected;
+            assert_eq!((true, None, Access::MARKED, false, connected), state);
+            assert_eq!(vec![true], access_marks(&seen));
+        })
+        .await;
+    }
+
+    /// An access refusal is kept in the end of a connect as a password error is, and it is not
+    /// a password error. The first call of a connect ends with an access refusal, and the
+    /// connect goes on with a search: the second call has no AirPlay endpoint, and the end of
+    /// the connect marks the device.
+    #[tokio::test]
+    async fn a_search_after_an_access_refusal_leaves_out_mrp() {
+        assert!(mrp_refused(&access_denied()));
+        assert!(mrp_refused(&rejected()));
+        assert!(!mrp_refused(&ratv::Error::NoEndpoints));
+        assert!(!password_error(&access_denied()));
+        let kept = |end: &ConnectEnd| end.mrp_refusal().map(ToString::to_string);
+        let text = Some(access_denied().to_string());
+        assert_eq!(text, kept(&failed(access_denied(), None)));
+        assert_eq!(text, kept(&not_found(Some(access_denied()))));
+
+        local(async {
+            let (state, seen) = after(
+                "search-after-access-refusal",
+                |act, _| {
+                    connected_without_mrp(act, None);
+                    put(act, At::Connecting);
+                },
+                |act, ctx| {
+                    let plan = act.connect_plan();
+                    let both = both_endpoints();
+                    let calls = (
+                        plan.first_call(),
+                        plan.second_call(both, false),
+                        plan.second_call(both, true),
+                    );
+                    // The connect ends: the search found nothing.
+                    let end = not_found(Some(access_denied()));
+                    let e = end.mrp_refusal().expect("an access refusal");
+                    let denied = act.access_refused(e, false, ctx);
+                    (calls, denied, access(act))
+                },
+            )
+            .await;
+            let both = both_endpoints();
+            let companion = Some(Endpoints::new(both.companion, None));
+            let calls = (Some(both), Some(both), companion);
+            assert_eq!((calls, true, Access::MARKED), state);
+            assert_eq!(vec![Seen::AccessDenied(true)], seen);
+        })
+        .await;
+    }
+
+    /// A lost connection connects again with MRP after an access refusal: the plan of the next
+    /// connect has the AirPlay endpoint, and the mark stays. Covers a loss that connects at
+    /// once and one that waits first.
+    #[tokio::test]
+    async fn a_new_connect_tries_mrp_after_an_access_refusal() {
+        local(async {
+            for at_once in [true, false] {
+                let name = format!("lost-access-{at_once}");
+                let (state, seen) = after(
+                    &name,
+                    |act, ctx| deny(act, ctx, None),
+                    move |act, ctx| {
+                        let left_out = first_call_airplay(act);
+                        if at_once {
+                            act.reconnect_now(ctx);
+                        } else {
+                            // Not stable: the next connect waits for the reconnect timer.
+                            act.all_protocols_closed(ctx);
+                            let waits = act.timers.reconnect.is_some() && act.connects == 0;
+                            assert!(waits, "the reconnect timer");
+                            // The timer fires.
+                            act.connect(ctx);
+                        }
+                        let state = (
+                            left_out,
+                            access(act),
+                            first_call_airplay(act),
+                            act.connects,
+                            act.status,
+                        );
+                        // Stops the connect and the timer, so the test does no IO.
+                        act.stop_reconnect(ctx);
+                        act.close(ctx);
+                        state
+                    },
+                )
+                .await;
+                let connecting = DeviceStatus::Connecting;
+                assert_eq!(
+                    (Some(false), Access::tried(false), Some(true), 1, connecting),
+                    state,
+                    "{name}"
+                );
+                assert_eq!(Vec::<bool>::new(), access_marks(&seen), "{name}");
+            }
+        })
+        .await;
+    }
+
+    /// MRP that is open in a new handle ends the access refusal and the mark, after a Remote
+    /// asked for the device and MRP was tried again.
+    #[tokio::test]
+    async fn an_open_mrp_ends_the_access_mark() {
+        local(async {
+            let (state, seen) = after(
+                "open-mrp-access",
+                |act, ctx| deny(act, ctx, None),
+                |act, ctx| {
+                    act.dispatch(DeviceMsg::Connect, ctx);
+                    let asked = access(act);
+                    act.mrp_opened();
+                    // The second call changes nothing and sends nothing.
+                    act.mrp_opened();
+                    (asked, access(act), first_call_airplay(act))
+                },
+            )
+            .await;
+            assert_eq!(
+                (Access::tried(true), Access::allowed(true), Some(true)),
+                state
+            );
+            assert_eq!(vec![Seen::AccessDenied(false)], seen);
+        })
+        .await;
+    }
+
+    /// The lines at info level and above that the test thread logged since the last call, see
+    /// [`keep_logs`].
+    fn logged() -> Vec<(Level, String)> {
+        let mut lines = take_logs();
+        lines.retain(|(level, _)| *level <= Level::Info);
+        lines
+    }
+
+    /// After a connect that Companion won and whose MRP error is an access refusal, the log has
+    /// the warning of the refusal and no line of a connection without MRP. After a refused MRP
+    /// join, the line of the refusal is at info level.
+    #[tokio::test]
+    async fn a_refused_connect_logs_no_second_line_for_the_missing_mrp() {
+        keep_logs();
+        local(async {
+            let (lines, _) = after(
+                "access-log-lines",
+                |act, _| {
+                    connected_without_mrp(act, None);
+                    put(act, At::Connecting);
+                },
+                |act, ctx| {
+                    let name = act.cfg.name.clone();
+                    let e = access_denied();
+                    let link = |refused| Link::New {
+                        via: "last address",
+                        join: None,
+                        refused,
+                    };
+                    logged();
+                    // A connection without MRP, without a refusal.
+                    act.log_missing(link(false), Protocol::Mrp);
+                    let plain = logged();
+                    // The connect ends with the refusal, as in `connect_done`.
+                    let refused = act.access_refused(&e, false, ctx);
+                    act.log_missing(link(refused), Protocol::Mrp);
+                    let connect = logged();
+                    // A Remote asks, and the MRP join of the next connect is refused.
+                    act.access_denied = false;
+                    put(act, At::Connected);
+                    act.start_mrp_join();
+                    let (version, (_, used)) = (act.cfg_version, act.client_options());
+                    act.missing_running = true;
+                    logged();
+                    act.missing_done(try_failed(e), version, used, Instant::now(), ctx);
+                    (name, plain, connect, logged())
+                },
+            )
+            .await;
+            let (name, plain, connect, join) = lines;
+            let e = access_denied();
+            let features = lost_features(Protocol::Mrp);
+            assert_eq!(
+                vec![(Level::Warn, format!("[{name}] not connected: {features}"))],
+                plain
+            );
+            assert_eq!(vec![(Level::Warn, access_line(&name, &e, false))], connect);
+            assert_eq!(vec![(Level::Info, access_line(&name, &e, true))], join);
+        })
+        .await;
+    }
+
+    /// Companion cannot connect, and the MRP connect ends with an access refusal: the connect
+    /// is a failed connect. The device is marked, the next connect is planned, and the log has
+    /// the warning of the refusal and the line of the failed connect.
+    #[tokio::test]
+    async fn a_connect_without_companion_that_is_refused_is_a_failed_connect() {
+        keep_logs();
+        local(async {
+            let ends: [(&str, MakeEnd); 2] = [
+                ("kept", || {
+                    failed(ratv::Error::NoEndpoints, Some(access_denied()))
+                }),
+                ("own", || failed(access_denied(), None)),
+            ];
+            for (case, end) in ends {
+                let name = format!("connect-failed-access-{case}");
+                let (state, seen) = after(
+                    &name,
+                    |act, _| {
+                        connected_without_mrp(act, None);
+                        put(act, At::Connecting);
+                    },
+                    move |act, ctx| {
+                        // The connect starts.
+                        let (version, (_, used)) = (act.cfg_version, act.client_options());
+                        let end = end();
+                        let failure = match &end.result {
+                            Err(ConnectError::Failed(e)) => e.to_string(),
+                            _ => String::new(),
+                        };
+                        logged();
+                        act.connect_done(end, version, used, Instant::now(), ctx);
+                        let mut lines = logged();
+                        lines.retain(|(level, _)| *level == Level::Warn);
+                        let device = &act.cfg.name;
+                        let expected = vec![
+                            (Level::Warn, access_line(device, &access_denied(), false)),
+                            (Level::Warn, format!("[{device}] connect failed: {failure}")),
+                        ];
+                        let state = (
+                            access(act),
+                            act.status,
+                            act.timers.reconnect.is_some(),
+                            lines == expected,
+                        );
+                        // Stops the reconnect timer, so the test does no IO.
+                        act.stop_reconnect(ctx);
+                        act.close(ctx);
+                        (state, lines)
+                    },
+                )
+                .await;
+                let (state, lines) = state;
+                let disconnected = DeviceStatus::Disconnected;
+                assert_eq!(
+                    (Access::MARKED, disconnected, true, true),
+                    state,
+                    "{name}: {lines:?}"
+                );
+                assert_eq!(vec![true], access_marks(&seen), "{name}");
+            }
+        })
+        .await;
+    }
+
+    /// Only the AirPlay endpoint is known, and the first call ends with an access refusal: the
+    /// call after the search is left out, also when the search found only the AirPlay service.
+    /// The connect ends as not found, and its end marks the device.
+    #[tokio::test]
+    async fn a_refusal_with_only_the_airplay_endpoint_ends_as_not_found() {
+        local(async {
+            let (state, seen) = after(
+                "access-airplay-endpoint-only",
+                |act, _| {
+                    connected_without_mrp(act, None);
+                    act.endpoints = Some(Endpoints::new(None, both_endpoints().airplay));
+                    put(act, At::Connecting);
+                },
+                |act, ctx| {
+                    let plan = act.connect_plan();
+                    let airplay = Endpoints::new(None, both_endpoints().airplay);
+                    let calls = (plan.first_call(), plan.second_call(airplay, true));
+                    // The connect starts, and it ends as `connect_device` ends it without a
+                    // second call.
+                    let (version, (_, used)) = (act.cfg_version, act.client_options());
+                    let end = not_found(Some(access_denied()));
+                    act.connect_done(end, version, used, Instant::now(), ctx);
+                    let state = (calls, access(act), act.status);
+                    // Stops the reconnect timer, so the test does no IO.
+                    act.stop_reconnect(ctx);
+                    act.close(ctx);
+                    state
+                },
+            )
+            .await;
+            let airplay = Some(Endpoints::new(None, both_endpoints().airplay));
+            let disconnected = DeviceStatus::Disconnected;
+            assert_eq!(((airplay, None), Access::MARKED, disconnected), state);
+            assert_eq!(vec![true], access_marks(&seen));
+        })
+        .await;
+    }
+
+    /// The log lines of an access refusal: outside the MRP join, with the error and the lost
+    /// features, and in the join, after the warning of the failed join.
+    #[test]
+    fn an_access_line_names_the_setting() {
+        let e = access_denied();
+        let features = lost_features(Protocol::Mrp);
+        assert_eq!(
+            format!(
+                "[TV] MRP not connected, the Apple TV allows only people of its home: {e}. \
+                 {features}. Change \"Allow Access\" in its AirPlay settings. No more tries \
+                 until the next connect or until a Remote asks for the device"
+            ),
+            access_line("TV", &e, false)
+        );
+        assert_eq!(
+            "[TV] the Apple TV allows only people of its home. Change \"Allow Access\" in its \
+             AirPlay settings. No more tries until the next connect or until a Remote asks for \
+             the device",
+            access_line("TV", &e, true)
+        );
     }
 
     #[test]
