@@ -342,14 +342,12 @@ the newest stable release.
 
 ```shell
 docker run -d --name uc-intg-appletv --network host \
-  -e UC_INTEGRATION_WEBSOCKET_TOKEN='<token>' \
   -v uc-intg-appletv:/data henrikwidlund/uc-intg-appletv:latest
 ```
 
 - The configuration is in `/data`. Keep `UC_CONFIG_HOME` at `/data`.
-- `-e UC_INTEGRATION_WEBSOCKET_TOKEN='<token>'` sets the token that a Remote must send to connect.
-  Replace `<token>` with your own secret text.
-  Without the variable, the driver does not check who connects. See the note about the token in
+- `UC_INTEGRATION_WEBSOCKET_TOKEN` sets a token that a Remote must send to connect. Without the
+  variable, the driver does not check who connects. See the note about the token in
   [Run on a computer](#run-on-a-computer).
 - The WebSocket port is 9090. Set `UC_INTEGRATION_HTTP_PORT` to change it.
 - The image runs as user `65532`. A named volume works as it is. For a folder on the host, give
