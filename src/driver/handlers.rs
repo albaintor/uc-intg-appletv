@@ -289,10 +289,11 @@ mod tests {
     use crate::device::{
         DEVICE_STOPPED, DeviceMsg, MAX_WAITING, connecting_actor, local, waiting_commands,
     };
-    use crate::entities::media_player::{Action, SelectOp};
+    use crate::entities::media_player::{Action, MediaFeatures, SelectOp};
     use crate::entities::remote::RemoteRun;
     use crate::entities::{EntityKind, select};
     use crate::test_support::{AT_ONCE, TestDriver, WAIT_LIMIT, subscribe};
+    use ratv::mrp::{RepeatMode, ShuffleMode};
     use serde_json::{Value, json};
     use std::time::{Duration, Instant};
     use tokio::sync::mpsc;
@@ -313,14 +314,17 @@ mod tests {
     /// [`driver`], with a media player and a remote entity that have press-and-hold if
     /// `press_and_hold` is set.
     async fn driver_with(actor: DeviceAddr, press_and_hold: bool) -> (TestDriver, TestRemote) {
-        let (driver, _device, remote) = driver_and_device(actor, press_and_hold).await;
+        let (driver, _device, remote) =
+            driver_and_device(actor, press_and_hold, MediaFeatures::ALL).await;
         (driver, remote)
     }
 
-    /// [`driver_with`], and the device of the entities in the library.
+    /// [`driver_with`], with a media player that lists `features`, and the device of the
+    /// entities in the library.
     async fn driver_and_device(
         actor: DeviceAddr,
         press_and_hold: bool,
+        features: MediaFeatures,
     ) -> (TestDriver, DeviceHandle, TestRemote) {
         let driver = TestDriver::start().await;
         let cfg = device();
@@ -332,7 +336,7 @@ mod tests {
         let gate = ReleaseGate::new(&device);
         device
             .add_media_player(
-                media_player::entity(&cfg, press_and_hold, media_player::MediaFeatures::ALL),
+                media_player::entity(&cfg, press_and_hold, features),
                 MediaPlayerHandler {
                     actor: actor.clone(),
                     gate: gate.clone(),
@@ -829,6 +833,47 @@ mod tests {
         stop(driver, remote).await;
     }
 
+    /// A command for a feature that the media player does not list is answered OK and reaches
+    /// the actor, for example a volume command from an activity (ADR 0035). The handler and the
+    /// library do not filter a command by the feature list.
+    #[tokio::test]
+    async fn a_command_for_a_feature_that_is_not_listed_reaches_the_actor() {
+        let (tx, mut actor) = mpsc::unbounded_channel();
+        let features = MediaFeatures {
+            slider: false,
+            keys: false,
+            mute: false,
+            shuffle: false,
+            repeat: false,
+        };
+        let (driver, _device, mut remote) =
+            driver_and_device(DeviceAddr::new(tx), false, features).await;
+        for (cmd_id, params, action) in [
+            ("volume", json!({ "volume": 42 }), Action::Volume(42)),
+            ("volume_up", json!({}), Action::VolumeUp),
+            ("mute", json!({}), Action::Mute(true)),
+            (
+                "shuffle",
+                json!({ "shuffle": true }),
+                Action::Shuffle(ShuffleMode::Songs),
+            ),
+            (
+                "repeat",
+                json!({ "repeat": "ONE" }),
+                Action::Repeat(RepeatMode::One),
+            ),
+        ] {
+            let (answer, cmd) = tokio::join!(
+                command(&mut remote, EntityKind::MediaPlayer, cmd_id, params),
+                answer_next(&mut actor, Ok(()))
+            );
+            assert_eq!(200, answer["code"], "{cmd_id}: {answer}");
+            assert_eq!(RemoteRun::once(action), cmd.run, "{cmd_id}");
+        }
+        assert!(actor.try_recv().is_err());
+        stop(driver, remote).await;
+    }
+
     /// A command id of the Integration API that the Apple TV has no command for is answered OK
     /// and does not reach the actor: on the media player, and as a name of `send_cmd` and
     /// `send_cmd_sequence` of the remote. The name `stop_send` is answered OK there too. An
@@ -947,7 +992,8 @@ mod tests {
     #[tokio::test]
     async fn a_command_that_wakes_the_remote_is_not_held_by_the_library() {
         let (tx, mut actor) = mpsc::unbounded_channel();
-        let (driver, device, mut remote) = driver_and_device(DeviceAddr::new(tx), false).await;
+        let (driver, device, mut remote) =
+            driver_and_device(DeviceAddr::new(tx), false, MediaFeatures::ALL).await;
         subscribe(&mut remote, &[&id(EntityKind::MediaPlayer)]).await;
         let set = |connection| device.set_connection(connection);
         set(DeviceConnection::Connected).await.expect("connected");
