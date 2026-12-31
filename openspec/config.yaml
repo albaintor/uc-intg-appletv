@@ -99,8 +99,9 @@ rules:
 operations:
   apply:
     guidance:
-      - Run the verification lines of the project context before marking a task done; copy the
-        failure output exactly; do not summarize it.
+      - Run the checks for what a task changed before marking it done, and the verification lines
+        of the project context once before the pull request (AGENTS.md, Checks); copy the failure
+        output exactly; do not summarize it.
       - Ask before any contact with a real Apple TV or a real Remote (AGENTS.md, Ask First).
   archive:
     guidance:
