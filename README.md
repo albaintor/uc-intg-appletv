@@ -274,6 +274,8 @@ To build and run it from the source code:
 cargo run --release
 ```
 
+Ctrl-C stops the driver. On Linux and macOS, SIGTERM stops it too.
+
 After the driver starts, add it on the Remote:
 
 1. Web configurator: Integrations > Add new > Add new integration.
@@ -714,6 +716,16 @@ A release needs all of these:
   for it, at most 20 minutes. Without a passed run, no release is published and the Docker image
   gets no tag.
 
+When a job of a release fails:
+
+- If the CI run for the commit of the tag failed, run the failed CI run again first. A code fix
+  needs a new tag.
+- Then run the failed jobs of the workflow again. They use the files that the first run built.
+  GitHub keeps these files for three days (Build & Release) or one day (Docker). After that, run
+  the whole workflow again.
+- The GitHub release is a draft until all files are uploaded, so a failed run publishes no
+  release.
+
 `tools/release.sh [--dry-run] <version>` does these steps: it moves `[Unreleased]` in
 `CHANGELOG.md` to a section for the version, opens the editor, commits, adds the tag, and after a
 yes pushes `main` and the tag. `--dry-run` shows the change to `CHANGELOG.md` and changes no file.
@@ -747,6 +759,9 @@ with a date in another form.
 ### Development
 
 How the driver works: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+Non-trivial work is planned as an OpenSpec change before it is built, and durable decisions are
+ADRs: [docs/workflow.md](docs/workflow.md), [docs/adr/](docs/adr/README.md).
 
 Comments wrap at 100 columns. Stable rustfmt cannot do this, so `tools/fmt-comments.sh` formats
 the code and wraps the comments with nightly rustfmt of a fixed date. CI checks it. The pre-commit

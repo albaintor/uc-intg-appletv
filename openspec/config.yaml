@@ -93,12 +93,15 @@ rules:
       that fails without the fix.
     - List the remote-sim test for behavior that needs an Apple TV, and the `CHANGELOG.md` entry,
       as explicit checkboxes.
+    - Include the doc updates that the change needs as explicit checkboxes - the doc comments,
+      `README.md`, `docs/ARCHITECTURE.md` and `tools/remote-sim/README.md`.
 
 operations:
   apply:
     guidance:
       - Run the verification lines of the project context before marking a task done; copy the
         failure output exactly; do not summarize it.
+      - Ask before any contact with a real Apple TV or a real Remote (AGENTS.md, Ask First).
   archive:
     guidance:
       - Archive only after the implementing pull request has merged to `main`, and name the

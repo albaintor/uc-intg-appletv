@@ -4,7 +4,20 @@
 connects to it like a Remote and runs the checks. Run the commands from the root of the
 repository.
 
-It uses two pairings:
+Contents:
+
+- [Commands and options](#commands-and-options)
+- [Build and start](#build-and-start)
+- [AirPlay password](#airplay-password)
+- [Checks](#checks)
+- [Questions on the terminal](#questions-on-the-terminal)
+- [Siri checks](#siri-checks)
+- [Choose checks](#choose-checks)
+- [Stop a run with Ctrl-C or another signal](#stop-a-run-with-ctrl-c-or-another-signal)
+- [Results and log](#results-and-log)
+- [Checks of the tool](#checks-of-the-tool)
+
+The tool uses two pairings:
 
 - The driver pairing in `config.json`, or in the file of `--config <path>`. `pair-driver` makes
   this file: it runs the setup of the driver and asks for the PIN. An old file is kept as
@@ -774,8 +787,12 @@ The time of a step includes the time you need to answer.
 The results are saved to `test-results/remote-sim-results-<time>.md` in the root of the
 repository. If the file cannot be written, the tool prints the error.
 
-Without a signal, the exit code is 0 if no check failed, 1 if a check failed and 2 if the tool
-could not start the run.
+| Exit code | When |
+| --- | --- |
+| 0 | No check failed and no signal stopped the run. |
+| 1 | A check failed and no signal stopped the run. |
+| 2 | The tool could not start the run. |
+| 128 plus the signal number | A signal stopped or ended the run: 130 for Ctrl-C, 143 for SIGTERM, 129 for SIGHUP, 131 for SIGQUIT. See [Stop a run with Ctrl-C or another signal](#stop-a-run-with-ctrl-c-or-another-signal). |
 
 `RUST_LOG` is added to the driver log filter, and its values win, for example
 `RUST_LOG=ratv::mrp=trace`. The checks read debug lines of the driver, so a `RUST_LOG` must keep

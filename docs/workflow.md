@@ -121,7 +121,8 @@ and others — and without any: `openspec init --tools <tool> --scope project` (
 `npx @fission-ai/openspec@2.4.1`, as above) installs the skills for the tool you use
 (`openspec init --help` lists them): `/openspec-propose`, `/openspec-apply-change`,
 `/openspec-archive-change` and the `/openspec` router, which picks the skill for a request in plain
-words. The files in `.claude` and `.agents` are ignored; for a tool that writes to another
+words. A coding agent reads the rules of the repository in [AGENTS.md](../AGENTS.md); `CLAUDE.md`
+links to it. The files in `.claude` and `.agents` are ignored; for a tool that writes to another
 folder, add that folder to `.git/info/exclude`. See
 [openspec/README.md](../openspec/README.md), which also describes the
 [validation](../openspec/README.md#validation) a change has to pass and how the

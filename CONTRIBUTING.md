@@ -193,4 +193,6 @@ If CI fails, fix your changes or ask for help.
 
 Maintainers and community members review PRs. Community feedback is valued. At least one maintainer reviews every PR before merge.
 
+A review of Rust code uses the review checklist in [AGENTS.md](AGENTS.md#reviews).
+
 Be clear and explicit in your feedback. Be patient with people who do not understand your approach at first.

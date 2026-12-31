@@ -43,7 +43,8 @@ New here? Start with [docs/workflow.md](../docs/workflow.md).
 `--strict` turns warnings into failures. Two of them matter when writing a requirement: its
 description (the text between `### Requirement:` and its first scenario) is at most 500 characters,
 and every scenario has a WHEN or GIVEN step and a THEN step. CI validates the open changes and the
-living specs with `--strict`.
+living specs with `--strict`. It also validates the workflow schema
+(`schema validate spec-driven-with-adr`).
 
 ## Updating the workflow schema to a new OpenSpec release
 
@@ -72,6 +73,7 @@ the version:
 3. Check the community schema for changes to the `adr` step as well.
 4. Keep the local edit: ADRs live in `docs/adr/`, where the community schema writes `<repo>/adr/`.
    Keep the `LICENSE` file of the copy as well: it holds the license notices of both sources.
+   Keep the note at the top of the `README.md` of the copy.
 5. Change the version in every command: `python3 tools/openspec-version.py --set <new version>`.
    Regenerate your local skills with the new version as well.
 6. Check the result with the new version (each command with

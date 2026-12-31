@@ -31,8 +31,8 @@ context in [openspec/config.yaml](openspec/config.yaml) first. The durable decis
   driver.
 - Run the check commands in [README.md](README.md#development) (not its install lines) before you
   say that code work is ready.
-- Add a line under `## [Unreleased]` in `CHANGELOG.md` for a change that users notice: one short
-  line, in words that users of the Remote understand.
+- Add a line under `## [Unreleased]` in `CHANGELOG.md` for a change that users notice, in the
+  same commit: one short line, in words that users of the Remote understand.
 - Update the docs in the same commit when a change makes them wrong or adds something that
   belongs in them: the doc comments, `README.md`, `docs/ARCHITECTURE.md`,
   `tools/remote-sim/README.md` and each other doc that the change makes wrong (for example
@@ -63,9 +63,10 @@ context in [openspec/config.yaml](openspec/config.yaml) first. The durable decis
 - Breaking changes for users (`config.json`, backups, entity ids, simple command names). Describe
   them in the pull request and explain why they are needed
   ([CONTRIBUTING.md](CONTRIBUTING.md#breaking-changes)).
-- Any run against a real Apple TV or a real Remote (`tools/remote-sim`, `tools/manual_test.sh`).
-  A run changes the power and the playback of the Apple TV, and each pairing command adds a paired
-  device on it.
+- Any contact with a real Apple TV or a real Remote: a run of `tools/remote-sim` or
+  `tools/manual_test.sh`, a run of the driver against one, or any other connect, command or
+  pairing. A run changes the power and the playback of the Apple TV, and each pairing command adds
+  a paired device on it.
 
 ### Never
 
@@ -182,6 +183,7 @@ artifact.
 
 - Touch only what the request needs. Do not change nearby code, comments, or formatting.
 - Do not refactor code that works.
+- Report a problem that you find outside the request; do not fix it unless asked.
 - Never remove a comment unless what it says is resolved.
 - Remove imports, variables, or functions that **your** changes made unused. Mention other unused
   code in the pull request; do not delete it unless asked.
