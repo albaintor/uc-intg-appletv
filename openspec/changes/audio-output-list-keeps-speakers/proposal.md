@@ -13,6 +13,8 @@ minutes.
 - The AirPlay scan takes 5 s instead of 3 s, as in pyatv.
 - A speaker in the group of the Apple TV that is not in the list starts a scan, unless the last one
   ended less than 15 s ago.
+- The new ratv revision also finds speakers that publish only AirPlay `pi`, as speakers of other
+  makers do, and finds more speakers in one scan.
 
 ## Capabilities
 
@@ -34,6 +36,6 @@ None.
 - No tvOS version dependency.
 - Code: `src/device/discovery.rs`, `src/device/actor/mod.rs`, `src/device/actor/connect.rs`,
   `src/device/actor/playing.rs` and its tests, `docs/ARCHITECTURE.md`, `CHANGELOG.md`.
-- No work is needed in ratv or in the library. henrikwidlund/ratv#34 finds more speakers in one
-  scan; this change works without it.
+- ratv: the pin moves to the revision with henrikwidlund/ratv#34. No work is needed in the
+  library.
 - No new dependencies.

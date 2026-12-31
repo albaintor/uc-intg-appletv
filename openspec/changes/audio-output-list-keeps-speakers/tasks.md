@@ -6,6 +6,7 @@
 - [x] 1.2 In `src/device/actor/playing.rs`, `MissedOutputs` keeps a known speaker until it misses 3 scans in a row; the next scan comes after 15 s or at the next connect
 - [x] 1.3 In `src/device/actor/playing.rs`, a speaker in the group that is not in the list starts a scan, at least 15 s after the last one
 - [x] 1.4 Unit tests: `an_output_leaves_after_missed_scans_in_a_row`, `a_new_output_and_a_new_name_are_used_at_once`, `an_empty_scan_keeps_the_outputs_and_scans_again` and `a_new_speaker_in_the_group_makes_the_outputs_due`
+- [x] 1.5 In `Cargo.toml` and `tools/remote-sim/Cargo.toml`, pin the ratv revision with henrikwidlund/ratv#34
 
 ## 2. Records
 
