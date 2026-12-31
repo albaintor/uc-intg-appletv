@@ -7,7 +7,7 @@ You can contribute with issues and PRs. File an issue for a problem you find. Co
 
 Please follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
-Rules for changes and tests, for people and AI agents, are in [AGENTS.md](AGENTS.md).
+Rules for changes and tests, for people and AI agents, are in [AGENTS.md](AGENTS.md). The "Ask First" rule on device tests is for coding agents: you may test with your own Apple TV and Remote without asking.
 
 ## What is merged
 
