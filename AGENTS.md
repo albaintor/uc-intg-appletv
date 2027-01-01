@@ -23,7 +23,7 @@ These rules are for work with AI agents.
 ### Always
 
 - Keep changes small, focused, and traceable to a single feature, bug, or explicit request.
-- Match the style of the file you change.
+- Match the existing code style. The lints in `Cargo.toml` and `clippy.toml` must pass.
 - Keep performance high and allocations low. A change on a hot path keeps its allocation tests
   passing (the tests with `alloc_` in their name).
 - Use `ucr-integration` and `ratv` first
@@ -115,14 +115,18 @@ These rules are for work with AI agents. For a contributor, step 6 of the
   nothing new. A failure there starts one more fix round.
 - Build with the dev profile. Use a release build only when the result depends on it. Run the
   touched tests in one call per crate.
-- A change that only touches `.md` files needs no build or test run. It still needs
-  `python3 tools/openspec-version.py`, a change to `CHANGELOG.md` also
-  `tools/release.sh --check-notes`, and a change under `openspec/` the OpenSpec validate commands
-  ([docs/development.md](docs/development.md#development)).
-- A change that only touches comments in a `.rs` file still needs `tools/fmt-comments.sh --check`
-  (the wrap), `cargo clippy` and `cargo doc` (the lints and the links of doc comments), and
-  `cargo test` when the comment is in test code: `waits_use_the_wait_limit` checks the labels of
-  waits. A change to the header comment of a file also needs `tools/spdx-check.sh`.
+- A change that only touches comments or docs needs no build or test run, except for the checks
+  in this table. Run the checks of each row that applies. The commands are in
+  [docs/development.md](docs/development.md#development).
+
+  | The change touches | Run |
+  | --- | --- |
+  | A `.md` file | `python3 tools/openspec-version.py` |
+  | `CHANGELOG.md` | `tools/release.sh --check-notes` |
+  | A file under `openspec/` | The OpenSpec validate commands |
+  | A comment in a `.rs` file | `tools/fmt-comments.sh --check` (the wrap), `cargo clippy` and `cargo doc` (the lints and the links of doc comments) |
+  | A comment in test code | `cargo test`: `waits_use_the_wait_limit` checks the labels of waits |
+  | The header comment of a `.rs` file | `tools/spdx-check.sh` |
 - A git worktree uses the target folder of the main checkout (`CARGO_TARGET_DIR`).
 
 ---
