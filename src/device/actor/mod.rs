@@ -383,7 +383,7 @@ pub struct AppleTvActor {
     app_missing: bool,
     /// Start of the last read of the app list for such an app.
     missing_app_read: Option<Instant>,
-    /// End of the last AirPlay scan that found all known AirPlay devices.
+    /// End of the last AirPlay scan that found all known AirPlay devices. `None`: a scan is due.
     outputs_scanned: Option<Instant>,
     /// Known AirPlay devices that did not answer the last scans.
     missed_outputs: MissedOutputs,

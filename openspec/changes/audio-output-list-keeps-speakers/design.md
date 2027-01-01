@@ -48,13 +48,14 @@ motivation.
 - [A speaker that is gone stays for up to 2 more scans] → Selecting it does nothing on the Apple
   TV. It leaves after about 40 s while the Apple TV is connected.
 - [More mDNS queries on the network of the Remote] → At most 2 extra scans of 5 s for a speaker
-  that is gone.
+  that is gone. While scans fail and a speaker misses, one scan each 15 s until the connection
+  closes: a failed scan does not count as a miss.
 - [A speaker in the group never answers a scan, for example on another subnet] → Each change of the
-  group can start one scan, at least 15 s after the last one.
+  group can start one scan, at least 15 s after the last scan that found all known devices.
 - [Failure mode: the connection closes while a scan or the 15 s wait runs] → Both are canceled with
   the other timers of the connection, and the next connect scans.
-- [Failure mode: the network is not ready after the Remote wakes and nobody answers] → The list
-  stays, and the next scan comes after 15 s.
+- [Failure mode: the network is not ready after the Remote wakes, so nobody answers or the scan
+  fails] → The list stays. While a known speaker misses, the next scan comes after 15 s.
 
 Bounds: the count holds only known speakers and at most 2 missed scans for each. One scan and one
 15 s wait run at a time.

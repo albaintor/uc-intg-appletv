@@ -704,7 +704,9 @@ impl AppleTvActor {
     }
 
     /// The AirPlay group of the Apple TV changed. When it has a speaker that is not in the list of
-    /// AirPlay devices, find the devices again: the speaker may be new on the network.
+    /// AirPlay devices, find the devices again: the speaker may be new on the network. This scan
+    /// starts at least [`SCAN_RETRY`] after the end of the last scan that found all known AirPlay
+    /// devices.
     fn group_changed(&mut self, ctx: &mut Ctx<Self>) {
         let listed = |uid: &str| self.s.airplay_devices.iter().any(|(u, _)| u == uid);
         let new_speaker = self.s.grouped_uids().any(|uid| !listed(uid));
@@ -741,7 +743,12 @@ impl AppleTvActor {
                                 act.outputs_found(ctx, devices);
                             }
                             Ok(_) => {}
-                            Err(e) => warn!("[{}] AirPlay scan failed: {e}", act.cfg.name),
+                            Err(e) => {
+                                warn!("[{}] AirPlay scan failed: {e}", act.cfg.name);
+                                if act.generation == generation {
+                                    act.scan_failed(ctx);
+                                }
+                            }
                         }
                     },
                 ),
@@ -764,17 +771,31 @@ impl AppleTvActor {
                 self.cfg.name, self.missed_outputs
             );
             self.outputs_scanned = None;
-            let retry = ctx.run_later(SCAN_RETRY, |act, ctx| {
-                act.timers.scan_retry = None;
-                act.scan_outputs(ctx);
-            });
-            replace_handle(ctx, &mut self.timers.scan_retry, retry);
+            self.retry_scan(ctx);
         }
         let dirty = self.s.set_airplay_devices(devices);
         if !dirty.is_empty() {
             self.save_cache();
             self.emit(dirty);
         }
+    }
+
+    /// An AirPlay scan failed, for example because the network is not ready yet after the Remote
+    /// woke. The list stays. While a known device misses, the next scan comes after
+    /// [`SCAN_RETRY`].
+    fn scan_failed(&mut self, ctx: &mut Ctx<Self>) {
+        if !self.missed_outputs.is_empty() {
+            self.retry_scan(ctx);
+        }
+    }
+
+    /// Scan again after [`SCAN_RETRY`].
+    fn retry_scan(&mut self, ctx: &mut Ctx<Self>) {
+        let retry = ctx.run_later(SCAN_RETRY, |act, ctx| {
+            act.timers.scan_retry = None;
+            act.scan_outputs(ctx);
+        });
+        replace_handle(ctx, &mut self.timers.scan_retry, retry);
     }
 
     /// Store the fetched apps, see [`Self::set_apps`]. Returns the error, if the fetch failed.
@@ -973,6 +994,41 @@ mod tests {
                         act.outputs_found(ctx, Vec::new());
                         assert_eq!(outputs(&[]), act.s.airplay_devices);
                         assert!(act.outputs_scanned.is_some());
+                    },
+                ))
+                .await
+                .expect("send");
+        })
+        .await;
+    }
+
+    /// A failed scan keeps the list. While a known device misses, the next scan comes after
+    /// [`SCAN_RETRY`]; without a miss, the poll rule stays.
+    #[tokio::test]
+    async fn a_failed_scan_scans_again_while_an_output_misses() {
+        local(async {
+            let actor = idle_actor("outputs-failed-scan");
+            actor
+                .send(RunCtx(
+                    |act: &mut AppleTvActor, ctx: &mut Ctx<AppleTvActor>| {
+                        let known = outputs(&["A", "B"]);
+                        act.outputs_found(ctx, known.clone());
+                        act.scan_failed(ctx);
+                        assert!(act.timers.scan_retry.is_none(), "no miss");
+                        assert!(act.outputs_scanned.is_some());
+
+                        act.outputs_found(ctx, outputs(&["A"]));
+                        // A scan start cancels the retry.
+                        let retry = act.timers.scan_retry.take().expect("retry");
+                        ctx.cancel(retry);
+                        act.scan_failed(ctx);
+                        assert!(act.timers.scan_retry.is_some(), "B misses");
+                        assert!(poll_due(act.outputs_scanned));
+                        assert_eq!(known, act.s.airplay_devices);
+
+                        // The failed scan does not count as a miss: B missed 2 scans.
+                        act.outputs_found(ctx, outputs(&["A"]));
+                        assert_eq!(known, act.s.airplay_devices);
                     },
                 ))
                 .await

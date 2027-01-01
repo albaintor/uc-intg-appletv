@@ -9,10 +9,10 @@ minutes.
 ## What Changes
 
 - A known speaker stays in the list until it misses 3 scans in a row. Until then, the next scan
-  comes after 15 s, or at the next connect.
+  comes after 15 s, also after a failed scan, or at the next connect. A failed scan is no miss.
 - The AirPlay scan takes 5 s instead of 3 s, as in pyatv.
-- A speaker in the group of the Apple TV that is not in the list starts a scan, unless the last one
-  ended less than 15 s ago.
+- A speaker in the group of the Apple TV that is not in the list starts a scan, unless the last scan
+  that found all known devices ended less than 15 s ago.
 - The new ratv revision also finds speakers that publish only AirPlay `pi`, as speakers of other
   makers do, and finds more speakers in one scan.
 

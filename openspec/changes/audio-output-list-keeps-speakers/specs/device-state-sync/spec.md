@@ -17,8 +17,8 @@ failed scan SHALL be logged as `[<name>] AirPlay scan failed: <error>`.
 
 ### Requirement: A speaker that misses a scan stays in the list
 A known AirPlay device that does not answer a scan SHALL stay in the audio output list until it
-misses 3 scans in a row. While a known device misses, the next scan SHALL come 15 s after the last
-one, or at the next connect.
+misses 3 scans in a row. A failed scan SHALL NOT count as a miss. While a known device misses, the
+next scan SHALL come 15 s after the last one, also after a failed scan, or at the next connect.
 
 #### Scenario: One lost answer
 - **GIVEN** the speaker `Kitchen` is in the audio output list
@@ -32,8 +32,8 @@ one, or at the next connect.
 
 ### Requirement: A new speaker in the group starts a scan
 When the group of the Apple TV gets a speaker that is not known from a scan, the driver SHALL scan
-again, unless the last scan ended less than 15 s ago. A group with known speakers only SHALL NOT
-start a scan.
+again, unless the last scan that found all known devices ended less than 15 s ago. A group with
+known speakers only SHALL NOT start a scan.
 
 #### Scenario: A new speaker is chosen on the TV
 - **GIVEN** the last scan was 1 minute ago, and the speaker `Office` was plugged in after it
