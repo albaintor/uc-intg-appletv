@@ -67,6 +67,8 @@ rules:
     - Name every new dependency with its license and the feature flag that turns it on, if any.
     - Say whether the change needs work in ratv or in ucr-integration, and link the issue or pull
       request there.
+    - Say whether the change alters `config.json`, backups, entity ids or simple command names
+      (AGENTS.md, "Ask First").
   design:
     - Open with a Current State Analysis (CSA) measured against a named commit — concrete counts
       and `file:line` references for what exists today, not estimates.
@@ -80,7 +82,8 @@ rules:
       Apple TV, or a step on the Remote) and the feature flags it is built with.
   specs:
     - Requirements describe behavior a Remote user can observe (entity states and attributes,
-      setup pages, timings, log output); no file paths or internal names.
+      setup pages, timings, log output); no file paths or internal names. Specs of the build, CI
+      and test tools may name commands, options, files, CI job names and test names.
     - For an internal refactor with no observable behavior, scenarios may assert a
       developer-observable outcome. Keep them short.
     - Add new behavior as its own ADDED requirement instead of lengthening a MODIFIED one, so it
@@ -91,18 +94,25 @@ rules:
       phases.
     - Every phase that adds or changes Rust code lists its unit tests; a bug fix lists a test
       that fails without the fix.
-    - List the remote-sim test for behavior that needs an Apple TV, and the `CHANGELOG.md` entry,
-      as explicit checkboxes.
+    - A phase that changes code on a hot path lists its allocation test (a test with `alloc_` in
+      its name).
+    - List the remote-sim test for behavior that needs an Apple TV, and the `CHANGELOG.md` entry
+      when users notice the change, as explicit checkboxes.
     - Include the doc updates that the change needs as explicit checkboxes - the doc comments,
       `README.md`, `docs/ARCHITECTURE.md` and `tools/remote-sim/README.md`.
+    - Put the device tests last, after all code work - first tools/remote-sim, then the real
+      Remote only for what nothing else can prove.
 
 operations:
   apply:
     guidance:
       - Run the checks for what a task changed before marking it done, and the verification lines
-        of the project context once before the pull request (AGENTS.md, Checks); copy the failure
-        output exactly; do not summarize it.
-      - Ask before any contact with a real Apple TV or a real Remote (AGENTS.md, Ask First).
+        of the project context once before the pull request (AGENTS.md, "Checks"); copy the
+        failure output exactly; do not summarize it.
+      - Ask before any contact with a real Apple TV or a real Remote (AGENTS.md, "Ask First").
+        Never run a step that the "Never" section of AGENTS.md forbids, for example a step that
+        can lock the Apple TV without `--siri-hold`. Check the results of a device run before you
+        mark its task done.
   archive:
     guidance:
       - Archive only after the implementing pull request has merged to `main`, and name the
