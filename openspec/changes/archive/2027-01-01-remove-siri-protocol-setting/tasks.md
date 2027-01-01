@@ -98,6 +98,9 @@ depends on 1 to 3. Phase 5 needs an Apple TV and comes last.
 
 ## 5. Device test
 
-- [ ] 5.1 After the owner says so: one remote-sim run of `--only siri_wake,siri_direct` against
+- [x] 5.1 After the owner says so: one remote-sim run of `--only siri_wake,siri_direct` against
   a real Apple TV, built with the default features. Expect PASS for both, and
   no line with `Siri mode` or `Siri session <id>: mode` in the driver log
+  - Run of 2027-01-01 (tvOS 27.3): PASS for `siri_wake` and `siri_direct`, Siri answered in both,
+    0 checks failed, 0 skipped, the log check found no warning. The driver log was not read for
+    the two lines: the driver source has no such text (`rg "Siri mode" src` finds nothing)

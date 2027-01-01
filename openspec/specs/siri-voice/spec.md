@@ -7,22 +7,6 @@ assistant entity, how the audio reaches Siri, the limits of a session, and the e
 
 ## Requirements
 
-### Requirement: Voice assistant entity
-Each Apple TV SHALL have one voice assistant entity with no features and the audio format PCM,
-signed 16 bit, mono, 16 kHz. The entity SHALL be `UNAVAILABLE` while the device is not available
-(see `remote-presence`), `ON` while the protocol that the Siri mode needs is connected or MRP joins
-in the mode MRP only, and `OFF` while connected without it. Siri off in the Apple TV settings SHALL
-NOT change the state.
-
-#### Scenario: Connected with Companion in Auto mode
-- **WHEN** an Apple TV with the Siri mode Auto is connected over Companion
-- **THEN** its voice assistant entity is `ON`
-
-#### Scenario: MRP mode without MRP
-- **WHEN** an Apple TV with the Siri mode MRP only is connected over Companion and MRP did not
-  connect
-- **THEN** its voice assistant entity is `OFF`
-
 ### Requirement: Only Siri audio is accepted
 A voice session with an audio format other than PCM, signed 16 bit, mono, 16 kHz SHALL end with the
 error code `INVALID_AUDIO` before Siri starts. Its text SHALL start with
@@ -123,50 +107,14 @@ session runs SHALL be answered with code 503.
 
 ### Requirement: A session needs a connection
 A voice session SHALL start a connect when the Apple TV is not connected, and Siri SHALL start when
-the connect has ended. When no connect runs and the protocol that the Siri mode needs is not
-connected, the session SHALL end at once with the code `SERVICE_UNAVAILABLE`. It SHALL also end
-with this code when that protocol is not connected after the connect. A pairing that is not valid
-SHALL give its error text (see `command-execution`).
+the connect has ended. When no connect runs and neither Companion nor MRP is connected, the
+session SHALL end at once with the code `SERVICE_UNAVAILABLE`. It SHALL also end with this code
+when neither of them is connected after the connect. A pairing that is not valid SHALL give its
+error text (see `command-execution`).
 
 #### Scenario: The voice button while the Remote is in standby
 - **WHEN** the user presses the voice button and the Remote leaves standby
 - **THEN** the driver connects and starts Siri when the connect has ended
-
-### Requirement: A session without its protocol has fixed texts
-When no connect runs and the protocol of the Siri mode is missing, the text SHALL be
-`Siri needs MRP (Siri mode: MRP only)` or `Siri needs Companion or MRP`. After a connect without MRP
-in the mode MRP only, it SHALL be `MRP is not connected`. After a pairing error, the text SHALL be
-the pairing text (see `command-execution`). When the connect that the session waits for fails, the
-text SHALL be that of a missing connection, and the log SHALL warn `[<name>] Siri failed: <error>`.
-
-#### Scenario: MRP only without MRP
-- **WHEN** a session starts for an Apple TV in the Siri mode MRP only that is connected without MRP
-  and no connect runs
-- **THEN** the session ends with `SERVICE_UNAVAILABLE` and the text
-  `Siri needs MRP (Siri mode: MRP only)`
-
-#### Scenario: Auto without a protocol
-- **WHEN** a session starts for an Apple TV in the Siri mode Auto that has a connection without
-  Companion and without MRP, and no connect runs
-- **THEN** the session ends with `SERVICE_UNAVAILABLE` and the text `Siri needs Companion or MRP`
-
-#### Scenario: No connection
-- **WHEN** a session starts while a pairing error keeps a connect from starting, or the connect
-  that the session waits for fails
-- **THEN** the session ends with `SERVICE_UNAVAILABLE` and the pairing text after a pairing error
-  (see `command-execution`), else the text of a missing connection
-- **AND** when the connect failed, the log has the warning `[<name>] Siri failed: <error>`
-
-### Requirement: Siri mode
-Each Apple TV SHALL have the Siri mode Auto or MRP only, shown in the setup as
-`Siri protocol (change only to find errors)`, Auto by default. Auto SHALL start Siri over Companion,
-as the iPhone remote does, and over MRP only when Companion is not connected. MRP only SHALL use MRP
-and wait for the MRP connect, at most 10 s. Auto SHALL wait for the MRP join as a command does (see
-`device-connection`).
-
-#### Scenario: Auto with Companion
-- **WHEN** a session starts for an Apple TV in the Siri mode Auto that is connected over Companion
-- **THEN** Siri starts over Companion
 
 ### Requirement: Error texts of a session
 A session SHALL end with `SERVICE_UNAVAILABLE` when Siri is off on the Apple TV, when the Apple TV
@@ -427,3 +375,52 @@ the text `Apple TV did not wake up in time for Siri`, before the library ends it
 - **THEN** the session ends with `SERVICE_UNAVAILABLE` and the text
   `Apple TV did not wake up in time for Siri`
 - **AND** the Remote receives no error with the code `TIMEOUT` for the session
+
+### Requirement: State of the voice assistant entity
+Each Apple TV SHALL have one voice assistant entity with no features and the audio format PCM,
+signed 16 bit, mono, 16 kHz. The entity SHALL be `UNAVAILABLE` while the device is not available
+(see `remote-presence`), `ON` while Companion or MRP is connected, and `OFF` while connected with
+neither of them. Siri off in the Apple TV settings SHALL NOT change the state.
+
+#### Scenario: Connected with Companion
+- **WHEN** an Apple TV is connected over Companion
+- **THEN** its voice assistant entity is `ON`
+
+#### Scenario: Connected with MRP only
+- **WHEN** an Apple TV is connected over MRP and Companion did not connect
+- **THEN** its voice assistant entity is `ON`
+
+#### Scenario: Connected without a protocol
+- **WHEN** an Apple TV has a connection without Companion and without MRP
+- **THEN** its voice assistant entity is `OFF`
+
+### Requirement: A session without a protocol has fixed texts
+When no connect runs and neither Companion nor MRP is connected, the text SHALL be
+`Siri needs Companion or MRP`. After a pairing error, the text SHALL be the pairing text (see
+`command-execution`). When the connect that the session waits for fails, the text SHALL be that
+of a missing connection, and the log SHALL warn `[<name>] Siri failed: <error>`.
+
+#### Scenario: No protocol
+- **WHEN** a session starts for an Apple TV that has a connection without Companion and without
+  MRP, and no connect runs
+- **THEN** the session ends with `SERVICE_UNAVAILABLE` and the text `Siri needs Companion or MRP`
+
+#### Scenario: No connection
+- **WHEN** a session starts while a pairing error keeps a connect from starting, or the connect
+  that the session waits for fails
+- **THEN** the session ends with `SERVICE_UNAVAILABLE` and the pairing text after a pairing error
+  (see `command-execution`), else the text of a missing connection
+- **AND** when the connect failed, the log has the warning `[<name>] Siri failed: <error>`
+
+### Requirement: Siri starts over Companion
+Siri SHALL start over Companion, as the iPhone remote does, and over MRP only when Companion is
+not connected. A Siri start SHALL wait for the MRP join as a command does (see
+`device-connection`). The setup SHALL have no option for the protocol of Siri.
+
+#### Scenario: With Companion
+- **WHEN** a session starts for an Apple TV that is connected over Companion
+- **THEN** Siri starts over Companion
+
+#### Scenario: Without Companion
+- **WHEN** a session starts for an Apple TV that is connected over MRP and not over Companion
+- **THEN** Siri starts over MRP

@@ -16,7 +16,7 @@ Confirming the page SHALL change nothing. The log level SHALL NOT be part of the
 
 #### Scenario: A backup
 - **WHEN** the user chooses the backup in the menu and confirms the page
-- **THEN** the page showed the devices with their `id`, `key`, `credentials` and `siri_mode`, and the configured devices are unchanged
+- **THEN** the page showed the devices with their `id`, `key` and `credentials`, and the configured devices are unchanged
 
 #### Scenario: A device with an AirPlay password
 - **WHEN** the user opens the backup page and a device has a stored AirPlay password
