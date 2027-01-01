@@ -1516,3 +1516,60 @@ Remote something new. The position pre-filter does this (`PositionFilter::apply`
   the missed changes). After its wake the Remote can show that old pair as the current position.
   So the link forgets the sent pair at each wake (`Wanted::woken`) and at each `Connected`
   (`PositionFilter::forget_pair`): the next pair of the actor then reaches the Remotes.
+
+## Limits
+
+The size and count limits of the driver, each under the file of its constant (below `src/`). The
+table does not list each timeout.
+
+| Constant                    | Value       | What it limits                                       |
+|-----------------------------|-------------|------------------------------------------------------|
+| `device/actor/mod.rs`       |             |                                                      |
+| `MAX_WAITING_CMDS`          | 8           | Commands that wait for the connect or a command      |
+| `COMMAND_MAX_WAIT`          | 10 s        | Longest wait of such a command                       |
+| `MAX_MESSAGES_IN_A_ROW`     | 256         | Messages that the actor handles in a row             |
+| `MAX_COMMAND_TIMEOUTS`      | 3 in 60 s   | Command timeouts before the connection is made again |
+| `device/actor/siri.rs`      |             |                                                      |
+| `SIRI_QUEUE`                | 256         | Audio chunks that wait for Siri                      |
+| `device/state.rs`           |             |                                                      |
+| `ItemArtwork::KEEP`         | 32          | Item keys with a remembered image                    |
+| `MAX_COMBOS`                | 64          | Audio output entries made from whole group sizes     |
+| `MAX_GROUP`                 | 4           | Devices besides the Apple TV in such an entry        |
+| `device/actor/app_icons.rs` |             |                                                      |
+| `MAX_WALK`                  | 256         | Icon requests of one walk over the app list          |
+| `MAX_FAILURES`              | 3           | Failed icon walks in a row                           |
+| `entities/remote.rs`        |             |                                                      |
+| `MAX_REPEAT`                | 20          | Repeat count of a command                            |
+| `MAX_PRESSES`               | 200         | Presses of a command sequence                        |
+| `MAX_DELAY`                 | 5 s         | Pause between commands                               |
+| `config_store.rs`           |             |                                                      |
+| `TEXT_CHARS`                | 255 chars   | Name, identifier or AirPlay password of a device     |
+| `BAD_KEEP`                  | 3           | Moved `config.json` files that are kept              |
+| `main.rs`                   |             |                                                      |
+| `ARTWORK_CACHE_MB`          | 16 MB       | Image cache on disk (`UC_ARTWORK_CACHE_SIZE_MB`)     |
+| `logging.rs`                |             |                                                      |
+| `REMOTE_TEXT_CHARS`         | 100 chars   | Text of a Remote in a log line or an error answer    |
+| `ERROR_TEXT_CHARS`          | 300 chars   | Text of an error answer                              |
+| `panics.rs`                 |             |                                                      |
+| `RESTARTS`                  | 3 in 10 min | Restarts of a device after a panic                   |
+| `setup/mod.rs`              |             |                                                      |
+| `MAX_WRONG_PINS`            | 3           | Wrong PINs or AirPlay passwords of one setup         |
+
+These channels have no size limit:
+
+- Messages to a device actor (`DeviceAddr` in `device/mod.rs`): the actor handles each message
+  when it comes, without a wait. Commands that must wait are counted in the actor
+  (`MAX_WAITING_CMDS`).
+- Device events (`EventSink` in `device/mod.rs`): the actor sends an event only for a change, and
+  the link of the device reads them in its loop.
+- Changed configurations (`EventSink` in `device/mod.rs`): sent only when a device finds new
+  values on the network.
+- Siri events (`VoiceStart` in `device/mod.rs`): a session sends at most one `Ready` and one
+  `End`.
+- Panics of actors and links (`PanicReport` in `panics.rs`): one entry per panic. After `RESTARTS`
+  restarts in `RESTART_WINDOW`, the next panic leaves the device without an actor.
+- Cache file jobs (`FileStore` in `config_store.rs`): a save is queued when the app list or the
+  audio output list changed. A delete is queued for a removed device and for a device that
+  reached the restart limit. A flush is queued at each cache read and when the driver stops.
+- Setup requests (`host` in `driver/host.rs`): a setup sends a few requests, and the library runs
+  one setup at a time.
