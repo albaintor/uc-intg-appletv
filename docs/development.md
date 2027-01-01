@@ -13,7 +13,7 @@ Contents:
 
 ## Build
 
-Needs Rust 1.100 or later. `rust-toolchain.toml` pins the version for builds and checks. Install
+Needs Rust 1.101 or later. `rust-toolchain.toml` pins the version for builds and checks. Install
 it with `rustup toolchain install`.
 
 ```shell
