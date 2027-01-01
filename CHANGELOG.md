@@ -70,6 +70,7 @@ their notes only on GitHub.
 
 ### Fixed
 
+- AirPlay speakers and TVs of other makers show up in the audio output list.
 - A log at the level trace no longer holds the full messages between the Remote and the driver,
   with the PIN and the backup data in them.
 - Shuffle and repeat show no error on the Remote when the app or the item that plays does not
