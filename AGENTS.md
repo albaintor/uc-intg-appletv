@@ -11,6 +11,8 @@ context in [openspec/config.yaml](openspec/config.yaml) first. The durable decis
 
 ### Working with the user
 
+These rules are for work with AI agents.
+
 - Do only what was asked; questions get answers, not edits. Be brief. Say so when you think the
   user is wrong.
 - Commit, push or open a pull request only when asked.
@@ -21,7 +23,7 @@ context in [openspec/config.yaml](openspec/config.yaml) first. The durable decis
 ### Always
 
 - Keep changes small, focused, and traceable to a single feature, bug, or explicit request.
-- Match the style of the file you change.
+- Match the existing code style. The lints in `Cargo.toml` and `clippy.toml` must pass.
 - Keep performance high and allocations low. A change on a hot path keeps its allocation tests
   passing (the tests with `alloc_` in their name).
 - Use `ucr-integration` and `ratv` first
@@ -29,15 +31,15 @@ context in [openspec/config.yaml](openspec/config.yaml) first. The durable decis
   [ADR 0004](docs/adr/0004-ratv-stays-a-generic-apple-tv-library.md)); a change that belongs in a
   library is reported, not built in the driver, unless the user asks for a workaround in the
   driver.
-- Run the check commands in [README.md](README.md#development) (not its install lines) before you
-  say that code work is ready.
-- Add a line under `## [Unreleased]` in `CHANGELOG.md` for a change that users notice: one short
-  line, in words that users of the Remote understand.
+- Run the check commands in [docs/development.md](docs/development.md#development) (not its
+  install lines) before you say that code work is ready.
+- Add a line under `## [Unreleased]` in `CHANGELOG.md` for a change that users notice, in the
+  same commit: one short line, in words that users of the Remote understand.
 - Update the docs in the same commit when a change makes them wrong or adds something that
-  belongs in them: the doc comments, `README.md`, `docs/ARCHITECTURE.md`,
-  `tools/remote-sim/README.md` and each other doc that the change makes wrong (for example
-  `CONTRIBUTING.md` when a check changes). ADRs, OpenSpec changes and `openspec/specs/` have
-  their own rules ([docs/workflow.md](docs/workflow.md)).
+  belongs in them: the doc comments, `README.md`, `docs/ARCHITECTURE.md`, `docs/development.md`,
+  `docs/device-notes.md`, `tools/remote-sim/README.md` and each other doc that the change makes
+  wrong (for example `CONTRIBUTING.md` when a check changes). ADRs, OpenSpec changes and
+  `openspec/specs/` have their own rules ([docs/workflow.md](docs/workflow.md)).
 - Follow
   [ADR 0019](docs/adr/0019-a-fix-for-an-unseen-apple-tv-case-waits-for-device-evidence.md) for a
   fix for an Apple TV or tvOS case.
@@ -63,15 +65,18 @@ context in [openspec/config.yaml](openspec/config.yaml) first. The durable decis
 - Breaking changes for users (`config.json`, backups, entity ids, simple command names). Describe
   them in the pull request and explain why they are needed
   ([CONTRIBUTING.md](CONTRIBUTING.md#breaking-changes)).
-- Any run against a real Apple TV or a real Remote (`tools/remote-sim`, `tools/manual_test.sh`).
-  A run changes the power and the playback of the Apple TV, and each pairing command adds a paired
-  device on it.
+- Any contact with a real Apple TV or a real Remote: a run of `tools/remote-sim` or
+  `tools/manual_test.sh`, a run of the driver against one, or any other connect, command or
+  pairing. A run changes the power and the playback of the Apple TV, and each pairing command adds
+  a paired device on it.
 
 ### Never
 
 - Introduce dependencies with licenses that `deny.toml` does not allow.
-- Run a step that can lock the Apple TV without its opt-in option
-  ([`--siri-hold`](tools/remote-sim/README.md#siri-checks)).
+- Run a step that can lock the Apple TV without its opt-in option:
+  [`--siri-hold`](tools/remote-sim/README.md#siri-checks) can leave the Apple TV blocked, and
+  [`--wrong-password`](tools/remote-sim/README.md#airplay-password) sends wrong AirPlay
+  passwords, which can lock the password check of the Apple TV.
 - Put IP addresses, device names or other details of a test setup into tracked files.
 - Enable the `sensitive-logs` feature in a build that is released (release archive, Docker image),
   or share a log made with it.
@@ -106,18 +111,22 @@ These rules are for work with AI agents. For a contributor, step 6 of the
 
 - Do not run cargo build, test or clippy while code is still being edited. During review rounds,
   run only the checks for what changed. Run the full check set
-  ([README.md](README.md#development)) once, after a full review finds nothing new. A failure
-  there starts one more fix round.
+  ([docs/development.md](docs/development.md#development)) once, after a full review finds
+  nothing new. A failure there starts one more fix round.
 - Build with the dev profile. Use a release build only when the result depends on it. Run the
   touched tests in one call per crate.
-- A change that only touches `.md` files needs no build or test run. It still needs
-  `python3 tools/openspec-version.py`, a change to `CHANGELOG.md` also
-  `tools/release.sh --check-notes`, and a change under `openspec/` the OpenSpec validate commands
-  ([README.md](README.md#development)).
-- A change that only touches comments in a `.rs` file still needs `tools/fmt-comments.sh --check`
-  (the wrap), `cargo clippy` and `cargo doc` (the lints and the links of doc comments), and
-  `cargo test` when the comment is in test code: `waits_use_the_wait_limit` checks the labels of
-  waits. A change to the header comment of a file also needs `tools/spdx-check.sh`.
+- A change that only touches comments or docs needs no build or test run, except for the checks
+  in this table. Run the checks of each row that applies. The commands are in
+  [docs/development.md](docs/development.md#development).
+
+  | The change touches | Run |
+  | --- | --- |
+  | A `.md` file | `python3 tools/openspec-version.py` |
+  | `CHANGELOG.md` | `tools/release.sh --check-notes` |
+  | A file under `openspec/` | The OpenSpec validate commands |
+  | A comment in a `.rs` file | `tools/fmt-comments.sh --check` (the wrap), `cargo clippy` and `cargo doc` (the lints and the links of doc comments) |
+  | A comment in test code | `cargo test`: `waits_use_the_wait_limit` checks the labels of waits |
+  | The header comment of a `.rs` file | `tools/spdx-check.sh` |
 - A git worktree uses the target folder of the main checkout (`CARGO_TARGET_DIR`).
 
 ---
@@ -128,8 +137,8 @@ These rules are for work with AI agents. For a contributor, step 6 of the
   not production code: they get no edge-case hardening and no review rounds of their own. A review
   of a change to them checks that they still test the driver behavior and that their device safety
   guards still hold, for example that a step that can lock the Apple TV runs only with its opt-in
-  option (`--siri-hold` in tools/remote-sim/README.md). Tests and fake devices are reviewed like
-  driver code.
+  option (`--siri-hold` and `--wrong-password` in tools/remote-sim/README.md). Tests and fake
+  devices are reviewed like driver code.
 - A new or changed device test script sends each action itself when a command can do it, and logs
   each command with its time. A person acts only where no command can do it, and only on a cue from
   the script, because a person cannot time an action to the second.
@@ -182,6 +191,7 @@ artifact.
 
 - Touch only what the request needs. Do not change nearby code, comments, or formatting.
 - Do not refactor code that works.
+- Report a problem that you find outside the request; do not fix it unless asked.
 - Never remove a comment unless what it says is resolved.
 - Remove imports, variables, or functions that **your** changes made unused. Mention other unused
   code in the pull request; do not delete it unless asked.

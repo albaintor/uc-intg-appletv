@@ -46,17 +46,6 @@ one of these checks SHALL make the whole file unreadable.
 - **WHEN** `config.json` has a device whose key does not belong to its identifier
 - **THEN** the file is not used and is moved aside
 
-### Requirement: Other bad values of a device are replaced
-When the driver reads a device, a name that is missing, not a text, longer than 255 characters
-or not on one line SHALL be replaced by the identifier, and such a known identifier SHALL be
-dropped. Any other value that cannot be used SHALL take its default: no address, no manual
-address, the volume option on, the Siri mode Auto. A manual address without an address SHALL be
-turned off.
-
-#### Scenario: A Siri mode of a newer version
-- **WHEN** a device in `config.json` has the Siri mode `fast`, which this version does not know
-- **THEN** the device loads with the Siri mode Auto and the log warns `[<name>] stored values that cannot be used were replaced or dropped: siri_mode`
-
 ### Requirement: Replaced values are logged by field name
 The driver SHALL log
 `[<name>] stored values that cannot be used were replaced or dropped: <fields>`, with the names of
@@ -272,3 +261,27 @@ its AirPlay password.
 #### Scenario: A new address is found
 - **WHEN** a connect finds a new address for a device with a stored AirPlay password
 - **THEN** `config.json` has the new address and the same password
+
+### Requirement: Other values that cannot be used take their default
+When the driver reads a device, a name that is missing, not a text, longer than 255 characters
+or not on one line SHALL be replaced by the identifier, and such a known identifier SHALL be
+dropped. Any other value that cannot be used SHALL take its default: no address, no manual
+address, the volume option on. A manual address without an address SHALL be turned off.
+
+#### Scenario: A volume option that is not a boolean
+- **WHEN** a device in `config.json` has the volume option `global_volume` with a text as value
+- **THEN** the device loads with the volume option on and the log warns `[<name>] stored values that cannot be used were replaced or dropped: global_volume`
+
+### Requirement: A stored Siri value of an earlier version is dropped
+A device in `config.json` or in a backup can have the value `siri_mode` of an earlier version.
+When the driver reads such a device, it SHALL drop the value, whatever it is, and SHALL NOT warn
+about it. The next write of `config.json` SHALL have no `siri_mode`.
+
+#### Scenario: A config.json of an earlier version
+- **WHEN** a device in `config.json` has `siri_mode` with the value `mrp`
+- **THEN** the device loads, the log has no warning for it, and the next write of `config.json`
+  has no `siri_mode` for the device
+
+#### Scenario: A backup of an earlier version
+- **WHEN** the user restores a backup in which a device has `siri_mode`
+- **THEN** the device is restored, and the stored device has no `siri_mode`

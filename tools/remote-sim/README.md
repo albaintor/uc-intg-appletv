@@ -4,7 +4,24 @@
 connects to it like a Remote and runs the checks. Run the commands from the root of the
 repository.
 
-It uses two pairings:
+Contents:
+
+- [Pairings](#pairings)
+- [What the tool changes on the Apple TV](#what-the-tool-changes-on-the-apple-tv)
+- [Commands and options](#commands-and-options)
+- [Build and start](#build-and-start)
+- [AirPlay password](#airplay-password)
+- [Checks](#checks)
+- [Questions on the terminal](#questions-on-the-terminal)
+- [Siri checks](#siri-checks)
+- [Choose checks](#choose-checks)
+- [Stop a run with Ctrl-C or another signal](#stop-a-run-with-ctrl-c-or-another-signal)
+- [Results and log](#results-and-log)
+- [Checks of the tool](#checks-of-the-tool)
+
+## Pairings
+
+The tool uses two pairings:
 
 - The driver pairing in `config.json`, or in the file of `--config <path>`. `pair-driver` makes
   this file: it runs the setup of the driver and asks for the PIN. An old file is kept as
@@ -17,11 +34,12 @@ Each pairing command adds a paired device on the Apple TV. A run uses the same `
 `--credentials` as the pairing commands.
 
 ```shell
-cargo run --manifest-path tools/remote-sim/Cargo.toml -- pair-driver 192.168.1.20
-cargo run --manifest-path tools/remote-sim/Cargo.toml -- pair 192.168.1.20
-cargo run --manifest-path tools/remote-sim/Cargo.toml -- 192.168.1.20
-cargo run --manifest-path tools/remote-sim/Cargo.toml -- 192.168.1.20 --port 19191
-cargo run --manifest-path tools/remote-sim/Cargo.toml -- pin-retry 192.168.1.20
+cargo run --manifest-path tools/remote-sim/Cargo.toml -- pair-driver 192.168.1.20 # Makes the driver pairing. Asks for the PIN
+cargo run --manifest-path tools/remote-sim/Cargo.toml -- pair 192.168.1.20 # Makes the pairing of the second connection. Asks for the PIN
+cargo run --manifest-path tools/remote-sim/Cargo.toml -- 192.168.1.20 # Runs the checks
+cargo run --manifest-path tools/remote-sim/Cargo.toml -- 192.168.1.20 --port 19191 # Runs the checks, the driver listens on port 19191
+cargo run --manifest-path tools/remote-sim/Cargo.toml -- 192.168.1.20 --only quick_wake # Runs only the named check, see Choose checks
+cargo run --manifest-path tools/remote-sim/Cargo.toml -- pin-retry 192.168.1.20 # Probes what tvOS does after a wrong PIN
 ```
 
 `pair-driver --wrong-pin` sends the wrong PIN 0000 two times first. Each time, the PIN page must
@@ -33,6 +51,19 @@ starts a new pairing at once, again each second while the Apple TV refuses it, f
 It asks for the new PIN and sends it. The new pairing replaces the file of `--credentials`. The
 results go to `test-results/pin-retry-<time>.txt`. For an Apple TV that announces
 `Require Password`, it starts no pairing and ends with a text.
+
+## What the tool changes on the Apple TV
+
+- Each pairing command adds a paired device on the Apple TV.
+- A run turns the Apple TV off and on, see `--no-power` in [Choose checks](#choose-checks). At
+  the end it turns the Apple TV off again if it was off at the start.
+- A run changes the playback, the playback speed, the audio language, the subtitles and the app
+  in front, and it opens Siri. The volume stays one step lower after the run.
+- `--siri-hold` can leave the Apple TV blocked, see [Siri checks](#siri-checks).
+- `--wrong-password` sends wrong AirPlay passwords. The Apple TV locks its password check after 7
+  wrong passwords, see [AirPlay password](#airplay-password).
+- A run that a signal stops does not set back what the stopped check changed, see
+  [Stop a run with Ctrl-C or another signal](#stop-a-run-with-ctrl-c-or-another-signal).
 
 ## Commands and options
 
@@ -283,7 +314,8 @@ The column "Person" says what a person does:
 
 ### Checks in detail
 
-The entries are in run order.
+The entries are in run order. Not every step has an entry: for a step without one, see its row in
+[Steps in run order](#steps-in-run-order).
 
 - `position_sends` runs right after `states`. It counts the media player events with
   `media_position_updated_at` (position sends).
@@ -387,25 +419,25 @@ The entries are in run order.
 - `third_party` asks you to open YouTube and start a video. It checks that the driver shows its
   app and title. Then it pauses the video, opens Settings and checks that the source stays
   Settings until 4.5 s after the command.
-- `siri_wake` tests Siri at wake in the _Auto_ mode. Siri over MRP gave no answer on tvOS 27.2.1
-  in tests, so the check does not use it.
+- `siri_wake` tests Siri at wake. Siri over MRP gave no answer on tvOS 27.2.1 in tests; the
+  driver starts Siri over Companion.
 - `siri_direct` sends the same audio to Siri through ratv directly, without the driver. This
   compares Siri with and without the driver.
 - `siri_cases` runs Siri sessions that end in unusual ways: a long phrase, the end before the
   ready event, a second session start, a standby, and a closed Remote connection right after the
   audio. The audio has 300 ms of silence after the speech, also with `--siri-hold`. Then it asks
   once whether the TV is left in Siri.
-- `siri_suspended` is `suspended_wake` with a `voice_start` in place of the command, in the
-  _Auto_ mode. The Siri session must go on to the end.
-- `siri_asleep` tests Siri on a sleeping Apple TV in the _Auto_ mode. It sends `on` when the
-  Apple TV is off, then `off`, and waits up to 180 s until the second connection shows the Apple
-  TV asleep. Then it starts a voice session without a standby of the Remote, waits up to 30 s for
-  `ready` and sends the same audio as `siri_wake`. `ready` must come before the Apple TV is
-  awake, so the audio is sent while the Apple TV wakes. The driver must wake the Apple TV: the
-  check fails when the driver log has no line `Apple TV is asleep, waking it`, or when `ready`
-  comes after the line `Apple TV is awake after`. It writes each action with its time, and the
-  result has the time to `ready`. It needs the Companion connection of the second connection,
-  and skips with `--no-power`.
+- `siri_suspended` is `suspended_wake` with a `voice_start` in place of the command. The Siri
+  session must go on to the end.
+- `siri_asleep` tests Siri on a sleeping Apple TV. It sends `on` when the Apple TV is off, then
+  `off`, and waits up to 180 s until the second connection shows the Apple TV asleep. Then it
+  starts a voice session without a standby of the Remote, waits up to 30 s for `ready` and sends
+  the same audio as `siri_wake`. `ready` must come before the Apple TV is awake, so the audio is
+  sent while the Apple TV wakes. The driver must wake the Apple TV: the check fails when the
+  driver log has no line `Apple TV is asleep, waking it`, or when `ready` comes after the line
+  `Apple TV is awake after`. It writes each action with its time, and the result has the time to
+  `ready`. It needs the Companion connection of the second connection, and skips with
+  `--no-power`.
 - `browse` browses the top level, the apps (also page 2 with 3 items) and Up Next.
 - `unsubscribe_all` ends all subscriptions: the driver must disconnect, and connect again after a
   new subscription.
@@ -469,7 +501,8 @@ The entries are in run order.
   It starts where the video is, so it does not land in a promo before the show. It needs about
   7 minutes of video left with a 10 s skip, more with a longer skip. The second connection sends
   plain skips, also while paused; only the driver rounds seek. It has no pass rule.
-- `open_url` checks how the Companion `open_url` call can play an Apple Music album (ADR 0026).
+- `open_url` checks how the Companion `open_url` call can play an Apple Music album
+  ([ADR 0026](../../docs/adr/0026-the-driver-browses-the-apple-music-library-with-the-rest-api.md)).
   It sends the `--music-url` link over the second connection, for example the share link of an
   album from the Music app. Then it sends the Select key every 2 s, at most 4 times, until a new
   item plays. It logs each key and each change of the playback state, app and title, with the
@@ -549,7 +582,7 @@ The entries are in run order.
   notes the time from the address to the next setup page, then aborts the setup. The next page
   can be the PIN page, so the Apple TV can show a PIN for a moment, or the page for the AirPlay
   password. It skips without `--search-address`.
-- `siri_remote_wake` tests Siri like a voice button that wakes the Remote, in the _Auto_ mode.
+- `siri_remote_wake` tests Siri like a voice button that wakes the Remote.
   The Apple TV sleeps, the Remote is in standby and the driver has no connection to the Apple
   TV. Each try starts 5 s after the driver closed its connection, when tvOS can ignore the first
   wake. Try 1 sends `exit_standby` and `voice_start` at once: the driver must connect, wake the
@@ -774,8 +807,12 @@ The time of a step includes the time you need to answer.
 The results are saved to `test-results/remote-sim-results-<time>.md` in the root of the
 repository. If the file cannot be written, the tool prints the error.
 
-Without a signal, the exit code is 0 if no check failed, 1 if a check failed and 2 if the tool
-could not start the run.
+| Exit code | When |
+| --- | --- |
+| 0 | No check failed and no signal stopped the run. |
+| 1 | A check failed and no signal stopped the run. |
+| 2 | The tool could not start the run. |
+| 128 plus the signal number | A signal stopped or ended the run: 130 for Ctrl-C, 143 for SIGTERM, 129 for SIGHUP, 131 for SIGQUIT. See [Stop a run with Ctrl-C or another signal](#stop-a-run-with-ctrl-c-or-another-signal). |
 
 `RUST_LOG` is added to the driver log filter, and its values win, for example
 `RUST_LOG=ratv::mrp=trace`. The checks read debug lines of the driver, so a `RUST_LOG` must keep

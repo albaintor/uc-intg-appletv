@@ -6,7 +6,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 A release takes the text of its section as release notes. Before a release, rename `[Unreleased]`
 to the version without the `v`, for example `[0.0.2] - 2026-12-07`. Then add a new empty
-`[Unreleased]` section above it. `tools/release.sh` does this, see [Build](README.md#build).
+`[Unreleased]` section above it. `tools/release.sh` does this, see
+[Release](docs/development.md#release).
 A section without text stops the release. Release `v0.0.1` and the pre-releases of `v0.0.2` have
 their notes only on GitHub.
 
@@ -32,6 +33,8 @@ their notes only on GitHub.
 
 ### Changed
 
+- The _Siri protocol_ setting of the advanced setup is gone. Siri uses Companion, and MRP only
+  when Companion is not connected.
 - When nothing plays, play/pause goes to the app on the screen, so one press is enough right
   after an app was opened. On the Home Screen it then does nothing. An option in the advanced
   setup turns this off for an Apple TV.
@@ -67,6 +70,7 @@ their notes only on GitHub.
 
 ### Fixed
 
+- AirPlay speakers and TVs of other makers show up in the audio output list.
 - A log at the level trace no longer holds the full messages between the Remote and the driver,
   with the PIN and the backup data in them.
 - Shuffle and repeat show no error on the Remote when the app or the item that plays does not
@@ -98,7 +102,6 @@ their notes only on GitHub.
   driver connects, a try to connect fails and the next one works.
 - After Home, the Remote no longer keeps a paused item that the Apple TV has dropped (tvOS 27.3).
 - AirPlay speakers no longer drop out of the audio output list for some minutes.
-- AirPlay speakers and TVs of other makers show up in the audio output list.
 - A new AirPlay speaker stays in the audio output list after it stops playing with the Apple TV.
 - A repeat, a button sequence or a held button that wakes the Remote is sent in full. Before, it
   could stop after the first press.

@@ -5,8 +5,7 @@
 //! The own pages of the setup flow. The field ids are what the flow reads from the answers.
 
 use super::Found;
-use crate::config_store::{DeviceConfig, SiriMode};
-use strum::VariantArray;
+use crate::config_store::DeviceConfig;
 use ucr_integration::setup::{Field, Form};
 
 /// The id of the AirPlay password field, on the password page and on the options page of a
@@ -48,16 +47,16 @@ fn note(text: &str) -> Field {
     Field::label("info", "Note", text)
 }
 
-/// The options of a new Apple TV after the pairing. The address, the Siri protocol and the
-/// play/pause option only in the advanced setup (`expert`).
+/// The options of a new Apple TV after the pairing. The address and the play/pause option only in
+/// the advanced setup (`expert`).
 pub fn device(cfg: &DeviceConfig, expert: bool) -> Form {
     options(Form::new("Apple TV settings"), cfg, expert)
 }
 
 /// The options of a configured device, and the Apple TVs on the network it can be linked to.
 /// The list has an item that keeps the identifiers only when the device itself is not found.
-/// Without an Apple TV that can be linked, the page has no list. The address, the Siri protocol
-/// and the play/pause option only in the advanced setup (`expert`).
+/// Without an Apple TV that can be linked, the page has no list. The address and the play/pause
+/// option only in the advanced setup (`expert`).
 ///
 /// The page has the AirPlay password field, without a pattern and without a value, when the
 /// Apple TV of the device is in `found` and announces that it requires a password, when the
@@ -108,14 +107,13 @@ pub fn configure(
     options(form, cfg, expert)
 }
 
-/// `form` with the options of `cfg`: the address, the Siri protocol and the play/pause option
-/// only when `expert` is set. A page without them keeps the Siri mode and the play/pause option;
-/// the address follows the address rule of the setup.
+/// `form` with the options of `cfg`: the address and the play/pause option only when `expert`
+/// is set. A page without them keeps the play/pause option; the address follows the address rule
+/// of the setup.
 fn options(form: Form, cfg: &DeviceConfig, expert: bool) -> Form {
     if expert {
         form.field(address(cfg))
             .field(global_volume(cfg.global_volume))
-            .field(siri_mode(cfg.siri_mode))
             .field(play_pause_key(cfg.play_pause_key))
     } else {
         form.field(global_volume(cfg.global_volume))
@@ -131,19 +129,6 @@ fn address(cfg: &DeviceConfig) -> Field {
     Field::text("address", "IP address (leave empty to search the network)")
         .value(address)
         .into()
-}
-
-fn siri_mode(value: SiriMode) -> Field {
-    let items = SiriMode::VARIANTS
-        .iter()
-        .map(|&m| (<&str>::from(m), m.label()));
-    Field::dropdown(
-        "siri_mode",
-        "Siri protocol (change only to find errors)",
-        items,
-    )
-    .selected(<&str>::from(value))
-    .into()
 }
 
 fn play_pause_key(value: bool) -> Field {

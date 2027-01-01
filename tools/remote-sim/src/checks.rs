@@ -7827,29 +7827,6 @@ fn voice_message(msg: &Voice<'_>, session_id: u32) -> Vec<u8> {
     out
 }
 
-/// Set the Siri mode of the device in _Configure a device_ of the setup. Returns the mode before
-/// and the result of the change. A failed change aborts the setup.
-async fn set_siri_mode(ctx: &mut Ctx, mode: &str) -> Result<(String, Result<(), Fail>), Fail> {
-    let address = manual_address(ctx)?;
-    // The page comes after a scan.
-    let page = menu_action(ctx, "configure_device", 15).await?;
-    let Some(old) = field_value(&page, "siri_mode") else {
-        abort(ctx).await?;
-        return Err(Fail::new(format!(
-            "no siri_mode on the configure page: {page}"
-        )));
-    };
-    let answer = json!({ "address": address, "device": "", "siri_mode": mode });
-    let mut done = ctx.client.answer(answer).await;
-    if done.is_ok() {
-        done = ctx.client.setup_done(10).await;
-    }
-    if done.is_err() {
-        abort(ctx).await?;
-    }
-    Ok((old, done))
-}
-
 /// The speech for the Siri checks, made once with `say`. The quiet start and end are cut, then
 /// [`SILENCE_AFTER_MS`] of silence follows, or [`SILENCE_HOLD_MS`] with `--siri-hold`. Skips
 /// without `say`.
@@ -8008,53 +7985,13 @@ pub async fn siri_direct(ctx: &mut Ctx) -> Check {
 /// the default level is chosen.
 const LEVEL_FILE: &str = "log_level.json";
 
-/// Siri mode id of the device in `config.json`. The driver loads a missing or unknown value as
-/// `auto`.
-fn siri_mode(ctx: &Ctx) -> String {
-    let device = device_config(ctx).unwrap_or_default();
-    match device["siri_mode"].as_str() {
-        Some("mrp") => "mrp".into(),
-        _ => "auto".into(),
-    }
-}
-
-/// Siri right after `exit_standby` in the Auto mode (Companion on tvOS 27), with the speech and
-/// silence of [`siri_speech`]. Siri over MRP gave no answer on tvOS 27.2.1 in tests, so the check
-/// does not use it.
+/// Siri right after `exit_standby`, with the speech and silence of [`siri_speech`].
 pub async fn siri_wake(ctx: &mut Ctx) -> Check {
     if ctx.oracle.as_ref().and_then(Oracle::siri_enabled) == Some(false) {
         return Err(Fail::skip("Siri is off on the Apple TV"));
     }
     let pcm = siri_speech(ctx).await?;
-    in_auto_mode(ctx, async |ctx: &mut Ctx| siri_session(ctx, &pcm).await).await
-}
-
-/// Run `check` in the Siri mode Auto. If the mode was another, set it back after `check`, also
-/// after an error.
-async fn in_auto_mode(ctx: &mut Ctx, check: impl AsyncFnOnce(&mut Ctx) -> Check) -> Check {
-    // Already Auto: the setup is not touched.
-    if siri_mode(ctx) == "auto" {
-        return check(ctx).await;
-    }
-    let (old, set) = set_siri_mode(ctx, "auto").await?;
-    let result = match set {
-        Ok(()) => check(ctx).await,
-        Err(e) => Err(Fail::new(format!("Siri mode Auto: {}", e.msg))),
-    };
-    // Set the old mode back, also after an error. The first error is returned.
-    let restore = if old == "auto" {
-        Ok(())
-    } else {
-        set_siri_mode(ctx, &old).await.and_then(|(_, done)| done)
-    };
-    let note = result?;
-    restore.map_err(|e| {
-        Fail::new(format!(
-            "{note}, but Siri mode {old} not set back: {}",
-            e.msg
-        ))
-    })?;
-    Ok(note)
+    siri_session(ctx, &pcm).await
 }
 
 /// Driver log line when a Siri start finds the Apple TV asleep and the driver wakes it.
@@ -8067,7 +8004,7 @@ const SIRI_AWAKE: &str = "Apple TV is awake after";
 /// Apple TV.
 const ASLEEP_READY_SECS: u64 = 30;
 
-/// Siri while the Apple TV sleeps, in the Auto mode. Sends `off` through the driver and waits
+/// Siri while the Apple TV sleeps. Sends `off` through the driver and waits
 /// until the second connection shows the Apple TV asleep. Then it starts a voice session on the
 /// same connection of the driver, with the speech and silence of [`siri_speech`]: the driver
 /// must wake the Apple TV and log [`SIRI_WAKING`], and `ready` must come in
@@ -8088,32 +8025,29 @@ pub async fn siri_asleep(ctx: &mut Ctx) -> Check {
         ));
     }
     let pcm = siri_speech(ctx).await?;
-    in_auto_mode(ctx, async |ctx: &mut Ctx| {
-        let begin = Instant::now();
-        let log_step = |action: &str| {
-            crate::out(format_args!(
-                "  {} ms: {action}",
-                begin.elapsed().as_millis()
-            ));
-        };
-        // The driver must be connected and know the power state before the sleep.
-        log_step("on is sent, if the Apple TV is off");
-        turn_on(ctx).await?;
-        log_step("off is sent");
-        mp_command(ctx, "off", json!({})).await?;
-        let mp = ctx.mp();
-        ctx.client.wait_text(&mp, "state", 15, "OFF").await?;
-        let asleep = wait_asleep(ctx).await?;
-        let mark = ctx.driver.log_len();
-        ctx.client.clear_events();
-        log_step("the Apple TV is asleep, voice_start is sent");
-        let start = Instant::now();
-        let note = voice_session(ctx, &pcm, 4712, mark, start, Some(begin), None).await?;
-        Ok(format!(
-            "Apple TV said asleep {asleep} ms after off, {note}"
-        ))
-    })
-    .await
+    let begin = Instant::now();
+    let log_step = |action: &str| {
+        crate::out(format_args!(
+            "  {} ms: {action}",
+            begin.elapsed().as_millis()
+        ));
+    };
+    // The driver must be connected and know the power state before the sleep.
+    log_step("on is sent, if the Apple TV is off");
+    turn_on(ctx).await?;
+    log_step("off is sent");
+    mp_command(ctx, "off", json!({})).await?;
+    let mp = ctx.mp();
+    ctx.client.wait_text(&mp, "state", 15, "OFF").await?;
+    let asleep = wait_asleep(ctx).await?;
+    let mark = ctx.driver.log_len();
+    ctx.client.clear_events();
+    log_step("the Apple TV is asleep, voice_start is sent");
+    let start = Instant::now();
+    let note = voice_session(ctx, &pcm, 4712, mark, start, Some(begin), None).await?;
+    Ok(format!(
+        "Apple TV said asleep {asleep} ms after off, {note}"
+    ))
 }
 
 /// Time in ms from `voice_start` to the end message in the second try of [`siri_remote_wake`].
@@ -8179,19 +8113,16 @@ pub async fn siri_remote_wake(ctx: &mut Ctx) -> Check {
         ));
     }
     let pcm = siri_speech(ctx).await?;
-    in_auto_mode(ctx, async |ctx: &mut Ctx| {
-        let begin = Instant::now();
-        sleep_in_standby(ctx, begin).await?;
-        let mark = ctx.driver.log_len();
-        ctx.client.clear_events();
-        step_line(begin, "exit_standby and voice_start are sent");
-        ctx.client.send_event("exit_standby").await?;
-        let start = Instant::now();
-        let first = voice_session(ctx, &pcm, 4713, mark, start, Some(begin), None).await;
-        let second = released_in_wake(ctx, begin).await;
-        two_tries(first, second)
-    })
-    .await
+    let begin = Instant::now();
+    sleep_in_standby(ctx, begin).await?;
+    let mark = ctx.driver.log_len();
+    ctx.client.clear_events();
+    step_line(begin, "exit_standby and voice_start are sent");
+    ctx.client.send_event("exit_standby").await?;
+    let start = Instant::now();
+    let first = voice_session(ctx, &pcm, 4713, mark, start, Some(begin), None).await;
+    let second = released_in_wake(ctx, begin).await;
+    two_tries(first, second)
 }
 
 /// The result of the two tries of [`siri_remote_wake`], with the note or the error of each. It
@@ -8292,7 +8223,7 @@ async fn siri_session(ctx: &mut Ctx, pcm: &[u8]) -> Check {
     voice_session(ctx, pcm, 4711, mark, start, None, None).await
 }
 
-/// Siri on a voice press that wakes the Remote, in the Auto mode: the driver is stopped over the
+/// Siri on a voice press that wakes the Remote: the driver is stopped over the
 /// standby and reads the standby, the wake and the `voice_start` at once (see [`suspended`]). The
 /// session must go on to the end with the speech and silence of [`siri_speech`], and the driver
 /// must release the connection and keep it (see [`after_suspended`]). Unix only.
@@ -8304,39 +8235,36 @@ pub async fn siri_suspended(ctx: &mut Ctx) -> Check {
         return Err(Fail::skip("Siri is off on the Apple TV"));
     }
     let pcm = siri_speech(ctx).await?;
-    in_auto_mode(ctx, async |ctx: &mut Ctx| {
-        turn_on(ctx).await?;
-        let begin = Instant::now();
-        ctx.client.listen(SETTLE_BEFORE_SUSPEND_SECS).await?;
-        let voice = ctx.voice();
-        let mark = ctx.driver.log_len();
-        ctx.client.clear_events();
-        let session = 4713;
-        // The `voice_start` can reach the driver also after a stop of the checks: then
-        // [`after_stop`] ends the session.
-        ctx.voice_session = Some(session);
-        step_line(begin, "the driver is stopped, enter_standby is sent");
-        let id = suspended(ctx, async |ctx: &mut Ctx| {
-            step_line(begin, "exit_standby is sent, voice_start is sent");
-            ctx.client
-                .send_command(
-                    "voice_assistant",
-                    &voice,
-                    "voice_start",
-                    voice_start_params(session),
-                )
-                .await
-        })
-        .await?;
-        step_line(begin, "the driver runs again");
-        let start = Instant::now();
-        let note = voice_session(ctx, &pcm, session, mark, start, None, Some(id)).await?;
-        let seen = after_suspended(&driver_log(&ctx.driver, mark))?;
-        Ok(format!(
-            "driver stopped {SUSPEND_SECS} s over the standby, {seen}, connection kept, {note}"
-        ))
+    turn_on(ctx).await?;
+    let begin = Instant::now();
+    ctx.client.listen(SETTLE_BEFORE_SUSPEND_SECS).await?;
+    let voice = ctx.voice();
+    let mark = ctx.driver.log_len();
+    ctx.client.clear_events();
+    let session = 4713;
+    // The `voice_start` can reach the driver also after a stop of the checks: then
+    // [`after_stop`] ends the session.
+    ctx.voice_session = Some(session);
+    step_line(begin, "the driver is stopped, enter_standby is sent");
+    let id = suspended(ctx, async |ctx: &mut Ctx| {
+        step_line(begin, "exit_standby is sent, voice_start is sent");
+        ctx.client
+            .send_command(
+                "voice_assistant",
+                &voice,
+                "voice_start",
+                voice_start_params(session),
+            )
+            .await
     })
-    .await
+    .await?;
+    step_line(begin, "the driver runs again");
+    let start = Instant::now();
+    let note = voice_session(ctx, &pcm, session, mark, start, None, Some(id)).await?;
+    let seen = after_suspended(&driver_log(&ctx.driver, mark))?;
+    Ok(format!(
+        "driver stopped {SUSPEND_SECS} s over the standby, {seen}, connection kept, {note}"
+    ))
 }
 
 /// A voice session with the id `session` that sends `pcm` to Siri through the driver. `mark` is
@@ -8521,7 +8449,7 @@ fn sent_note(sent: usize, total: usize) -> String {
 /// A longer question for [`siri_cases`].
 const SIRI_LONG_TEXT: &str = "What will the weather be like in Stockholm tomorrow afternoon";
 
-/// Siri sessions through the driver that end in unusual ways, in the Auto mode:
+/// Siri sessions through the driver that end in unusual ways:
 /// 1. a long phrase;
 /// 2. the end message before the ready event;
 /// 3. a second `voice_start` right after the audio of a session;
@@ -8542,10 +8470,7 @@ pub async fn siri_cases(ctx: &mut Ctx) -> Check {
     let long = speech(&dir, SIRI_LONG_TEXT, SILENCE_AFTER_MS)
         .await?
         .ok_or_else(no_say)?;
-    in_auto_mode(ctx, async |ctx: &mut Ctx| {
-        siri_case_steps(ctx, &short, &long).await
-    })
-    .await
+    siri_case_steps(ctx, &short, &long).await
 }
 
 /// The cases of [`siri_cases`]. After an error the next cases do not run, but the owner is
@@ -8875,8 +8800,7 @@ async fn siri_dropped(ctx: &mut Ctx, pcm: &[u8]) -> Result<String, Fail> {
 }
 
 /// Text before the session id in the driver log lines of a Siri session. The line with the
-/// mode comes when the session starts. The line with the audio count comes after the end of the
-/// audio.
+/// audio count comes after the end of the audio.
 const SIRI_SESSION: &str = "Siri session ";
 
 /// Text after the number of chunks in the audio count line.
@@ -8898,9 +8822,6 @@ fn voice_bytes(log: &DriverLog, session: u32) -> Option<u64> {
 
 /// Driver log line when Siri fails.
 const SIRI_FAILED: &str = "Siri failed";
-
-/// Driver log text of a Siri session in the Auto mode.
-const SIRI_AUTO: &str = "mode Auto";
 
 /// The automatic checks of [`siri_session`] after the audio: the end event and the log. `sent`
 /// is the number of audio bytes sent. `early` is an end event that came while the audio was
@@ -8942,10 +8863,6 @@ async fn siri_result(
     if let Err(message) = end {
         return Err(Fail::new(format!("assistant error: {message}")));
     }
-    ensure!(
-        log.contains(&format!("{SIRI_SESSION}{session}: mode ")),
-        "no Siri session line with the mode in the log"
-    );
     let bytes = if counted {
         let bytes = voice_bytes(log, session).ok_or_else(|| {
             Fail::new("no audio count line in the log 2 s after the end of the audio")
@@ -8959,10 +8876,6 @@ async fn siri_result(
     } else {
         "audio count not checked: Siri ended the session before the end of the audio".to_owned()
     };
-    ensure!(
-        log.contains(SIRI_AUTO),
-        "the Siri session did not use the Auto mode"
-    );
     ctx.client.refresh_states().await?;
     let state = ctx.client.text(&voice, "state");
     ensure!(
@@ -11867,7 +11780,6 @@ mod tests {
         let send_cmd = |t: &str| t.replacen("send_cmd", "{name}", 1);
         let select = |t: &str| t.replacen("select_option", "{name}", 1);
         let play_pause = |t: &str| t.replacen("play_pause", "{}", 1);
-        let (mode, auto) = SIRI_AUTO.split_once(' ').unwrap();
         let config_file = BAD_CONFIG.strip_suffix(".bad-").unwrap();
         let (woke, read_again) = WOKE_READ_AGAIN.split_once(": ").unwrap();
         let screen = SCREEN_READ.strip_suffix(read_again).unwrap();
@@ -11998,22 +11910,11 @@ mod tests {
             ("SCREEN_CHANGED", format!("] {SCREEN_CHANGED}, "), actor),
             ("SIRI_FAILED", format!("] {SIRI_FAILED}: "), actor),
             (
-                "SIRI_SESSION",
-                format!("] {SIRI_SESSION}{{session_id}}: {mode} {{}}\""),
-                actor,
-            ),
-            (
                 "VOICE_CHUNKS",
                 format!(
                     "] {SIRI_SESSION}{{session_id}}: {{chunks}}{VOICE_CHUNKS}{{bytes}}{VOICE_BYTES}"
                 ),
                 voice,
-            ),
-            ("SIRI_AUTO", format!(": {mode} {{}}\""), actor),
-            (
-                "SIRI_AUTO",
-                format!("Self::{auto} => \"{auto} ("),
-                config_store,
             ),
             (
                 "DRIVER_STOPPED",

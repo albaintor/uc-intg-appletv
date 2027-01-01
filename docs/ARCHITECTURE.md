@@ -7,92 +7,114 @@ repository (`resources/`, `locales/`, `tools/`) or name a file in its root (`Car
 `build.rs`). Each top-level section names the file and the main type or function of its rule.
 The doc comments there have the details.
 
-## Source layout
+Contents:
 
-Use this table to find the code of a part of the driver.
+- [Terms](#terms): the words that this document uses
+- [Components](#components): the parts of the driver and who talks to whom
+  - [Device actor](#device-actor)
+  - [Device manager](#device-manager)
+  - [Stop](#stop)
+  - [Panics](#panics)
+- [Source layout](#source-layout): which file has which part
+  - [Build features](#build-features)
+  - [Files on disk](#files-on-disk)
+- [Setup pages](#setup-pages): how a user adds, pairs and changes an Apple TV
+  - [Pages and texts](#pages-and-texts)
+  - [Pairing](#pairing)
+  - [AirPlay password](#airplay-password)
+  - [Marks](#marks)
+  - [Device page and options page](#device-page-and-options-page)
+  - [Address rule](#address-rule)
+  - [Discovery](#discovery)
+  - [What a setup stores](#what-a-setup-stores)
+  - [Backup and restore](#backup-and-restore)
+- [Device connection](#device-connection): when a device connects, reconnects and disconnects
+  - [Reconnect](#reconnect)
+  - [Two protocols](#two-protocols)
+  - [Disconnect and pairing errors](#disconnect-and-pairing-errors)
+  - [Own connect loop](#own-connect-loop)
+  - [Connection in the library](#connection-in-the-library)
+  - [Release gate](#release-gate)
+- [Missing protocol](#missing-protocol): what happens while only Companion or only MRP is open
+  - [Refused AirPlay password](#refused-airplay-password)
+  - [Home-only access](#home-only-access)
+- [Entities](#entities): what the Remote gets for one Apple TV
+- [Entity command](#entity-command): the path of a command from the Remote to the Apple TV
+  - [Answers](#answers)
+  - [Queue and command lock](#queue-and-command-lock)
+  - [Long runs](#long-runs)
+  - [Planned calls](#planned-calls)
+  - [Skip while paused](#skip-while-paused)
+  - [Press-and-hold](#press-and-hold)
+  - [Lost ends](#lost-ends)
+  - [Send again](#send-again)
+  - [Shuffle and repeat](#shuffle-and-repeat)
+- [Siri voice](#siri-voice): the path of a voice session from the Remote to Siri
+  - [Start](#start)
+  - [Wake](#wake)
+  - [Audio](#audio)
+  - [End and errors](#end-and-errors)
+- [Browse](#browse): what the media browser shows and plays
+- [State changes](#state-changes): the path of a change from the Apple TV to the Remote
+  - [Media player features](#media-player-features)
+  - [Reads and polls](#reads-and-polls)
+  - [Home Screen clear](#home-screen-clear)
+  - [Artwork and chapters](#artwork-and-chapters)
+  - [Position](#position)
+- [Limits](#limits): the size and count limits of the driver
 
-| Module                    | What it owns                                                         |
-|---------------------------|----------------------------------------------------------------------|
-| `main.rs`                 | The start and the stop of the driver                                 |
-| `startup.rs`              | The version and the release date of the build, from `build.rs`       |
-| `configuration.rs`        | `Settings` from the environment, the driver metadata, the builder    |
-| `config_store.rs`         | `DeviceConfig`, `config.json` and the cache files (`FileStore`)      |
-| `errors.rs`               | `ServiceError`, from ratv errors and to the library `CommandError`   |
-| `logging.rs`              | Helpers that keep texts from the Remote short and on one line        |
-| `panics.rs`               | What follows a panic in a task of the driver                         |
-| `util/`                   | A name compare that does not allocate; allocation counts for tests   |
-| `setup/`                  | The Apple TV steps of the setup flow, and its own pages              |
-| `driver/manager.rs`       | The device manager                                                   |
-| `driver/link.rs`          | The link of one device actor to its device in the library            |
-| `driver/release_gate.rs`  | Who tells the actor that a standby ended before it was seen          |
-| `driver/handlers.rs`      | The command handlers and the media browser of the entities           |
-| `driver/voice.rs`         | The voice handler                                                    |
-| `driver/position.rs`      | The position pre-filter of the media player                          |
-| `driver/host.rs`          | The requests of the setup flow to the device manager (`ManagerHost`) |
-| `driver/lost_pairing.rs`  | The marks of the devices that need a step of the user                |
-| `device/mod.rs`           | `DeviceMsg`, `DeviceAddr`, `DeviceStatus`, `DeviceEvent`             |
-| `device/actor/`           | `AppleTvActor`, see below                                            |
-| `device/state.rs`         | `Snapshot`, the last known state of one Apple TV, and `Dirty`        |
-| `device/commands.rs`      | `Planner` and `Call`: entity actions as Apple TV calls               |
-| `device/browse.rs`        | Media browsing: the apps and the Up Next queue                       |
-| `device/discovery.rs`     | The search for Apple TVs and AirPlay outputs on the network          |
-| `entities/`               | The entities: ids, definitions, attributes and command mapping       |
-| `test_support.rs`         | Tests only: the wait helpers (`WAIT_LIMIT`) and `TestDriver`         |
-| `wait_limit_tests.rs`     | Tests only: checks that the waits of the tests use `WAIT_LIMIT`      |
+## Terms
 
-The files of `device/actor/`:
-
-| File           | What it owns                                                              |
-|----------------|---------------------------------------------------------------------------|
-| `mod.rs`       | The actor loop (`AppleTvActor::run`), the messages and the configuration   |
-| `ctx.rs`       | The context of the actor: its futures, timers and streams                  |
-| `connect.rs`   | Connect, loss, reconnect and the tries of a missing protocol               |
-| `reconnect.rs` | The reconnect policy (`Reconnect`), without IO                             |
-| `run.rs`       | The command queue, the run of a command, holds and lost ends               |
-| `holds.rs`     | The state of the holds (`HoldBook`), without IO                            |
-| `playing.rs`   | Power, now playing, Home Screen, volume, chapters and polls                |
-| `artwork.rs`   | The image of the current item                                              |
-| `app_icons.rs` | The icons of the installed apps                                            |
-| `siri.rs`      | Siri voice sessions                                                        |
-
-The connect wait of the library is off (`connect_wait(Duration::ZERO)` in
-`configuration::builder`). The device actor answers a command at once and holds it while it
-connects. A wait in the library would delay the answer until the link shows `Connected`, which
-can come up to `CONNECTED_HOLD` after the connect, see
-[Connection in the library](#connection-in-the-library).
-
-### Build features
-
-- `mdns` (default) turns on the mDNS announcement of the library (`ucr-integration/mdns`). The
-  Remote needs it to find a driver that runs on another computer.
-- `sensitive-logs` turns on `ratv/sensitive-logs`: trace logs with the full Apple TV messages,
-  and debug logs with the fields of MRP messages during Siri. They can hold text input and
-  account names. It is only for tests and never part of a release.
-- `Cargo.toml` turns on the feature `opus` of ratv. It uses `ucr-integration` without its
-  default features, with `artwork` and `logging`.
-
-### Files on disk
-
-- `config.json` is in the config folder: `UC_CONFIG_HOME`, or the working directory when the
-  variable is not set or empty. It holds the devices, their pairing keys and their AirPlay
-  passwords.
-- The cache files are in the data folder: `UC_DATA_HOME`, or the config folder when the variable
-  is not set or empty (`Settings` in `configuration.rs`). A `cache_<device>.json` file per device
-  holds the app list and the audio outputs.
-- At the start, cache files in the config folder move to the data folder
-  (`config_store::move_caches`). A file that the data folder already has stays where it is.
-- A `config.json` that cannot be read, or that has a device that the driver refuses, is moved
-  aside to `config.json.bad-<UTC time>` (`open_devices` in `config_store.rs`). So the next save
-  does not overwrite it. The device list then starts empty. Only the newest 3 moved files are
-  kept (`BAD_KEEP`).
-- The AirPlay password is the optional field `airplay_password` of a device
-  (`DeviceConfig::airplay_password`, type `AirplayPassword`): a text of 1 to 255 characters,
-  stored unchanged as plain text
-  ([ADR 0036](adr/0036-the-airplay-password-is-stored-with-the-device.md)). A device without a
-  password has no such field. The `Debug` text of `AirplayPassword` is `***`, so a log of a
-  device config does not show the password.
-- The library writes each file (`ConfigStore`). `FileStore` in `config_store.rs` writes the cache
-  files on one task, so the actors do not wait for the disk.
+- **The library**: `ucr-integration`, which talks to the Remote. The other library, ratv, talks
+  to the Apple TV and is always named ratv.
+- **Apple TV**, **device**: a device is one configured Apple TV with its entities
+  (`DeviceConfig` in `config_store.rs`). "Apple TV" is the box itself, also one that is only
+  found on the network.
+- **Actor**, **device actor**: the task that owns the connection and the state of one device
+  (`AppleTvActor` in `device/actor/mod.rs`). See [Device actor](#device-actor).
+- **Device manager**, **manager**: the task that adds, changes and removes the devices
+  (`driver/manager.rs`). See [Device manager](#device-manager).
+- **Link**: the task that connects one actor to its device in the library (`DeviceLink` in
+  `driver/link.rs`). The word has no other meaning in this document. The setup step that sets
+  the Apple TV of a device is named "choose", not "link".
+- **Companion**, **MRP**: the two protocols of an Apple TV that ratv uses. "A protocol" alone
+  is one of these two. See [Two protocols](#two-protocols).
+- **MRP join**: an MRP connect that follows a Companion connect that is already in use.
+- **Missing protocol**: a protocol that is not open while the status of the device is
+  `Connected`. See [Missing protocol](#missing-protocol).
+- **`Wanted`**, **wanted**: `Wanted` is a value of the library: a Remote uses an entity of the
+  device. "Wanted" in lower case is the `wanted` field of `DeviceEvent::Status`: the actor wants
+  a connection. See [Connection in the library](#connection-in-the-library).
+- **Device release**: no Remote uses the device anymore, so `Wanted` turns false
+  (`Wanted::released`).
+- **Release gate**: what the link and the command handlers of a device share, so that only one
+  of them tells the actor that a standby ended before it was seen (`ReleaseGate` in
+  `driver/release_gate.rs`). See [Release gate](#release-gate).
+- **Hold**, **release**: a hold is a held button of the Remote, and the release is its end
+  (`PressAndHold` in `entities/remote.rs`). "Release" alone, for a button or a hold, is always
+  this button release. A key hold keeps a key down, a repeat hold repeats a command, and a seek
+  hold is a fast forward or rewind (`HoldKind`). See [Press-and-hold](#press-and-hold).
+- **`hold` value**: the `hold` parameter of a command of the remote entity, a time. It is not a
+  hold as above.
+- **`CONNECTED_HOLD`**: the longest time for which the link delays `Connected`
+  (`driver/link.rs`). The text names it a delay.
+- **Command lock**: the lock of a device that lets one command run at a time (`cmd_lock`). See
+  [Queue and command lock](#queue-and-command-lock).
+- **Long run**: a `send_cmd` or a `send_cmd_sequence` with more than one press or a `hold`
+  value. See [Long runs](#long-runs).
+- **Lost end**: an end that a hold owes the Apple TV and that may not have arrived: the key up
+  of a held key, or the end of a fast forward or rewind. The actor keeps the lost ends in a set
+  (in `HoldBook` in `device/actor/holds.rs`). See [Lost ends](#lost-ends).
+- **Mark**: a sign in the setup that a device needs a step that only the user can do
+  (`LostPairings`, `PasswordMarks` and `AccessMarks` in `driver/lost_pairing.rs`). See
+  [Marks](#marks).
+- **Position pre-filter**: the part of the link that leaves out a position that gives the
+  Remote nothing new (`PositionFilter` in `driver/position.rs`). See [Position](#position).
+- **`Snapshot`**, **`Dirty`**: the last known state of one Apple TV, and the flags that say what
+  changed in it (`device/state.rs`).
+- **Own** page, action or field: one that the driver adds to the setup. The other ones are of
+  the library.
+- **Remote**, **entity**, **standby**: see [Terms](../README.md#terms) in `README.md`.
 
 ## Components
 
@@ -277,6 +299,87 @@ second one finds an actor, and a changed configuration then goes to that actor. 
 actor ignores the request. A panic of the device manager or of the cache file writer stops the
 driver, and the Remote starts it again. The details are in the module docs of `panics.rs`.
 
+## Source layout
+
+Use this table to find the code of a part of the driver.
+
+| Module                    | What it owns                                                         |
+|---------------------------|----------------------------------------------------------------------|
+| `main.rs`                 | The start and the stop of the driver                                 |
+| `startup.rs`              | The version and the release date of the build, from `build.rs`       |
+| `configuration.rs`        | `Settings` from the environment, the driver metadata, the builder    |
+| `config_store.rs`         | `DeviceConfig`, `config.json` and the cache files (`FileStore`)      |
+| `errors.rs`               | `ServiceError`, from ratv errors and to the library `CommandError`   |
+| `logging.rs`              | Helpers that keep texts from the Remote short and on one line        |
+| `panics.rs`               | What follows a panic in a task of the driver                         |
+| `util/`                   | A name compare that does not allocate; allocation counts for tests   |
+| `setup/`                  | The Apple TV steps of the setup flow, and its own pages              |
+| `driver/manager.rs`       | The device manager                                                   |
+| `driver/link.rs`          | The link of one device actor to its device in the library            |
+| `driver/release_gate.rs`  | Who tells the actor that a standby ended before it was seen          |
+| `driver/handlers.rs`      | The command handlers and the media browser of the entities           |
+| `driver/voice.rs`         | The voice handler                                                    |
+| `driver/position.rs`      | The position pre-filter of the media player                          |
+| `driver/host.rs`          | The requests of the setup flow to the device manager (`ManagerHost`) |
+| `driver/lost_pairing.rs`  | The marks of the devices that need a step of the user                |
+| `device/mod.rs`           | `DeviceMsg`, `DeviceAddr`, `DeviceStatus`, `DeviceEvent`             |
+| `device/actor/`           | `AppleTvActor`, see below                                            |
+| `device/state.rs`         | `Snapshot`, the last known state of one Apple TV, and `Dirty`        |
+| `device/commands.rs`      | `Planner` and `Call`: entity actions as Apple TV calls               |
+| `device/browse.rs`        | Media browsing: the apps and the Up Next queue                       |
+| `device/discovery.rs`     | The search for Apple TVs and AirPlay outputs on the network          |
+| `entities/`               | The entities: ids, definitions, attributes and command mapping       |
+| `test_support.rs`         | Tests only: the wait helpers (`WAIT_LIMIT`) and `TestDriver`         |
+| `wait_limit_tests.rs`     | Tests only: checks that the waits of the tests use `WAIT_LIMIT`      |
+
+The files of `device/actor/`:
+
+| File           | What it owns                                                              |
+|----------------|---------------------------------------------------------------------------|
+| `mod.rs`       | The actor loop (`AppleTvActor::run`), the messages and the configuration   |
+| `ctx.rs`       | The context of the actor: its futures, timers and streams                  |
+| `connect.rs`   | Connect, loss, reconnect and the tries of a missing protocol               |
+| `reconnect.rs` | The reconnect policy (`Reconnect`), without IO                             |
+| `run.rs`       | The command queue, the run of a command, holds and lost ends               |
+| `holds.rs`     | The state of the holds (`HoldBook`), without IO                            |
+| `playing.rs`   | Power, now playing, Home Screen, volume, chapters and polls                |
+| `artwork.rs`   | The image of the current item                                              |
+| `app_icons.rs` | The icons of the installed apps                                            |
+| `siri.rs`      | Siri voice sessions                                                        |
+
+### Build features
+
+- `mdns` (default) turns on the mDNS announcement of the library (`ucr-integration/mdns`). The
+  Remote needs it to find a driver that runs on another computer.
+- `sensitive-logs` turns on `ratv/sensitive-logs`: trace logs with the full Apple TV messages,
+  and debug logs with the fields of MRP messages during Siri. They can hold text input and
+  account names. It is only for tests and never part of a release.
+- `Cargo.toml` turns on the feature `opus` of ratv. It uses `ucr-integration` without its
+  default features, with `artwork` and `logging`.
+
+### Files on disk
+
+- `config.json` is in the config folder: `UC_CONFIG_HOME`, or the working directory when the
+  variable is not set or empty. It holds the devices, their pairing keys and their AirPlay
+  passwords.
+- The cache files are in the data folder: `UC_DATA_HOME`, or the config folder when the variable
+  is not set or empty (`Settings` in `configuration.rs`). A `cache_<device>.json` file per device
+  holds the app list and the audio outputs.
+- At the start, cache files in the config folder move to the data folder
+  (`config_store::move_caches`). A file that the data folder already has stays where it is.
+- A `config.json` that cannot be read, or that has a device that the driver refuses, is moved
+  aside to `config.json.bad-<UTC time>` (`open_devices` in `config_store.rs`). So the next save
+  does not overwrite it. The device list then starts empty. Only the newest 3 moved files are
+  kept (`BAD_KEEP`).
+- The AirPlay password is the optional field `airplay_password` of a device
+  (`DeviceConfig::airplay_password`, type `AirplayPassword`): a text of 1 to 255 characters,
+  stored unchanged as plain text
+  ([ADR 0036](adr/0036-the-airplay-password-is-stored-with-the-device.md)). A device without a
+  password has no such field. The `Debug` text of `AirplayPassword` is `***`, so a log of a
+  device config does not show the password.
+- The library writes each file (`ConfigStore`). `FileStore` in `config_store.rs` writes the cache
+  files on one task, so the actors do not wait for the disk.
+
 ## Setup pages
 
 The setup adds, pairs and changes the Apple TVs. It runs on `DeviceSetupFlow` of the library, so
@@ -295,8 +398,8 @@ The normal setup searches the network and has no address field. The checkbox _Ad
 (`uc.expert`) on the intro page chooses the advanced setup: in a first setup, a reset or an add, a
 page to search, to enter the IP address, or to restore a backup (restore not for add); in the
 menu, backup, restore, the log level (`log_level`, a library page) and the own action `pair`.
-The device page and the options page show the IP address, the Siri protocol and the play/pause
-option only in the advanced setup.
+The device page and the options page show the IP address and the play/pause option only in the
+advanced setup.
 
 ```mermaid
 stateDiagram-v2
@@ -351,8 +454,7 @@ For an Apple TV that announces `Require Password`, the page `AirPlay password` t
 - The intro page is in `resources/driver.json`, with the checkbox `uc.expert`. Its label is in
   English, like the rest of the page. The ids of the library fields start with `uc.`; the ids of
   the own fields (`info` on the intro page, the PIN page and `Configure <name>`, `pin`,
-  `airplay_password`, `device`, `address`, `global_volume`, `siri_mode`, `play_pause_key`) do
-  not.
+  `airplay_password`, `device`, `address`, `global_volume`, `play_pause_key`) do not.
 - `locales/en_US.json` gives own English texts for some library pages, with the keys of the
   library. Other languages keep the library texts.
 - The library runs one setup at a time, and aborts the setup when its Remote sends
@@ -452,12 +554,11 @@ These two pages hold the options of a device. A field that a page does not show 
 value.
 
 - The device page (`device`) follows the PIN or the AirPlay password of a new device. It has the
-  `global_volume` option, and in the advanced setup the address, the Siri mode and the
-  play/pause option (`play_pause_key`). The address follows the
-  [address rule](#address-rule).
+  `global_volume` option, and in the advanced setup the address and the play/pause option
+  (`play_pause_key`). The address follows the [address rule](#address-rule).
 - `configure_device` searches the network and shows the options page (`Configure <name>`): an
-  Apple TV on the network to link the device to (its ids), the `global_volume` option, and in
-  the advanced setup an optional IP address, the Siri mode and the play/pause option.
+  Apple TV on the network to use for the device (its ids), the `global_volume` option, and in
+  the advanced setup an optional IP address and the play/pause option.
   The list hides the Apple TVs of other configured devices. When the device itself is not
   found, the list ends with a selected item that keeps the ids. When the search finds no Apple TV
   other than those of other configured devices, the page has no list; the other options are saved
@@ -493,9 +594,9 @@ address that the user entered and follows the Apple TV otherwise.
 - An entered address in a shown field is the manual address.
 - Otherwise the address stays while the own Apple TV of the device still has it, or while the
   search did not find its Apple TV; else the device takes the address of the found Apple TV, its
-  own or a new link, if it has one.
+  own or a newly chosen one, if it has one.
 - An empty field ends the manual address; without the field, the manual address stays only when
-  the address stays. With an empty or hidden field, a link to another Apple TV always ends the
+  the address stays. With an empty or hidden field, a change to another Apple TV always ends the
   entered address.
 - The address page is the field of a pairing: only the found Apple TV that has the typed address
   and stores it gets it as the entered address.
@@ -543,8 +644,9 @@ The backup is the device list of `config.json`.
   both.
 - The library checks the pasted list; each device is checked like a device of `config.json`
   (`DeviceConfig::check`). A bad identifier, key or pairing key refuses the list. Another value
-  that cannot be used takes its default or is dropped, with a warning in the log. Fields that
-  the driver does not know are kept. Invalid text shows the page again.
+  that cannot be used takes its default or is dropped, with a warning in the log. The value
+  `siri_mode` of an earlier version is dropped without a warning. Fields that the driver does
+  not know are kept. Invalid text shows the page again.
 - The text is not logged, only the device name in a warning.
 
 ## Device connection
@@ -611,7 +713,7 @@ run soon, and MRP joins after it
 - `Connected` can have only one protocol open. The actor tries to connect the missing protocol
   again and keeps the status, see [Missing protocol](#missing-protocol).
 - With the MRP join, Companion connects first and the status becomes `Connected`. MRP connects
-  next. Commands wait for MRP for at most 0.5 s. Siri over MRP waits for the end of the join.
+  next. Commands and Siri wait for MRP for at most 0.5 s.
   If MRP connects while Companion connects, both are used at once and there is no join.
 - When Companion fails for another reason than a network that is not ready, an MRP connect
   alone runs after it. When Companion takes longer than 0.5 s (its head start,
@@ -647,7 +749,7 @@ library ([ADR 0005](adr/0005-the-actor-keeps-its-own-connect-loop.md)). The `Sup
 connect function that is `Send`, connects only while a Remote uses the device, and knows one
 connection per device with one delay rule. The actor is not `Send`, also connects for a command
 (`connect_for_command`), has two protocols, needs the short retry window for a network that is
-not ready, and its link holds `Connected` until the first changes of the device
+not ready, and its link delays `Connected` until the first changes of the device
 (`CONNECTED_HOLD`).
 
 ### Connection in the library
@@ -666,9 +768,13 @@ the Remote shows the entities as available or not:
 - "While wanted" in the table: the `wanted` field of `DeviceEvent::Status` is true. The actor
   wants a connection: a `Connect` or a command asked for one, and no `Disconnect` came since. This
   is the case when the connection was lost or could not be made.
-- `Connected` is held until the next `Change` of the actor, at most 500 ms (`CONNECTED_HOLD`).
-  The link applies those changes, and the events queued with them, first. So the entities show
-  again with the state of the connection, not with the state from before it.
+- The link delays `Connected` until the next `Change` of the actor, at most 500 ms
+  (`CONNECTED_HOLD`). It applies those changes, and the events queued with them, first. So the
+  entities show again with the state of the connection, not with the state from before it.
+- The connect wait of the library is off (`connect_wait(Duration::ZERO)` in
+  `configuration::builder`). The device actor answers a command at once and keeps it waiting
+  while it connects. A wait in the library would delay the answer until the link shows
+  `Connected`, which can come up to `CONNECTED_HOLD` after the connect.
 - The library value `Wanted` is true while a Remote uses one of the entities of the device: the
   Remote subscribed to it, is not in standby and did not send `disconnect`. This value is not the
   `wanted` field of the actor. When a Remote starts to use the device (`Wanted::woken`), the link
@@ -676,8 +782,8 @@ the Remote shows the entities as available or not:
   when connected. After a pairing error it tries again. If a connect runs and fails, the next one
   starts at once, see [Reconnect](#reconnect).
 - When `Wanted` turns false after a `Connect` of the link (`Wanted::released`), the link sends
-  `Disconnect`. A release that comes together with its wake is handled in another way, see
-  [Release gate](#release-gate).
+  `Disconnect`. This is a device release. A device release that comes together with its wake is
+  handled in another way, see [Release gate](#release-gate).
 - A command also connects a device when `Wanted` is false. The link sends no `Disconnect` for
   that connection: it stays until `Wanted` turns true and then false again.
 - `Unreachable` and `Unauthorized` look the same on the Remote. A 503 answer for an entity of the
@@ -695,9 +801,9 @@ sent after a `Disconnect`. So a standby that ended before it was seen gets its o
 makes sure of this
 ([ADR 0034](adr/0034-the-command-that-finds-the-end-of-a-standby-first-sends-standbyended-before-itself.md)).
 
-- A release also counts when `Wanted` is already true again. For a release with its wake, after
-  which `Wanted` is true, the link sends only `StandbyEnded` in place of `Disconnect`. The
-  `Connect` of the link stays open, so the next standby sends `Disconnect`.
+- A device release also counts when `Wanted` is already true again. For a device release with
+  its wake, after which `Wanted` is true, the link sends only `StandbyEnded` in place of
+  `Disconnect`. The `Connect` of the link stays open, so the next standby sends `Disconnect`.
 - At `StandbyEnded` (`standby_ended` in `device/actor/mod.rs`), the actor ends the long remote
   runs that send and a kept hold whose run started. It keeps the commands, long runs and hold
   begins that wait. It closes nothing and stops no running connect. It starts the connect and
@@ -708,13 +814,13 @@ makes sure of this
   reach the actor before the link looks. When the run of that command has started, a later
   `StandbyEnded` ends it after its first step, if it is a long run or the run of a hold.
 - So the link and the command handlers of a device share a release gate (`ReleaseGate` in
-  `driver/release_gate.rs`): it holds its own `Wanted`, behind a lock. The first of them that
-  finds the release while `Wanted` is true sends `StandbyEnded`, a handler before its command,
-  while it holds the gate. The other then sends none.
+  `driver/release_gate.rs`): it has its own `Wanted`, behind a lock. The first of them that
+  finds the device release while `Wanted` is true sends `StandbyEnded`, a handler before its
+  command, while it has the lock of the gate. The other then sends none.
 - A handler takes nothing while `Wanted` is false, and a refused command does not look.
-- The link takes the releases of the gate as seen when it sends `Disconnect` and at a wake
-  without an open `Connect`, which is also its start. A release before the `Connect` does not
-  count.
+- The link takes the device releases of the gate as seen when it sends `Disconnect` and at a
+  wake without an open `Connect`, which is also its start. A device release before the `Connect`
+  does not count.
 
 ## Missing protocol
 
@@ -766,7 +872,7 @@ password that was not accepted again only when something shows that it may be ri
   MRP is then not allowed, the missing-protocol timer stops, the status stays `Connected`, and
   the actor sends `DeviceEvent::PasswordNeeded(true)`. The link sets the mark of the device, see
   [Marks](#marks). The event is not part of `DeviceEvent::Status`: the status does not change,
-  and a second `Connected` status would start the connected hold of the link again.
+  and a second `Connected` status would start the `CONNECTED_HOLD` delay of the link again.
 - When the configuration has another password than the connect sent, the error is of an earlier
   password. The device is not marked, no line about the password is logged, and MRP is tried
   with the password of the configuration. The warning of a failed MRP join is still logged.
@@ -878,8 +984,8 @@ Each kind module has `entity`, which builds the entity for the library.
   with `MediaPlayerCommand::from_name` of the library and maps it with `parse`. The power button
   sends the `toggle` command of the entity. Limits of the driver: repeat 20 (`MAX_REPEAT`), delay 5
   s (`MAX_DELAY`), 200 presses in a sequence (`MAX_PRESSES`). The driver lowers a higher repeat or
-  delay to its limit. The hold limit of 10 s is the limit of the library, which lowers a higher
-  hold. A repeat of 4 is used as 1: the Remote sends 4 for a held button (`limit_repeat`).
+  delay to its limit. The limit of 10 s for `hold` is the limit of the library, which lowers a
+  higher value. A repeat of 4 is used as 1: the Remote sends 4 for a held button (`limit_repeat`).
 - `select.rs`: options, current option, `update`, and `parse`, which gives a `SelectOp`.
   `device/commands.rs` uses `options`, `current` and `resolve` to find the option to set.
 - `sensor.rs`: entity (binary for `IsLive` and `VolumeControl`) and `update`. Seven sensors show
@@ -978,7 +1084,7 @@ lock gives this order.
   when the actor has accepted the command.
 - Each device has one command lock (`cmd_lock`). A command takes it at once when the device is
   connected, no other command waits and no command runs. Else it waits for the connect and then
-  for the lock, in the order of the commands. A long run (see [Long runs](#long-runs)) holds
+  for the lock, in the order of the commands. A long run (see [Long runs](#long-runs)) keeps
   the lock to its end. A new command ends its wait or its run and frees the lock. A stopped run
   releases held keys.
 - The calls of a command are planned when it has the lock (`plan` in `device/actor/run.rs`), so
@@ -1006,13 +1112,13 @@ lock gives this order.
 ### Long runs
 
 A long remote run is a `send_cmd` or a `send_cmd_sequence` with more than one press or a
-hold. It can take seconds, so other events must be able to end it.
+`hold` value. It can take seconds, so other events must be able to end it.
 
 - A new command for the device ends the long runs that run or wait (`stop_runs`). The new
   command then runs. A single command always runs to its end. A voice session does not end a
   run.
-- A `Disconnect` ends the long runs too, so a sequence sends nothing while the Remote sleeps.
-  They stay ended when a `Connect` in the disconnect wait keeps the connection.
+- A `Disconnect` ends the long runs too, so a sequence sends nothing while the Remote is in
+  standby. They stay ended when a `Connect` in the disconnect wait keeps the connection.
 - A lost connection does not end them: a long run of which nothing was sent is sent once more
   after the reconnect, see [Send again](#send-again).
 - A `StandbyEnded` ends only the long runs that send (`stop_sends`). The run of the press that
@@ -1154,7 +1260,7 @@ and sends them until the Apple TV got them.
 - At the release, the seek end first waits behind the begin (`queue_seek_end`): it waits for
   the connect and the command lock as a command does, and only then goes into the set, which is
   sent at once. So no command and no connect sends the end before the begin. This also covers a
-  release that comes just before a `Disconnect`, while another run holds the command lock. As
+  release that comes just before a `Disconnect`, while another run keeps the command lock. As
   the planner does for a tap of the end command, this clears the active seek when it is the
   same one. When the begin was not sent, the end does nothing on the device.
 - When they are sent: the next command sends each lost end (key up, end of fast forward, end of
@@ -1177,18 +1283,18 @@ and sends them until the Apple TV got them.
   ends was on the old connection, that connect may have found the set without them. So the
   method then sends them at once. On the same connection it does not, so an end that fails does
   not repeat without end.
-- Standby: the key up of `Menu` or `Home` wakes the Apple TV, also without its key down. The key
-  ups of the other keys and the seek ends do not. So while Companion reports standby, and while
-  the power state of the current Companion connection is still being read, these two ends stay
-  in the set and the other ends go out as usual (`WakeEnds` in `device/actor/holds.rs`). A power
-  state of an older connection counts as unknown. When the Apple TV leaves standby, or the read
-  ends without standby, the actor sends the held ends under the command lock (`with_wake_rule`);
-  a power-on command holds the lock, so they go out after its calls. A state that is still
-  unknown after the read sends them too: the read failed, or there is no Companion, so the state
-  can stay unknown, and a key that stays down on an awake Apple TV is worse than a wake. So the
-  hold during the read always ends. At the stop of the actor, held ends are not sent and are
-  lost. In standby the Apple TV refuses the end of a fast forward or rewind, so that end is
-  cleared.
+- Sleeping Apple TV: the key up of `Menu` or `Home` wakes the Apple TV, also without its key
+  down. The key ups of the other keys and the seek ends do not. So while Companion reports that
+  the Apple TV sleeps, and while the power state of the current Companion connection is still
+  being read, these two ends stay in the set and the other ends go out as usual (`WakeEnds` in
+  `device/actor/holds.rs`). A power state of an older connection counts as unknown. When the
+  Apple TV wakes, or the read ends and the Apple TV does not sleep, the actor sends the two ends
+  that stayed in the set under the command lock (`with_wake_rule`); a power-on command keeps the
+  lock, so they go out after its calls. A state that is still unknown after the read sends them
+  too: the read failed, or there is no Companion, so the state can stay unknown, and a key that
+  stays down on an awake Apple TV is worse than a wake. So the wait during the read always ends.
+  At the stop of the actor, the ends that stayed in the set are not sent and are lost. A
+  sleeping Apple TV refuses the end of a fast forward or rewind, so that end is cleared.
 - Limits: over MRP, ratv gives `Ok` for the release of a key hold when it is only queued. After
   a silent loss of the connection, the key is then not kept and can stay down after the
   reconnect. ratv sends keys over Companion when it is open, so this happens only without
@@ -1225,9 +1331,10 @@ list: the command is accepted and the error is only logged.
 ## Siri voice
 
 The voice assistant entity relays the audio of the Remote to Siri on the Apple TV. Siri starts
-over Companion; MRP is a fallback and a setting for finding errors
-([ADR 0013](adr/0013-siri-uses-companion-mrp-is-a-fallback.md)). Siri shows its answer on the
-TV. No text or speech goes back to the Remote.
+over Companion, and over MRP only when Companion is not connected
+([ADR 0013](adr/0013-siri-uses-companion-mrp-is-a-fallback.md),
+[ADR 0038](adr/0038-siri-has-no-protocol-setting.md)). Siri shows its answer on the TV. No text
+or speech goes back to the Remote.
 
 ```mermaid
 sequenceDiagram
@@ -1275,11 +1382,11 @@ sequenceDiagram
   Siri with `finish` before the next audio chunk. Each session sends one end event.
 - `VoiceStart` starts a connect if needed. When no connect runs, the actor refuses the start at
   once in two cases (`voice_start` in `device/actor/siri.rs`): there is no connection (after a
-  pairing error with the text of the pairing error), or the connection lacks the protocol of
-  the Siri mode (`siri_available`).
-- The Siri mode is a setting of each device (`SiriMode`): `Auto` uses ratv `start_siri`, `Mrp`
-  uses MRP only. A new mode reaches the actor with `UpdateConfig`. The session waits for the
-  connect and the MRP join as described in [Two protocols](#two-protocols).
+  pairing error with the text of the pairing error), or the connection has neither Companion
+  nor MRP (`siri_available`).
+- Siri starts with ratv `start_siri`: over Companion, and over MRP only when Companion is not
+  connected. The session waits for the connect and the MRP join as described in
+  [Two protocols](#two-protocols).
 - ratv allows one Siri session. A session waits up to 15 s (`SIRI_WAIT`) for the one before to
   end (`siri_lock`).
 - The handler calls `ready()` only after the actor has sent the Siri start to the Apple TV, or
@@ -1296,7 +1403,7 @@ sequenceDiagram
 ### Wake
 
 A sleeping Apple TV cannot start Siri. The session wakes it and starts Siri again, so that the
-voice button also works from standby.
+voice button also works while the Apple TV sleeps.
 
 - A Siri start over Companion fails with `Error::SiriAsleep` when the Apple TV sleeps. The session
   (`start_awake`) then wakes the Apple TV with `turn_on`, waits for a power state that is on and
@@ -1432,7 +1539,7 @@ actor sends a new definition of the entity when it does.
 - The link gives `DeviceEvent::MediaPlayer` to `EntityHandle::redefine`. The library keeps the
   attributes and the subscriptions, tells the Remotes that support it, and sends nothing for a
   definition that is equal to the one the entity has. A definition does not end the
-  `CONNECTED_HOLD` wait.
+  `CONNECTED_HOLD` delay.
 
 ### Reads and polls
 
@@ -1520,3 +1627,60 @@ Remote something new. The position pre-filter does this (`PositionFilter::apply`
   the missed changes). After its wake the Remote can show that old pair as the current position.
   So the link forgets the sent pair at each wake (`Wanted::woken`) and at each `Connected`
   (`PositionFilter::forget_pair`): the next pair of the actor then reaches the Remotes.
+
+## Limits
+
+The size and count limits of the driver, each under the file of its constant (below `src/`). The
+table does not list each timeout.
+
+| Constant                    | Value       | What it limits                                       |
+|-----------------------------|-------------|------------------------------------------------------|
+| `device/actor/mod.rs`       |             |                                                      |
+| `MAX_WAITING_CMDS`          | 8           | Commands that wait for the connect or a command      |
+| `COMMAND_MAX_WAIT`          | 10 s        | Longest wait of such a command                       |
+| `MAX_MESSAGES_IN_A_ROW`     | 256         | Messages that the actor handles in a row             |
+| `MAX_COMMAND_TIMEOUTS`      | 3 in 60 s   | Command timeouts before the connection is made again |
+| `device/actor/siri.rs`      |             |                                                      |
+| `SIRI_QUEUE`                | 256         | Audio chunks that wait for Siri                      |
+| `device/state.rs`           |             |                                                      |
+| `ItemArtwork::KEEP`         | 32          | Item keys with a remembered image                    |
+| `MAX_COMBOS`                | 64          | Audio output entries made from whole group sizes     |
+| `MAX_GROUP`                 | 4           | Devices besides the Apple TV in such an entry        |
+| `device/actor/app_icons.rs` |             |                                                      |
+| `MAX_WALK`                  | 256         | Icon requests of one walk over the app list          |
+| `MAX_FAILURES`              | 3           | Failed icon walks in a row                           |
+| `entities/remote.rs`        |             |                                                      |
+| `MAX_REPEAT`                | 20          | Repeat count of a command                            |
+| `MAX_PRESSES`               | 200         | Presses of a command sequence                        |
+| `MAX_DELAY`                 | 5 s         | Pause between commands                               |
+| `config_store.rs`           |             |                                                      |
+| `TEXT_CHARS`                | 255 chars   | Name, identifier or AirPlay password of a device     |
+| `BAD_KEEP`                  | 3           | Moved `config.json` files that are kept              |
+| `main.rs`                   |             |                                                      |
+| `ARTWORK_CACHE_MB`          | 16 MB       | Image cache on disk (`UC_ARTWORK_CACHE_SIZE_MB`)     |
+| `logging.rs`                |             |                                                      |
+| `REMOTE_TEXT_CHARS`         | 100 chars   | Text of a Remote in a log line or an error answer    |
+| `ERROR_TEXT_CHARS`          | 300 chars   | Text of an error answer                              |
+| `panics.rs`                 |             |                                                      |
+| `RESTARTS`                  | 3 in 10 min | Restarts of a device after a panic                   |
+| `setup/mod.rs`              |             |                                                      |
+| `MAX_WRONG_PINS`            | 3           | Wrong PINs or AirPlay passwords of one setup         |
+
+These channels have no size limit:
+
+- Messages to a device actor (`DeviceAddr` in `device/mod.rs`): the actor handles each message
+  when it comes, without a wait. Commands that must wait are counted in the actor
+  (`MAX_WAITING_CMDS`).
+- Device events (`EventSink` in `device/mod.rs`): the actor sends an event only for a change, and
+  the link of the device reads them in its loop.
+- Changed configurations (`EventSink` in `device/mod.rs`): sent only when a device finds new
+  values on the network.
+- Siri events (`VoiceStart` in `device/mod.rs`): a session sends at most one `Ready` and one
+  `End`.
+- Panics of actors and links (`PanicReport` in `panics.rs`): one entry per panic. After `RESTARTS`
+  restarts in `RESTART_WINDOW`, the next panic leaves the device without an actor.
+- Cache file jobs (`FileStore` in `config_store.rs`): a save is queued when the app list or the
+  audio output list changed. A delete is queued for a removed device and for a device that
+  reached the restart limit. A flush is queued at each cache read and when the driver stops.
+- Setup requests (`host` in `driver/host.rs`): a setup sends a few requests, and the library runs
+  one setup at a time.

@@ -56,7 +56,7 @@ for arg in "$@"; do
     fi
 done
 STEP=0
-# Debug lines of the driver show artwork, outputs, languages and the Siri mode.
+# Debug lines of the driver show artwork, outputs and languages.
 DRIVER_LOG_LEVEL="info,uc_intg_appletv=debug"
 
 echo "Where does the driver run?"
@@ -582,7 +582,7 @@ step "Siri" \
 "Hold the voice button on the Remote and say 'What is the weather today'. Release." \
 "Siri shows on the TV and answers.
 The Remote shows that the voice command ended (no error).
-The log shows 'mode Auto (Companion, else MRP)', then 'chunks', and no 'Siri failed' or WARN line." \
+The log shows 'chunks', and no 'Siri failed' or WARN line." \
 "recent_log 'Siri|voice|WARN|ERROR'"
 
 step "Siri on a sleeping Apple TV" \
@@ -601,14 +601,6 @@ step "Siri off on the Apple TV" \
 Then turn Siri on again on the Apple TV." \
 "The Remote shows an error right away: 'Siri is off on the Apple TV'. No listening animation stays.
 The log shows 'Siri is off' when you turn it off, and 'Siri failed: Siri is off on the device'." \
-"recent_log 'Siri|voice|WARN|ERROR'"
-
-step "Siri with MRP only" \
-"Run the setup again with 'Advanced setup' ticked, choose 'Configure a device' for the Apple TV and set 'Siri protocol' to 'MRP only'." \
-"Hold the voice button on the Remote and say 'What is the weather today'. Release.
-Then run the setup again with 'Advanced setup' ticked, choose 'Configure a device' for the Apple TV and set 'Siri protocol' back to Auto." \
-"The log shows 'mode MRP only'. Note in the answer if Siri answered on the TV.
-On tvOS 27 this can fail: Siri records but does not answer." \
 "recent_log 'Siri|voice|WARN|ERROR'"
 
 # ---------------------------------------------------------------- connection

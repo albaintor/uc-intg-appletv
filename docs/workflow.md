@@ -5,8 +5,8 @@ change is implemented before it is written down as a _change_ that agents (and h
 and the durable decisions made along the way are recorded as
 [Architecture Decision Records (ADRs)](adr/README.md). This page shows the flow; the details are in
 [openspec/README.md](../openspec/README.md) and the copy of the workflow schema at
-`openspec/schemas/spec-driven-with-adr/`. The decision to adopt it is
-[ADR 0001](adr/0001-adopt-openspec.md).
+[`openspec/schemas/spec-driven-with-adr/`](../openspec/schemas/spec-driven-with-adr/README.md).
+The decision to adopt it is [ADR 0001](adr/0001-adopt-openspec.md).
 
 ## The flow
 
@@ -17,11 +17,15 @@ flowchart TD
     SMALL -->|"No"| PROP["Propose a change (/openspec-propose)"]
     PROP --> ART["Fill artifacts<br/>proposal → specs → design → adr → tasks"]
     ART --> IMPL["Apply in phases<br/>all CI checks pass"]
+    IMPL --> MERGE["Pull request<br/>review, then merge to main"]
     ARCH["Archive after the merge (/openspec-archive-change)<br/>deltas merge into openspec/specs/"]
-    IMPL --> ARCH
+    MERGE --> ARCH
     ART -. "durable decisions" .-> ADR["Record as ADRs<br/>docs/adr/NNNN"]
     IMPL -. "durable decisions" .-> ADR
 ```
+
+The `/openspec-...` names are skills of a coding agent, see [Tooling](#tooling). Without an
+agent, use the CLI commands in [openspec/README.md](../openspec/README.md#working-on-it).
 
 ## What is a change
 
@@ -52,7 +56,8 @@ change.
 ## The living specs
 
 [`openspec/specs/`](../openspec/specs) describes what the driver _does_, one capability per
-folder. You do not hand-edit it, except its `## Purpose` (see the schema); it grows and changes
+folder. You do not hand-edit it, except its `## Purpose` (see the `specs` step in the
+[schema](../openspec/schemas/spec-driven-with-adr/schema.yaml)); it grows and changes
 when a change is archived. A change that alters released behavior carries a `MODIFIED` delta for
 the affected capability, which makes the behavior change reviewable next to the code.
 
@@ -60,7 +65,7 @@ the affected capability, which makes the behavior change reviewable next to the 
 
 - Complete the artifacts, then **apply** — work the `tasks.md` checklist. Every pull request
   passes the checks of the CI workflow. The checks and the commands to run them are in
-  [README.md, Development](../README.md#development).
+  [development.md, Development](development.md#development).
 - When the code has to differ from the plan, update **the change's artifacts** in the same PR. Do
   not change the code without a note in the artifacts.
 - A change is **archived after its pull request has merged**, not in that pull request: archiving
@@ -121,7 +126,8 @@ and others — and without any: `openspec init --tools <tool> --scope project` (
 `npx @fission-ai/openspec@2.4.1`, as above) installs the skills for the tool you use
 (`openspec init --help` lists them): `/openspec-propose`, `/openspec-apply-change`,
 `/openspec-archive-change` and the `/openspec` router, which picks the skill for a request in plain
-words. The files in `.claude` and `.agents` are ignored; for a tool that writes to another
+words. A coding agent reads the rules of the repository in [AGENTS.md](../AGENTS.md); `CLAUDE.md`
+links to it. The files in `.claude` and `.agents` are ignored; for a tool that writes to another
 folder, add that folder to `.git/info/exclude`. See
 [openspec/README.md](../openspec/README.md), which also describes the
 [validation](../openspec/README.md#validation) a change has to pass and how the

@@ -221,9 +221,8 @@ impl From<Artwork> for ShownArtwork {
 )]
 pub struct Snapshot {
     pub connected: bool,
-    /// Siri can be used with the connected protocols and the Siri mode. In MRP mode also true
-    /// while MRP joins. Set at connect, when a protocol closes, when the MRP join fails and when
-    /// the Siri mode changes.
+    /// Siri can be used with the connected protocols. Set at connect, when a protocol closes and
+    /// when the MRP join fails.
     pub siri: bool,
     pub power: Power,
     pub name: String,

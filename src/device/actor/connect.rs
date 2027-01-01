@@ -581,8 +581,7 @@ impl AppleTvActor {
         }
 
         self.s.connected = true;
-        // Companion is open, so only the MRP mode can need the join.
-        self.s.siri = siri_available(&tv, self.cfg.siri_mode) || join_mrp;
+        self.s.siri = siri_available(&tv);
         if !join_mrp {
             let own_uid = tv.mrp().and_then(ratv::mrp::Client::own_output_uid);
             dirty |= self.s.set_own_output_uid(own_uid);
@@ -771,7 +770,7 @@ impl AppleTvActor {
     fn protocol_lost(&mut self, protocol: Protocol, ctx: &mut Ctx<Self>) {
         let Some(tv) = &self.tv else { return };
         let mut dirty = Dirty::NONE;
-        let siri = siri_available(tv, self.cfg.siri_mode);
+        let siri = siri_available(tv);
         if self.s.siri != siri {
             self.s.siri = siri;
             dirty |= Dirty::CONNECTION;
@@ -1074,8 +1073,8 @@ impl AppleTvActor {
     /// device refused the connect or an endpoint is not known. The open protocols stay connected.
     /// Skipped while Siri or a fast forward or rewind is active: a new handle restarts the tasks
     /// of the connection, and a new MRP connection does not know about a running fast forward.
-    /// Not skipped when the MRP join starts: commands wait for it a short time, Siri over MRP
-    /// until it ends, and no fast forward runs yet. The check holds only at the start: a fast
+    /// Not skipped when the MRP join starts: commands and a Siri start wait for it a short
+    /// time, and no fast forward runs yet. The check holds only at the start: a fast
     /// forward that starts after the short wait can end through the new handle after the join.
     /// Later tries, after the join ended, are skipped as above.
     fn retry_missing(&mut self, ctx: &mut Ctx<Self>) {
@@ -1250,7 +1249,7 @@ impl AppleTvActor {
             lost_features(Protocol::Mrp)
         );
         let mut dirty = Dirty::NONE;
-        let siri = siri_available(tv, self.cfg.siri_mode);
+        let siri = siri_available(tv);
         if self.s.siri != siri {
             self.s.siri = siri;
             dirty |= Dirty::CONNECTION;
@@ -1644,18 +1643,9 @@ const fn lost_features(protocol: Protocol) -> &'static str {
     }
 }
 
-/// How long to wait for the MRP join.
-#[derive(Clone, Copy)]
-pub(super) enum JoinWait {
-    /// Until the end of the join wait, see [`MRP_JOIN_WAIT`].
-    Deadline,
-    /// Until the join ends.
-    Full,
-}
-
-/// Wait until a running connect has ended and then for the MRP join. The whole wait is at most
-/// [`CONNECT_WAIT`].
-pub(super) async fn connect_ended(wait: Option<ConnectWait>, join_wait: JoinWait) {
+/// Wait until a running connect has ended and then for the MRP join, until the end of the join
+/// wait, see [`MRP_JOIN_WAIT`]. The whole wait is at most [`CONNECT_WAIT`].
+pub(super) async fn connect_ended(wait: Option<ConnectWait>) {
     let Some(ConnectWait {
         mut status,
         mut mrp_join,
@@ -1668,15 +1658,7 @@ pub(super) async fn connect_ended(wait: Option<ConnectWait>, join_wait: JoinWait
         let Some(until) = *mrp_join.borrow_and_update() else {
             return;
         };
-        let joined = mrp_join.wait_for(Option::is_none);
-        match join_wait {
-            JoinWait::Full => {
-                let _ = joined.await;
-            }
-            JoinWait::Deadline => {
-                let _ = tokio::time::timeout_at(until, joined).await;
-            }
-        }
+        let _ = tokio::time::timeout_at(until, mrp_join.wait_for(Option::is_none)).await;
     };
     let _ = tokio::time::timeout(CONNECT_WAIT, ended).await;
 }
@@ -3729,7 +3711,7 @@ mod tests {
                 mrp_join: join.subscribe(),
             })
         };
-        let spawn = |join_wait| tokio::spawn(connect_ended(wait(), join_wait));
+        let spawn = || tokio::spawn(connect_ended(wait()));
         // Lets the spawned waiter run without moving the paused time.
         let settle = || async {
             for _ in 0..4 {
@@ -3737,7 +3719,7 @@ mod tests {
             }
         };
 
-        let task = spawn(JoinWait::Deadline);
+        let task = spawn();
         settle().await;
         assert!(!task.is_finished(), "connect runs");
         status.send_replace(DeviceStatus::Connected);
@@ -3746,7 +3728,7 @@ mod tests {
 
         // Own limit: the deadline of the MRP join does not come in the test.
         join.send_replace(Some(Instant::now() + LONG));
-        let task = spawn(JoinWait::Deadline);
+        let task = spawn();
         settle().await;
         assert!(!task.is_finished(), "MRP join runs");
         join.send_replace(None);
@@ -3757,41 +3739,31 @@ mod tests {
         // Own limit: the end time of the join that the test checks.
         let until = Instant::now() + MRP_JOIN_WAIT;
         join.send_replace(Some(until));
-        let first = spawn(JoinWait::Deadline);
+        let first = spawn();
         // Part of the time check: the second command comes in the wait of the first one.
         tokio::time::sleep(MRP_JOIN_WAIT / 2).await;
-        let second = spawn(JoinWait::Deadline);
+        let second = spawn();
         settle().await;
         assert!(!first.is_finished() && !second.is_finished());
         // Part of the time check: the end time of the join.
         tokio::time::sleep_until(until).await;
         settle().await;
         assert!(first.is_finished() && second.is_finished(), "same end time");
-
-        // Siri over MRP waits for the end of the join, past the end time.
-        let full = spawn(JoinWait::Full);
-        // Part of the time check: past the end time of the join.
-        tokio::time::sleep(MRP_JOIN_WAIT).await;
-        settle().await;
-        assert!(!full.is_finished(), "Siri over MRP waits for the join");
         join.send_replace(None);
-        settle().await;
-        assert!(full.is_finished(), "join ended");
 
-        // A join that does not end holds Siri over MRP at most `CONNECT_WAIT`.
-        join.send_replace(Some(Instant::now()));
-        let full = spawn(JoinWait::Full);
+        // A connect that does not end holds a command at most `CONNECT_WAIT`.
+        status.send_replace(DeviceStatus::Connecting);
+        let task = spawn();
         // Part of the time check: just before the end of `CONNECT_WAIT`.
         tokio::time::sleep(CONNECT_WAIT.saturating_sub(Duration::from_millis(1))).await;
         settle().await;
-        assert!(!full.is_finished());
+        assert!(!task.is_finished());
         // Part of the time check: the end of `CONNECT_WAIT`.
         tokio::time::sleep(Duration::from_millis(1)).await;
         settle().await;
-        assert!(full.is_finished(), "capped by CONNECT_WAIT");
-        join.send_replace(None);
+        assert!(task.is_finished(), "capped by CONNECT_WAIT");
 
-        let none = tokio::spawn(connect_ended(None, JoinWait::Full));
+        let none = tokio::spawn(connect_ended(None));
         settle().await;
         assert!(none.is_finished(), "nothing to wait for");
     }

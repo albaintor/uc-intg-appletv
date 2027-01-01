@@ -2,7 +2,7 @@
 name = "uc-intg-appletv"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.100"
+rust-version = "1.101"
 license = "MPL-2.0"
 description = "Apple TV integration for Unfolded Circle Remote Two/3"
 authors = ["Henrik Widlund"]
@@ -19,7 +19,7 @@ sensitive-logs = ["ratv/sensitive-logs"]
 
 [dependencies]
 uc_api = { git = "https://github.com/unfoldedcircle/api-model-rs", tag = "v0.28.0" }
-ratv = { git = "https://github.com/henrikwidlund/ratv", rev = "801b928a84c7840d868272111198eae256e72724", features = ["opus"] }
+ratv = { git = "https://github.com/henrikwidlund/ratv", rev = "7ad55d7a07dfbff7d7360e3aa4800806bc02cdd9", features = ["opus"] }
 # The Integration API server, the log output and the artwork store. A commit of `main`: no
 # release has the crate yet.
 ucr-integration = { git = "https://github.com/unfoldedcircle/integration-rust-sdk", rev = "2bc94049f4853166fbf059e7f90e504ee112868a", default-features = false, features = ["artwork", "logging"] }
@@ -49,10 +49,10 @@ log = "0.4"
 
 [dev-dependencies]
 # Pairing errors of ratv in setup tests. Same revision as `ratv`.
-ratv-hap = { git = "https://github.com/henrikwidlund/ratv", rev = "801b928a84c7840d868272111198eae256e72724" }
+ratv-hap = { git = "https://github.com/henrikwidlund/ratv", rev = "7ad55d7a07dfbff7d7360e3aa4800806bc02cdd9" }
 # AirPlay errors of ratv (password, home-only access) in device and setup tests. Same revision as
 # `ratv`.
-ratv-airplay = { git = "https://github.com/henrikwidlund/ratv", rev = "801b928a84c7840d868272111198eae256e72724" }
+ratv-airplay = { git = "https://github.com/henrikwidlund/ratv", rev = "7ad55d7a07dfbff7d7360e3aa4800806bc02cdd9" }
 # Plays the Remote in tests of the driver on ucr-integration.
 ucr-integration-testing = { git = "https://github.com/unfoldedcircle/integration-rust-sdk", rev = "2bc94049f4853166fbf059e7f90e504ee112868a" }
 # `SetupScript` gives a test a handle without a running driver, for its artwork store.
@@ -121,3 +121,5 @@ lto = true
 codegen-units = 1
 opt-level = "s"
 strip = true
+# Keeps the paths of the build machine out of the binary.
+trim-paths = "object"

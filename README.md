@@ -9,6 +9,7 @@ Remote.
 
 Contents:
 
+- [Terms](#terms)
 - [Features](#features)
 - [Compared to the built-in Apple TV integration](#compared-to-the-built-in-apple-tv-integration)
 - [Requirements](#requirements)
@@ -46,6 +47,18 @@ Contents:
 - [Credits](#credits)
 - [License](#license)
 
+## Terms
+
+- **Remote**: the Unfolded Circle Remote Two or Remote 3.
+- **Apple TV**, **device**: a device is one configured Apple TV with its entities. "Apple TV" is
+  the box itself, also one that is only found on the network.
+- **Entity**: what the Remote shows and controls for a device, for example the media player and
+  the remote entity.
+- **Standby**: always the standby of the Remote. An Apple TV sleeps or is asleep.
+- **Hold**, **release**: a hold is a held button of the Remote, and the release is its end.
+- **`hold` value**: the `hold` parameter of a command of the remote entity, a time. It is not a
+  hold as above.
+
 ## Features
 
 - **Media player**: power, playback, seek, fast forward and rewind, skip, chapters, volume and mute,
@@ -80,10 +93,10 @@ One pairing with one PIN covers all features.
 - Playback updates come when the Apple TV sends them. The driver asks for playback data only when
   the Remote or the Apple TV wakes. It reads the lists of apps, accounts and AirPlay devices every
   5 minutes. The built-in integration also asks the Apple TV every 10 seconds what plays.
-- Entities keep their state while the Remote sleeps. They do not show as unavailable when it wakes
-  up.
+- Entities keep their state while the Remote is in standby. They do not show as unavailable when
+  it wakes up.
 - _Pair a device again_ in the setup (_Advanced setup_).
-- _Siri protocol_ setting for each Apple TV and a log level choice in the setup (_Advanced setup_).
+- A log level choice in the setup (_Advanced setup_).
 
 The built-in integration has some things that this driver does not have:
 
@@ -188,19 +201,16 @@ With _Advanced setup_ ticked on the first page, the page also has:
 
 - _IP address (leave empty to search the network)_: leave it empty to find the Apple TV by
   search.
-- _Siri protocol_: keep it at _Auto_. Siri then uses Companion, the protocol of the iPhone remote,
-  and MRP only when Companion is not connected. _MRP only_ is only for finding errors. See
-  [Network and wake-up](#network-and-wake-up) for the protocols.
 - _When nothing plays, play/pause goes to the app on the screen_ is on by default. Play/pause
   then presses the Play/Pause key when the Apple TV reports that nothing plays, for example
   right after an app was opened. Turn it off to always send the play/pause media command. See
   [Known limits](#known-limits).
 
-Without _Advanced setup_, the Siri protocol and the play/pause option keep their values. An IP
-address that you entered stays while the Apple TV still has it, or while the search does not
-find the Apple TV. When the Apple TV has another address, or when you choose another Apple TV in
-_Apple TV on the network_, the driver uses the address that the search found. A link to another
-Apple TV always ends the entered address.
+Without _Advanced setup_, the play/pause option keeps its value. An IP address that you entered
+stays while the Apple TV still has it, or while the search does not find the Apple TV. When the
+Apple TV has another address, or when you choose another Apple TV in _Apple TV on the network_,
+the driver uses the address that the search found. A link to another Apple TV always ends the
+entered address.
 
 _Configure a device_ has two more fields:
 
@@ -273,6 +283,8 @@ To build and run it from the source code:
 ```shell
 cargo run --release
 ```
+
+Ctrl-C stops the driver. On Linux and macOS, SIGTERM stops it too.
 
 After the driver starts, add it on the Remote:
 
@@ -371,14 +383,16 @@ The media player shows the volume controls that the Apple TV reports:
 | It can change the volume, without the `ABSOLUTE` capability (HDMI CEC). | The volume up and down keys and mute toggle. |
 | It can change the volume, with the `ABSOLUTE` capability.               | The keys, mute toggle and the volume slider. |
 
+The Apple TV reports the `ABSOLUTE` capability when it plays on AirPlay speakers or a HomePod.
+
 Mute and unmute show only when the Apple TV can change the volume and reports the `MUTE`
 capability.
 
-- Volume control works only if the Apple TV can change the volume of the TV or receiver (HDMI CEC).
-  Otherwise the media player does not show the volume controls. The volume buttons and simple
-  commands of the remote entity stay, but they do nothing. A volume command from an activity
-  still comes to the driver: for set volume and set mute, the driver writes a log line.
-  The _Volume control_ sensor shows off.
+- Volume control works only if the Apple TV can change the volume: of the TV or receiver with
+  HDMI CEC, or of AirPlay speakers or a HomePod that it plays on. Otherwise the media player
+  does not show the volume controls. The volume buttons and simple commands of the remote entity
+  stay, but they do nothing. A volume command from an activity still comes to the driver: for
+  set volume and set mute, the driver writes a log line. The _Volume control_ sensor shows off.
 - With HDMI CEC, the Apple TV reports no volume level and cannot set the mute. The media player
   then shows only the volume up and down keys and mute toggle. Mute toggle presses the Mute key.
   The volume slider of the Remote 3 is a hardware control, so it stays, but it does nothing.
@@ -396,7 +410,8 @@ capability.
 - A newly added Apple TV shows all media player controls until it reports what it supports. While
   the Apple TV is not connected, the media player keeps the controls it had last.
 - A control on an activity page that uses a hidden media player feature, for example the volume
-  slider without HDMI CEC, is not shown until the Apple TV reports the feature again.
+  slider while the Apple TV does not report `ABSOLUTE`, is not shown until the Apple TV reports
+  the feature again.
 
 ### Playback
 
@@ -470,6 +485,10 @@ capability.
   says so too. Set _Allow Access_ to _Everyone_ or to _Anyone on the Same Network_. The media
   info comes back the next time the Remote wakes or connects to the Apple TV; no setup is
   needed.
+- **The list of devices in the setup shows the Apple TV with `!` and _Pair again_**: the Apple TV
+  rejects the pairing of the driver. Run the setup again, tick _Advanced setup_ on the first page
+  and choose _Pair a device again_. With only one configured device, the setup shows the list of
+  devices only in _Remove a device_.
 - **The Apple TV shows no PIN**: _Require Password_ is on in the AirPlay settings of the Apple
   TV. Start the setup again: it then asks for the AirPlay password in place of the PIN. Or turn
   the setting off for the pairing.
@@ -478,8 +497,8 @@ capability.
   The list of devices in the setup shows the device with `!` and _AirPlay password needed_.
   Run the setup again and use _Configure a device_. The page of the device shows
   _The Apple TV asks for an AirPlay password._ Enter the password in the field
-  _AirPlay password_. With only one configured device, the setup shows no list of devices; the
-  page of the device still shows the text.
+  _AirPlay password_. With only one configured device, _Configure a device_ shows no list of
+  devices; the page of the device still shows the text.
   - The Apple TV locks its password check after 7 wrong passwords. It shows nothing on its
     screen. How long the lock lasts is not known.
   - The driver does not try a stored password again that the Apple TV did not accept. It tries
@@ -491,15 +510,14 @@ capability.
   - A device without a stored password tries again when a Remote wakes.
 - **The Apple TV is not found after a tvOS update**: run the setup again, use
   _Configure a device_ and choose it in _Apple TV on the network_. The entity ids stay the same.
-- **Siri does nothing**: Siri must be on in Settings > General > Siri on the Apple TV. Keep
-  _Siri protocol_ of the Apple TV at _Auto_ (_Configure a device_ in the setup, with
-  _Advanced setup_).
+- **Siri does nothing**: Siri must be on in Settings > General > Siri on the Apple TV.
 - **No volume controls, or volume does nothing**: the media player shows only the volume
-  controls that the Apple TV reports. When the Apple TV cannot change the volume of the TV or
-  receiver (no HDMI CEC), the media player shows no volume controls. With HDMI CEC, it shows the
-  volume up and down keys and mute toggle; the volume slider of the Remote 3 then does nothing.
-  For volume control, the Apple TV must control the TV or receiver with HDMI CEC.
-  See [Volume](#volume).
+  controls that the Apple TV reports. When the Apple TV cannot change the volume (no HDMI CEC,
+  no AirPlay speakers and no HomePod), the media player shows no volume controls. With HDMI CEC,
+  it shows the volume up and down keys and mute toggle; the volume slider of the Remote 3 then
+  does nothing.
+  For volume control, the Apple TV must control the TV or receiver with HDMI CEC, or play on
+  AirPlay speakers or a HomePod. See [Volume](#volume).
 - **The Apple TV stays unavailable after an error in the driver**: after such an error, the driver
   starts the Apple TV again, at most 3 times in 10 minutes. After the next error it stays
   unavailable. To start it again, run the setup again and finish _Configure a device_ for the
@@ -568,8 +586,7 @@ MRP (Media Remote Protocol) gives most of the playback data.
   fails, the driver tries again at once.
 - A command that comes while the driver connects waits up to 10 seconds for the connection.
   After that, the command is dropped.
-- The driver connects Companion first. Commands wait at most 0.5 seconds for MRP. Siri in the
-  _MRP only_ mode waits for the MRP connect, also at most 10 seconds.
+- The driver connects Companion first. Commands and Siri wait at most 0.5 seconds for MRP.
 - The driver connects again at once when a connection that was up for 30 seconds or more is lost,
   when 3 commands or state reads time out within 60 seconds, and after a new pairing, address,
   device ids or play/pause option. The entities keep their state, and become unavailable only if
@@ -598,8 +615,8 @@ files and `UC_DATA_HOME` the folder of the cache files, see
   `20261219T101500Z`. Only the newest 3 of these files are kept. The driver then starts without
   devices.
 - A device whose key an earlier device has is skipped.
-- Another value of a device that cannot be used, for example an unknown _Siri protocol_ from a
-  newer version, takes its default with a warning in the log.
+- Another value of a device that cannot be used takes its default with a warning in the log.
+- The value `siri_mode` of a device, which earlier versions stored, is dropped.
 - A name that cannot be used is replaced by the identifier. A known identifier that cannot be
   used is dropped.
 - An AirPlay password that cannot be used (not a text, empty, or longer than 255 characters) is
@@ -611,17 +628,25 @@ files and `UC_DATA_HOME` the folder of the cache files, see
 ### Press-and-hold
 
 `UC_PRESS_AND_HOLD` is for tests. With `1` or `true`, the remote entity and the media player take
-a held button as one hold. The cursor keys, Select, Back, Home and the key of `PLAY_PAUSE_KEY`
-stay down until the button is released, as a long press on the Apple TV remote. Fast forward and
-rewind run until then. Volume up, volume down, skip forward and skip backward repeat until then.
-Each other command runs once. It is off by default: the Remote sends a tap at the press of a
-physical button, before the hold. A held command that runs once can therefore run twice: a held
-`play_pause` then changes nothing, and a held `next` skips two tracks. A hold of one entity ends
-a hold of the other entity of the same Apple TV. It needs a Remote firmware newer than 2.15.0
-(Integration API 0.22): firmware 2.15.0 and older does not know the feature `press_and_hold` and
-sends a held button as repeated commands. It is not checked yet that a Remote sends a hold for a
-button of the media player. A value other than `1`, `true`, `0`, `false` or an empty value keeps
-press-and-hold off, and the driver logs a warning.
+a held button as one hold:
+
+- The cursor keys, Select, Back, Home and the key of `PLAY_PAUSE_KEY` stay down until the button
+  is released, as a long press on the Apple TV remote.
+- Fast forward and rewind run until then.
+- Volume up, volume down, skip forward and skip backward repeat until then.
+- Each other command runs once.
+- A hold of one entity ends a hold of the other entity of the same Apple TV.
+
+It is off by default: the Remote sends a tap at the press of a physical button, before the hold.
+A held command that runs once can therefore run twice: a held `play_pause` then changes nothing,
+and a held `next` skips two tracks.
+
+It needs a Remote firmware newer than 2.15.0 (Integration API 0.22): firmware 2.15.0 and older
+does not know the feature `press_and_hold` and sends a held button as repeated commands. It is
+not checked yet that a Remote sends a hold for a button of the media player.
+
+A value other than `1`, `true`, `0`, `false` or an empty value keeps press-and-hold off, and the
+driver logs a warning.
 
 ### Log format
 
@@ -674,168 +699,43 @@ such as `<4>`:
 
 ## Build
 
-Needs Rust 1.100 or later. `rust-toolchain.toml` pins the version for builds and checks. Install
-it with `rustup toolchain install`.
-
-```shell
-cargo build --release
-```
-
-The default feature `mdns` announces the driver with mDNS. A build with `--no-default-features`
-does not announce it.
+For developers. How to build the driver from the source code:
+[docs/development.md, Build](docs/development.md#build).
 
 ### Release
 
-The release build for the Remote is a static binary for `aarch64-unknown-linux-musl`, built on
-an arm64 Linux host with `RUSTFLAGS="-C target-cpu=cortex-a55"`, the CPU of the Remote. It needs
-no toolchain download. It is built with `--no-default-features`, which leaves out the mDNS
-announcement of the driver: the Remote turns the announcement off for a driver that it runs. The
-search for Apple TVs with mDNS is not part of that feature and stays. See
-`.github/workflows/build.yml`.
-
-A tag like `v1.2.3` creates a GitHub release with the archive
-for the Remote and binaries for Linux and Windows, for amd64 and arm64.
-A tag with `-`, like `v1.2.3-beta.1`, creates a pre-release.
-Push the tag with git and let the workflow create the release. Do not publish the release in
-the GitHub release page: a published release takes no new files, so the workflow cannot add them.
-
-A release needs all of these:
-
-- **Tag format**: a tag that is not a version like `v1.2.0` or `v1.2.0-pre01`, or that is too
-  long (see below), stops the build, the GitHub release and the Docker images. Both workflows
-  check it with `tools/release.sh --check-tag <tag>`. Delete such a tag: while it exists, builds
-  of later commits on `main` can fail.
-- **Release notes**: the tag needs a section for its version, without the `v`, in
-  `CHANGELOG.md`, and the section needs text. Without it, the build, the GitHub release and the
-  Docker images stop. Both workflows check it with `tools/release.sh --check-notes <tag>`.
-- **Tag on `main`**: the commit of the tag must be on `main`. If it is not, nothing is released
-  and no Docker image is pushed.
-- **CI passes**: the CI run on `main` for the commit of the tag must pass. Both workflows wait
-  for it, at most 20 minutes. Without a passed run, no release is published and the Docker image
-  gets no tag.
-
-`tools/release.sh [--dry-run] <version>` does these steps: it moves `[Unreleased]` in
-`CHANGELOG.md` to a section for the version, opens the editor, commits, adds the tag, and after a
-yes pushes `main` and the tag. `--dry-run` shows the change to `CHANGELOG.md` and changes no file.
-It stops when the version is longer than 15 characters (pre-release) or 14 characters (stable), so
-that dev builds after the tag fit in 20 characters.
+How a version tag makes a release: [docs/development.md, Release](docs/development.md#release).
 
 ### Version string
 
-The `driver.json` of an install archive allows a version of at most 20 characters, and all builds
-use this rule. `build.rs` counts bytes: a version tag is ASCII, so each character is one byte. A
-commit after a tag gets `<tag>g<hash>` after a pre-release tag (for example
-`0.0.4-pre02g515633c`), or `<tag>-g<hash>` after a stable tag (for example `0.0.4-g515633c`).
-The hash is cut to fit. The build fails when fewer than 4 hash characters fit.
-A tagged commit gets the tag. When `git describe` finds no version tag, the version is the commit
-hash; `build.rs` cuts it to fit.
-
-The version is `UC_VERSION` when it is set, without a leading `v`. The Docker workflow sets it to
-the image version, and the build of the Remote package sets it on each run with the rule above.
-Without `UC_VERSION`, `build.rs` makes the version from `git describe` with the same rule. A build
-gets `+d` at the end when the build inputs (`src`, `resources`, `locales`, `.cargo`, the Cargo
-files, `rust-toolchain.toml` and the build scripts) have changes that are not committed, or files
-that git does not track. Files that git ignores do not count. After a tag, the mark takes the room
-of hash characters and is left out when fewer than 4 hash characters would be left. On a tagged
-commit, it is left out when the version would be longer than 20 bytes. A build without git data has
-the version `<Cargo.toml version>-non-git`. A version that is longer than 20 bytes stops the build.
-
-`UC_RELEASE_DATE` (`YYYY-MM-DD`) sets the release date. The release and Docker workflows set it to
-the build date. Without it, the date of `resources/driver.json` is used. The driver does not start
-with a date in another form.
+How a build gets its version and release date:
+[docs/development.md, Version string](docs/development.md#version-string).
 
 ### Development
 
-How the driver works: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
-
-Comments wrap at 100 columns. Stable rustfmt cannot do this, so `tools/fmt-comments.sh` formats
-the code and wraps the comments with nightly rustfmt of a fixed date. CI checks it. The pre-commit
-hook in `.githooks` checks it before each commit, once it is turned on with
-`git config core.hooksPath .githooks`.
-
-Install once:
-
-```shell
-rustup toolchain install
-rustup component add rustfmt clippy llvm-tools-preview
-rustup toolchain install "$(tools/fmt-comments.sh --toolchain)" --profile minimal --component rustfmt
-cargo install cargo-llvm-cov cargo-audit cargo-deny
-cargo install --locked --features cli "cargo-about@$(tools/third-party-licenses.sh --version)"
-git config core.hooksPath .githooks
-```
-
-Checks:
-
-```shell
-test "$(sed -nE 's/^FROM rust:([0-9.]+)-.*/\1/p' Dockerfile)" = "$(sed -nE 's/^channel = "(.*)"/\1/p' rust-toolchain.toml)"
-cargo fmt --all --check
-tools/fmt-comments.sh --check
-tools/spdx-check.sh
-tools/release.sh --check-notes "v$(sed -nE 's/^## \[([0-9][^]]*)\].*/\1/p' CHANGELOG.md | head -n 1)"
-cargo clippy --locked --all-targets -- -D warnings
-cargo clippy --locked --all-targets --no-default-features -- -D warnings
-cargo clippy --locked --all-targets --features sensitive-logs -- -D warnings
-cargo test --locked --no-fail-fast
-RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --document-private-items
-tools/third-party-licenses.sh --check
-cargo fmt --all --check --manifest-path tools/remote-sim/Cargo.toml
-cargo clippy --locked --all-targets --manifest-path tools/remote-sim/Cargo.toml -- -D warnings
-cargo test --locked --manifest-path tools/remote-sim/Cargo.toml --no-fail-fast
-RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --document-private-items --manifest-path tools/remote-sim/Cargo.toml
-cargo llvm-cov --locked --all-features --summary-only --ignore-filename-regex '(test_support|tests)\.rs' --fail-under-lines 75
-cargo deny --locked check
-cargo deny --locked --manifest-path tools/remote-sim/Cargo.toml check
-cargo audit
-cargo audit --file tools/remote-sim/Cargo.lock
-OPENSPEC_TELEMETRY=0 npx --yes --ignore-scripts @fission-ai/openspec@2.4.1 schema validate spec-driven-with-adr
-OPENSPEC_TELEMETRY=0 npx --yes --ignore-scripts @fission-ai/openspec@2.4.1 validate --changes --strict --no-interactive
-OPENSPEC_TELEMETRY=0 npx --yes --ignore-scripts @fission-ai/openspec@2.4.1 validate --specs --strict --no-interactive
-python3 tools/openspec-version.py
-```
-
-These are the checks of CI. The `test` line checks that the Dockerfile and `rust-toolchain.toml`
-name the same Rust version. CI also runs the tests on the computer targets of the release, and
-`cargo check` with the minimum Rust version (`rust-version` in `Cargo.toml`). `cargo audit` and
-`cargo deny` run when a `Cargo.toml`, a `Cargo.lock` or `deny.toml` changes, and daily.
-CI sets `RUSTFLAGS="-D warnings"` for all steps, so a compiler warning also fails the test and
-coverage steps there. The OpenSpec checks need Node 22.20 or newer; see
-[docs/workflow.md](docs/workflow.md).
-
-The `sensitive-logs` feature adds trace logs with the full Apple TV messages, and debug logs with
-the fields of MRP messages during Siri. They can hold text input and account names: use it only
-for tests, never in a release.
-
-Add the changes for users to `CHANGELOG.md`. A release uses the section of its version as release
-notes.
-
-ratv is a git dependency with a fixed commit. To test local ratv changes, add this to
-`~/.cargo/config.toml` and remove it when you are done:
-
-```toml
-[patch."https://github.com/henrikwidlund/ratv"]
-ratv = { path = "/path/to/ratv/crates/ratv" }
-```
-
-How to write an allocation test, and the rules for waits in tests:
-[CONTRIBUTING.md](CONTRIBUTING.md#writing-tests).
+The tools to install and the check commands:
+[docs/development.md, Development](docs/development.md#development).
 
 ### Device tests
 
-`tools/manual_test.sh` runs the tests that need a person, and the tests that `tools/remote-sim` does
-not have yet. It uses a real Apple TV and Remote and runs one step at a time.
-It saves the results to `test-results/manual-test-results-<time>.md`.
-
-`tools/remote-sim` tests the driver with a real Apple TV without a Remote. See
-[tools/remote-sim/README.md](tools/remote-sim/README.md).
+The tests with a real Apple TV and a real Remote:
+[docs/development.md, Device tests](docs/development.md#device-tests).
 
 ## Links
 
+- [CHANGELOG.md](CHANGELOG.md): the changes of each version.
+- [docs/development.md](docs/development.md): build, release, checks and device tests.
 - [CONTRIBUTING.md](CONTRIBUTING.md): how to help.
+- [AGENTS.md](AGENTS.md): project rules for AI agents and developers.
 - [SECURITY.md](SECURITY.md): how to report a security problem.
 - [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md): rules for the community.
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how the driver works.
-- [docs/workflow.md](docs/workflow.md): how to plan a change, and where decisions are recorded.
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): parts, states and data flow.
+- [docs/workflow.md](docs/workflow.md): how changes are planned and decisions are recorded.
+- [docs/adr/README.md](docs/adr/README.md): the architecture decision records (ADRs).
+- [openspec/README.md](openspec/README.md): how work is planned with OpenSpec.
 - [tools/remote-sim/README.md](tools/remote-sim/README.md): device tests without a Remote.
+- [docs/device-notes.md](docs/device-notes.md): Apple TV and tvOS behavior that the driver
+  depends on, with links to the text that describes it.
 
 ## Credits
 

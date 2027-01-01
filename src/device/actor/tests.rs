@@ -6,7 +6,7 @@
 use super::connect::Refusal;
 use super::ctx::tests::ready_rx;
 use super::*;
-use crate::config_store::{FileStore, SiriMode};
+use crate::config_store::FileStore;
 use crate::device::{Command, DeviceAddr, Request, SiriEvent};
 use crate::panics::{PanicReport, Part};
 use crate::test_support::{WAIT_LIMIT, artwork_store, until, until_async_within};
@@ -1238,25 +1238,6 @@ async fn loop_yields_after_a_burst_of_messages() {
         }
         let seen = task.await.expect("task");
         assert_eq!(MAX_MESSAGES_IN_A_ROW, seen);
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn siri_mode_change_without_connection_changes_nothing() {
-    local(async {
-        let actor = idle_actor("siri-mode");
-        // Without a connection, a new computation would give false.
-        let set = actor.send(Run(|act: &mut AppleTvActor| act.s.siri = true));
-        set.await.expect("send");
-        let mut cfg = crate::config_store::tests::device();
-        cfg.siri_mode = SiriMode::Mrp;
-        let update = actor.send(DeviceMsg::UpdateConfig(cfg));
-        update.await.expect("send");
-        let mode = actor.send(Run(|act: &mut AppleTvActor| act.cfg.siri_mode));
-        assert_eq!(SiriMode::Mrp, mode.await.expect("send"));
-        let siri = actor.send(Run(|act: &mut AppleTvActor| act.s.siri));
-        assert!(siri.await.expect("send"), "not changed");
     })
     .await;
 }
