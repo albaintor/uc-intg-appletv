@@ -22,14 +22,14 @@ Contributions must also follow the other rules in this document.
 Please do:
 
 - **DO** follow the style of the file you change, even if it differs from the general guidelines.
-- **DO** run the checks in [Development](README.md#development) before you push, for example
-  `tools/fmt-comments.sh` (needs nightly rustfmt) and `cargo clippy`.
+- **DO** run the checks in [Development](docs/development.md#development) before you push, for
+  example `tools/fmt-comments.sh` (needs nightly rustfmt) and `cargo clippy`.
 - **DO** keep discussions focused. For a new topic, open a new issue.
 - **DO** update the docs in the same commit when a change makes them wrong or adds something that
-  belongs in them: the doc comments, `README.md`, `docs/ARCHITECTURE.md`,
-  `tools/remote-sim/README.md` and each other doc that the change makes wrong (for example
-  `CONTRIBUTING.md` when a check changes). ADRs, OpenSpec changes and `openspec/specs/` have
-  their own rules ([docs/workflow.md](docs/workflow.md)).
+  belongs in them: the doc comments, `README.md`, `docs/ARCHITECTURE.md`, `docs/development.md`,
+  `docs/device-notes.md`, `tools/remote-sim/README.md` and each other doc that the change makes
+  wrong (for example this file when a check changes). ADRs, OpenSpec changes and
+  `openspec/specs/` have their own rules ([docs/workflow.md](docs/workflow.md)).
 
 Please do not:
 
@@ -56,7 +56,7 @@ why they are needed.
     - Use a name that shows the purpose, for example `githubhandle/bug-description` or `githubhandle/feat-issue_id`.
 4. Make your changes on the branch.
     - Non-trivial work: plan a change first, see [docs/workflow.md](docs/workflow.md).
-    - See [Build](README.md#build) for how to build.
+    - See [Build](docs/development.md#build) for how to build.
     - Add the changes for users to `CHANGELOG.md` under `[Unreleased]`: one short line each, in
       words that users of the Remote understand.
 5. Add tests for your change, if applicable.
@@ -66,7 +66,7 @@ why they are needed.
       See [Waits in tests](#waits-in-tests).
     - Commit new files in `proptest-regressions/`. A property test that fails makes this folder
       and writes the case there, and the test runs it first after that.
-6. Run the checks in [Development](README.md#development).
+6. Run the checks in [Development](docs/development.md#development).
     - All checks must pass. CI sets `RUSTFLAGS="-D warnings"`, so a compiler warning also fails
       the test and coverage steps there.
 7. Commit your changes.

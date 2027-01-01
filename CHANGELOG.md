@@ -6,7 +6,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 A release takes the text of its section as release notes. Before a release, rename `[Unreleased]`
 to the version without the `v`, for example `[0.0.2] - 2026-12-07`. Then add a new empty
-`[Unreleased]` section above it. `tools/release.sh` does this, see [Build](README.md#build).
+`[Unreleased]` section above it. `tools/release.sh` does this, see
+[Release](docs/development.md#release).
 A section without text stops the release. Release `v0.0.1` and the pre-releases of `v0.0.2` have
 their notes only on GitHub.
 

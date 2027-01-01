@@ -17,15 +17,15 @@ flowchart TD
     SMALL -->|"No"| PROP["Propose a change (/openspec-propose)"]
     PROP --> ART["Fill artifacts<br/>proposal → specs → design → adr → tasks"]
     ART --> IMPL["Apply in phases<br/>all CI checks pass"]
+    IMPL --> MERGE["Pull request<br/>review, then merge to main"]
     ARCH["Archive after the merge (/openspec-archive-change)<br/>deltas merge into openspec/specs/"]
-    IMPL --> ARCH
+    MERGE --> ARCH
     ART -. "durable decisions" .-> ADR["Record as ADRs<br/>docs/adr/NNNN"]
     IMPL -. "durable decisions" .-> ADR
 ```
 
-`/openspec-propose`, `/openspec-apply-change` and `/openspec-archive-change` are OpenSpec skills
-for a coding agent. [Tooling](#tooling) says how to install them.
-[openspec/README.md](../openspec/README.md) has the CLI commands for propose and archive.
+The `/openspec-...` names are skills of a coding agent, see [Tooling](#tooling). Without an
+agent, use the CLI commands in [openspec/README.md](../openspec/README.md#working-on-it).
 
 ## What is a change
 
@@ -65,7 +65,7 @@ the affected capability, which makes the behavior change reviewable next to the 
 
 - Complete the artifacts, then **apply** — work the `tasks.md` checklist. Every pull request
   passes the checks of the CI workflow. The checks and the commands to run them are in
-  [README.md, Development](../README.md#development).
+  [development.md, Development](development.md#development).
 - When the code has to differ from the plan, update **the change's artifacts** in the same PR. Do
   not change the code without a note in the artifacts.
 - A change is **archived after its pull request has merged**, not in that pull request: archiving

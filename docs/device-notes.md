@@ -20,7 +20,7 @@ The column "tvOS" names a version only where the linked text names one.
 | The Apple TV locks its password check after 7 wrong AirPlay passwords. How long the lock lasts is not known. | | [ARCHITECTURE.md, Refused AirPlay password](ARCHITECTURE.md#refused-airplay-password) |
 | With _Allow Access_ on _Only People Sharing This Home_, the Apple TV refuses the connection for the media info. | | [ARCHITECTURE.md, Home-only access](ARCHITECTURE.md#home-only-access) |
 | Right after a wrong PIN, the Apple TV refuses a new pairing for a short time. | | [ARCHITECTURE.md, Pairing](ARCHITECTURE.md#pairing) |
-| In standby the Apple TV refuses the end of a fast forward or rewind. | | [ARCHITECTURE.md, Lost ends](ARCHITECTURE.md#lost-ends) |
+| A sleeping Apple TV refuses the end of a fast forward or rewind. | | [ARCHITECTURE.md, Lost ends](ARCHITECTURE.md#lost-ends) |
 | The key up of Menu or Home wakes the Apple TV, also without its key down. | | [ARCHITECTURE.md, Lost ends](ARCHITECTURE.md#lost-ends) |
 | tvOS can ignore a Wake key. | | [ARCHITECTURE.md, Wake](ARCHITECTURE.md#wake) |
 | The Apple TV can keep the media controls of a paused app whose item it no longer has, and sends no change for that. | | [ARCHITECTURE.md, Reads and polls](ARCHITECTURE.md#reads-and-polls) |

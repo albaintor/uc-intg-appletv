@@ -31,15 +31,15 @@ These rules are for work with AI agents.
   [ADR 0004](docs/adr/0004-ratv-stays-a-generic-apple-tv-library.md)); a change that belongs in a
   library is reported, not built in the driver, unless the user asks for a workaround in the
   driver.
-- Run the check commands in [README.md](README.md#development) (not its install lines) before you
-  say that code work is ready.
+- Run the check commands in [docs/development.md](docs/development.md#development) (not its
+  install lines) before you say that code work is ready.
 - Add a line under `## [Unreleased]` in `CHANGELOG.md` for a change that users notice, in the
   same commit: one short line, in words that users of the Remote understand.
 - Update the docs in the same commit when a change makes them wrong or adds something that
-  belongs in them: the doc comments, `README.md`, `docs/ARCHITECTURE.md`,
-  `tools/remote-sim/README.md` and each other doc that the change makes wrong (for example
-  `CONTRIBUTING.md` when a check changes). ADRs, OpenSpec changes and `openspec/specs/` have
-  their own rules ([docs/workflow.md](docs/workflow.md)).
+  belongs in them: the doc comments, `README.md`, `docs/ARCHITECTURE.md`, `docs/development.md`,
+  `docs/device-notes.md`, `tools/remote-sim/README.md` and each other doc that the change makes
+  wrong (for example `CONTRIBUTING.md` when a check changes). ADRs, OpenSpec changes and
+  `openspec/specs/` have their own rules ([docs/workflow.md](docs/workflow.md)).
 - Follow
   [ADR 0019](docs/adr/0019-a-fix-for-an-unseen-apple-tv-case-waits-for-device-evidence.md) for a
   fix for an Apple TV or tvOS case.
@@ -111,14 +111,14 @@ These rules are for work with AI agents. For a contributor, step 6 of the
 
 - Do not run cargo build, test or clippy while code is still being edited. During review rounds,
   run only the checks for what changed. Run the full check set
-  ([README.md](README.md#development)) once, after a full review finds nothing new. A failure
-  there starts one more fix round.
+  ([docs/development.md](docs/development.md#development)) once, after a full review finds
+  nothing new. A failure there starts one more fix round.
 - Build with the dev profile. Use a release build only when the result depends on it. Run the
   touched tests in one call per crate.
 - A change that only touches `.md` files needs no build or test run. It still needs
   `python3 tools/openspec-version.py`, a change to `CHANGELOG.md` also
   `tools/release.sh --check-notes`, and a change under `openspec/` the OpenSpec validate commands
-  ([README.md](README.md#development)).
+  ([docs/development.md](docs/development.md#development)).
 - A change that only touches comments in a `.rs` file still needs `tools/fmt-comments.sh --check`
   (the wrap), `cargo clippy` and `cargo doc` (the lints and the links of doc comments), and
   `cargo test` when the comment is in test code: `waits_use_the_wait_limit` checks the labels of

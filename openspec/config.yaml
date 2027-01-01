@@ -45,7 +45,7 @@ context: |
   tools/openspec-version.py`, which checks that every command names the pinned OpenSpec version.
   When a Cargo.toml, a Cargo.lock or deny.toml changes, CI also runs `cargo audit` and `cargo
   deny --locked check` for the driver and for tools/remote-sim. The commands to run them locally
-  are in README.md, section "Development".
+  are in docs/development.md, section "Development".
   Behavior that needs a real Apple TV is tested with tools/remote-sim, which acts as the Remote; a
   step needs the physical Remote only when nothing else can prove it.
 
@@ -99,7 +99,8 @@ rules:
     - List the remote-sim test for behavior that needs an Apple TV, and the `CHANGELOG.md` entry
       when users notice the change, as explicit checkboxes.
     - Include the doc updates that the change needs as explicit checkboxes - the doc comments,
-      `README.md`, `docs/ARCHITECTURE.md` and `tools/remote-sim/README.md`.
+      `README.md`, `docs/ARCHITECTURE.md`, `docs/development.md`, `docs/device-notes.md` and
+      `tools/remote-sim/README.md`.
     - Put the device tests last, after all code work - first tools/remote-sim, then the real
       Remote only for what nothing else can prove.
 
