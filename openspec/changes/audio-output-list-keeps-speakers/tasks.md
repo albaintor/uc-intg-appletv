@@ -13,4 +13,4 @@
 - [x] 2.1 Add `CHANGELOG.md` entries under Fixed
 - [x] 2.2 Update the scan rules in `docs/ARCHITECTURE.md`
 - [x] 2.3 Run `openspec validate --changes --strict`
-- [ ] 2.4 Check on a Remote with AirPlay speakers: the list stays complete after the Remote wakes, a speaker that is unplugged leaves the list, and a speaker that is plugged in shows up. No remote-sim test: the case needs speakers that come and go
+- [x] 2.4 Check on a Remote with AirPlay speakers: the list stays complete after the Remote wakes, a speaker that is unplugged leaves the list, and a speaker that is plugged in shows up. No remote-sim test: the case needs speakers that come and go
