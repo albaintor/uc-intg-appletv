@@ -22,8 +22,8 @@ Contributions must also follow the other rules in this document.
 Please do:
 
 - **DO** follow the style of the file you change, even if it differs from the general guidelines.
-- **DO** run `tools/fmt-comments.sh` (needs nightly rustfmt, see the README) and `cargo clippy`
-  before you push.
+- **DO** run the checks in [Development](README.md#development) before you push, for example
+  `tools/fmt-comments.sh` (needs nightly rustfmt) and `cargo clippy`.
 - **DO** keep discussions focused. For a new topic, open a new issue.
 - **DO** update the docs in the same commit when a change makes them wrong or adds something that
   belongs in them: the doc comments, `README.md`, `docs/ARCHITECTURE.md`,
@@ -149,6 +149,8 @@ example `tools/update-locks.sh -p serde_json` or `tools/update-locks.sh serde_js
 that has none of them is not updated. Without crates, the script updates all crates in both
 files. Each crate must be in at least one lock file, else the script fails. The script accepts only
 a few `cargo update` options; the comment at the top of the script lists them.
+
+## Third-party licenses
 
 `THIRD-PARTY-LICENSES.md` lists the licenses of the crates in the driver. The release archives
 and the Docker image contain it, and CI fails when it is not up to date.

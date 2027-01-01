@@ -373,14 +373,16 @@ The media player shows the volume controls that the Apple TV reports:
 | It can change the volume, without the `ABSOLUTE` capability (HDMI CEC). | The volume up and down keys and mute toggle. |
 | It can change the volume, with the `ABSOLUTE` capability.               | The keys, mute toggle and the volume slider. |
 
+The Apple TV reports the `ABSOLUTE` capability when it plays on AirPlay speakers or a HomePod.
+
 Mute and unmute show only when the Apple TV can change the volume and reports the `MUTE`
 capability.
 
-- Volume control works only if the Apple TV can change the volume of the TV or receiver (HDMI CEC).
-  Otherwise the media player does not show the volume controls. The volume buttons and simple
-  commands of the remote entity stay, but they do nothing. A volume command from an activity
-  still comes to the driver: for set volume and set mute, the driver writes a log line.
-  The _Volume control_ sensor shows off.
+- Volume control works only if the Apple TV can change the volume: of the TV or receiver with
+  HDMI CEC, or of AirPlay speakers or a HomePod that it plays on. Otherwise the media player
+  does not show the volume controls. The volume buttons and simple commands of the remote entity
+  stay, but they do nothing. A volume command from an activity still comes to the driver: for
+  set volume and set mute, the driver writes a log line. The _Volume control_ sensor shows off.
 - With HDMI CEC, the Apple TV reports no volume level and cannot set the mute. The media player
   then shows only the volume up and down keys and mute toggle. Mute toggle presses the Mute key.
   The volume slider of the Remote 3 is a hardware control, so it stays, but it does nothing.
@@ -398,7 +400,8 @@ capability.
 - A newly added Apple TV shows all media player controls until it reports what it supports. While
   the Apple TV is not connected, the media player keeps the controls it had last.
 - A control on an activity page that uses a hidden media player feature, for example the volume
-  slider without HDMI CEC, is not shown until the Apple TV reports the feature again.
+  slider while the Apple TV does not report `ABSOLUTE`, is not shown until the Apple TV reports
+  the feature again.
 
 ### Playback
 
@@ -472,6 +475,10 @@ capability.
   says so too. Set _Allow Access_ to _Everyone_ or to _Anyone on the Same Network_. The media
   info comes back the next time the Remote wakes or connects to the Apple TV; no setup is
   needed.
+- **The list of devices in the setup shows the Apple TV with `!` and _Pair again_**: the Apple TV
+  rejects the pairing of the driver. Run the setup again, tick _Advanced setup_ on the first page
+  and choose _Pair a device again_. With only one configured device, the setup shows the list of
+  devices only in _Remove a device_.
 - **The Apple TV shows no PIN**: _Require Password_ is on in the AirPlay settings of the Apple
   TV. Start the setup again: it then asks for the AirPlay password in place of the PIN. Or turn
   the setting off for the pairing.
@@ -480,8 +487,8 @@ capability.
   The list of devices in the setup shows the device with `!` and _AirPlay password needed_.
   Run the setup again and use _Configure a device_. The page of the device shows
   _The Apple TV asks for an AirPlay password._ Enter the password in the field
-  _AirPlay password_. With only one configured device, the setup shows no list of devices; the
-  page of the device still shows the text.
+  _AirPlay password_. With only one configured device, _Configure a device_ shows no list of
+  devices; the page of the device still shows the text.
   - The Apple TV locks its password check after 7 wrong passwords. It shows nothing on its
     screen. How long the lock lasts is not known.
   - The driver does not try a stored password again that the Apple TV did not accept. It tries
@@ -497,11 +504,12 @@ capability.
   _Siri protocol_ of the Apple TV at _Auto_ (_Configure a device_ in the setup, with
   _Advanced setup_).
 - **No volume controls, or volume does nothing**: the media player shows only the volume
-  controls that the Apple TV reports. When the Apple TV cannot change the volume of the TV or
-  receiver (no HDMI CEC), the media player shows no volume controls. With HDMI CEC, it shows the
-  volume up and down keys and mute toggle; the volume slider of the Remote 3 then does nothing.
-  For volume control, the Apple TV must control the TV or receiver with HDMI CEC.
-  See [Volume](#volume).
+  controls that the Apple TV reports. When the Apple TV cannot change the volume (no HDMI CEC,
+  no AirPlay speakers and no HomePod), the media player shows no volume controls. With HDMI CEC,
+  it shows the volume up and down keys and mute toggle; the volume slider of the Remote 3 then
+  does nothing.
+  For volume control, the Apple TV must control the TV or receiver with HDMI CEC, or play on
+  AirPlay speakers or a HomePod. See [Volume](#volume).
 - **The Apple TV stays unavailable after an error in the driver**: after such an error, the driver
   starts the Apple TV again, at most 3 times in 10 minutes. After the next error it stays
   unavailable. To start it again, run the setup again and finish _Configure a device_ for the
@@ -613,17 +621,25 @@ files and `UC_DATA_HOME` the folder of the cache files, see
 ### Press-and-hold
 
 `UC_PRESS_AND_HOLD` is for tests. With `1` or `true`, the remote entity and the media player take
-a held button as one hold. The cursor keys, Select, Back, Home and the key of `PLAY_PAUSE_KEY`
-stay down until the button is released, as a long press on the Apple TV remote. Fast forward and
-rewind run until then. Volume up, volume down, skip forward and skip backward repeat until then.
-Each other command runs once. It is off by default: the Remote sends a tap at the press of a
-physical button, before the hold. A held command that runs once can therefore run twice: a held
-`play_pause` then changes nothing, and a held `next` skips two tracks. A hold of one entity ends
-a hold of the other entity of the same Apple TV. It needs a Remote firmware newer than 2.15.0
-(Integration API 0.22): firmware 2.15.0 and older does not know the feature `press_and_hold` and
-sends a held button as repeated commands. It is not checked yet that a Remote sends a hold for a
-button of the media player. A value other than `1`, `true`, `0`, `false` or an empty value keeps
-press-and-hold off, and the driver logs a warning.
+a held button as one hold:
+
+- The cursor keys, Select, Back, Home and the key of `PLAY_PAUSE_KEY` stay down until the button
+  is released, as a long press on the Apple TV remote.
+- Fast forward and rewind run until then.
+- Volume up, volume down, skip forward and skip backward repeat until then.
+- Each other command runs once.
+- A hold of one entity ends a hold of the other entity of the same Apple TV.
+
+It is off by default: the Remote sends a tap at the press of a physical button, before the hold.
+A held command that runs once can therefore run twice: a held `play_pause` then changes nothing,
+and a held `next` skips two tracks.
+
+It needs a Remote firmware newer than 2.15.0 (Integration API 0.22): firmware 2.15.0 and older
+does not know the feature `press_and_hold` and sends a held button as repeated commands. It is
+not checked yet that a Remote sends a hold for a button of the media player.
+
+A value other than `1`, `true`, `0`, `false` or an empty value keeps press-and-hold off, and the
+driver logs a warning.
 
 ### Log format
 
@@ -838,7 +854,8 @@ How to write an allocation test, and the rules for waits in tests:
 
 `tools/manual_test.sh` runs the tests that need a person, and the tests that `tools/remote-sim` does
 not have yet. It uses a real Apple TV and Remote and runs one step at a time.
-It saves the results to `test-results/manual-test-results-<time>.md`.
+It saves the results to `test-results/manual-test-results-<time>.md`. The comment at the top of
+the script has the usage.
 
 `tools/remote-sim` tests the driver with a real Apple TV without a Remote. See
 [tools/remote-sim/README.md](tools/remote-sim/README.md).
@@ -849,6 +866,8 @@ It saves the results to `test-results/manual-test-results-<time>.md`.
 - [SECURITY.md](SECURITY.md): how to report a security problem.
 - [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md): rules for the community.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how the driver works.
+- [docs/device-notes.md](docs/device-notes.md): Apple TV and tvOS behavior that the driver
+  depends on, with links to the text that describes it.
 - [docs/workflow.md](docs/workflow.md): how to plan a change, and where decisions are recorded.
 - [tools/remote-sim/README.md](tools/remote-sim/README.md): device tests without a Remote.
 

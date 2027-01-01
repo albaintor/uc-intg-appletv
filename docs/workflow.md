@@ -5,8 +5,8 @@ change is implemented before it is written down as a _change_ that agents (and h
 and the durable decisions made along the way are recorded as
 [Architecture Decision Records (ADRs)](adr/README.md). This page shows the flow; the details are in
 [openspec/README.md](../openspec/README.md) and the copy of the workflow schema at
-`openspec/schemas/spec-driven-with-adr/`. The decision to adopt it is
-[ADR 0001](adr/0001-adopt-openspec.md).
+[`openspec/schemas/spec-driven-with-adr/`](../openspec/schemas/spec-driven-with-adr/README.md).
+The decision to adopt it is [ADR 0001](adr/0001-adopt-openspec.md).
 
 ## The flow
 
@@ -22,6 +22,10 @@ flowchart TD
     ART -. "durable decisions" .-> ADR["Record as ADRs<br/>docs/adr/NNNN"]
     IMPL -. "durable decisions" .-> ADR
 ```
+
+`/openspec-propose`, `/openspec-apply-change` and `/openspec-archive-change` are OpenSpec skills
+for a coding agent. [Tooling](#tooling) says how to install them.
+[openspec/README.md](../openspec/README.md) has the CLI commands for propose and archive.
 
 ## What is a change
 
@@ -52,7 +56,8 @@ change.
 ## The living specs
 
 [`openspec/specs/`](../openspec/specs) describes what the driver _does_, one capability per
-folder. You do not hand-edit it, except its `## Purpose` (see the schema); it grows and changes
+folder. You do not hand-edit it, except its `## Purpose` (see the `specs` step in the
+[schema](../openspec/schemas/spec-driven-with-adr/schema.yaml)); it grows and changes
 when a change is archived. A change that alters released behavior carries a `MODIFIED` delta for
 the affected capability, which makes the behavior change reviewable next to the code.
 

@@ -6,6 +6,8 @@ repository.
 
 Contents:
 
+- [Pairings](#pairings)
+- [What the tool changes on the Apple TV](#what-the-tool-changes-on-the-apple-tv)
 - [Commands and options](#commands-and-options)
 - [Build and start](#build-and-start)
 - [AirPlay password](#airplay-password)
@@ -16,6 +18,8 @@ Contents:
 - [Stop a run with Ctrl-C or another signal](#stop-a-run-with-ctrl-c-or-another-signal)
 - [Results and log](#results-and-log)
 - [Checks of the tool](#checks-of-the-tool)
+
+## Pairings
 
 The tool uses two pairings:
 
@@ -30,11 +34,12 @@ Each pairing command adds a paired device on the Apple TV. A run uses the same `
 `--credentials` as the pairing commands.
 
 ```shell
-cargo run --manifest-path tools/remote-sim/Cargo.toml -- pair-driver 192.168.1.20
-cargo run --manifest-path tools/remote-sim/Cargo.toml -- pair 192.168.1.20
-cargo run --manifest-path tools/remote-sim/Cargo.toml -- 192.168.1.20
-cargo run --manifest-path tools/remote-sim/Cargo.toml -- 192.168.1.20 --port 19191
-cargo run --manifest-path tools/remote-sim/Cargo.toml -- pin-retry 192.168.1.20
+cargo run --manifest-path tools/remote-sim/Cargo.toml -- pair-driver 192.168.1.20 # Makes the driver pairing. Asks for the PIN
+cargo run --manifest-path tools/remote-sim/Cargo.toml -- pair 192.168.1.20 # Makes the pairing of the second connection. Asks for the PIN
+cargo run --manifest-path tools/remote-sim/Cargo.toml -- 192.168.1.20 # Runs the checks
+cargo run --manifest-path tools/remote-sim/Cargo.toml -- 192.168.1.20 --port 19191 # Runs the checks, the driver listens on port 19191
+cargo run --manifest-path tools/remote-sim/Cargo.toml -- 192.168.1.20 --only quick_wake # Runs only the named check, see Choose checks
+cargo run --manifest-path tools/remote-sim/Cargo.toml -- pin-retry 192.168.1.20 # Probes what tvOS does after a wrong PIN
 ```
 
 `pair-driver --wrong-pin` sends the wrong PIN 0000 two times first. Each time, the PIN page must
@@ -46,6 +51,19 @@ starts a new pairing at once, again each second while the Apple TV refuses it, f
 It asks for the new PIN and sends it. The new pairing replaces the file of `--credentials`. The
 results go to `test-results/pin-retry-<time>.txt`. For an Apple TV that announces
 `Require Password`, it starts no pairing and ends with a text.
+
+## What the tool changes on the Apple TV
+
+- Each pairing command adds a paired device on the Apple TV.
+- A run turns the Apple TV off and on, see `--no-power` in [Choose checks](#choose-checks). At
+  the end it turns the Apple TV off again if it was off at the start.
+- A run changes the playback, the playback speed, the audio language, the subtitles and the app
+  in front, and it opens Siri. The volume stays one step lower after the run.
+- `--siri-hold` can leave the Apple TV blocked, see [Siri checks](#siri-checks).
+- `--wrong-password` sends wrong AirPlay passwords. The Apple TV locks its password check after 7
+  wrong passwords, see [AirPlay password](#airplay-password).
+- A run that a signal stops does not set back what the stopped check changed, see
+  [Stop a run with Ctrl-C or another signal](#stop-a-run-with-ctrl-c-or-another-signal).
 
 ## Commands and options
 
@@ -296,7 +314,8 @@ The column "Person" says what a person does:
 
 ### Checks in detail
 
-The entries are in run order.
+The entries are in run order. Not every step has an entry: for a step without one, see its row in
+[Steps in run order](#steps-in-run-order).
 
 - `position_sends` runs right after `states`. It counts the media player events with
   `media_position_updated_at` (position sends).
@@ -482,7 +501,8 @@ The entries are in run order.
   It starts where the video is, so it does not land in a promo before the show. It needs about
   7 minutes of video left with a 10 s skip, more with a longer skip. The second connection sends
   plain skips, also while paused; only the driver rounds seek. It has no pass rule.
-- `open_url` checks how the Companion `open_url` call can play an Apple Music album (ADR 0026).
+- `open_url` checks how the Companion `open_url` call can play an Apple Music album
+  ([ADR 0026](../../docs/adr/0026-the-driver-browses-the-apple-music-library-with-the-rest-api.md)).
   It sends the `--music-url` link over the second connection, for example the share link of an
   album from the Music app. Then it sends the Select key every 2 s, at most 4 times, until a new
   item plays. It logs each key and each change of the playback state, app and title, with the

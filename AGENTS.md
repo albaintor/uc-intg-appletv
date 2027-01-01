@@ -11,6 +11,8 @@ context in [openspec/config.yaml](openspec/config.yaml) first. The durable decis
 
 ### Working with the user
 
+These rules are for work with AI agents.
+
 - Do only what was asked; questions get answers, not edits. Be brief. Say so when you think the
   user is wrong.
 - Commit, push or open a pull request only when asked.
@@ -71,8 +73,10 @@ context in [openspec/config.yaml](openspec/config.yaml) first. The durable decis
 ### Never
 
 - Introduce dependencies with licenses that `deny.toml` does not allow.
-- Run a step that can lock the Apple TV without its opt-in option
-  ([`--siri-hold`](tools/remote-sim/README.md#siri-checks)).
+- Run a step that can lock the Apple TV without its opt-in option:
+  [`--siri-hold`](tools/remote-sim/README.md#siri-checks) can leave the Apple TV blocked, and
+  [`--wrong-password`](tools/remote-sim/README.md#airplay-password) sends wrong AirPlay
+  passwords, which can lock the password check of the Apple TV.
 - Put IP addresses, device names or other details of a test setup into tracked files.
 - Enable the `sensitive-logs` feature in a build that is released (release archive, Docker image),
   or share a log made with it.
@@ -129,8 +133,8 @@ These rules are for work with AI agents. For a contributor, step 6 of the
   not production code: they get no edge-case hardening and no review rounds of their own. A review
   of a change to them checks that they still test the driver behavior and that their device safety
   guards still hold, for example that a step that can lock the Apple TV runs only with its opt-in
-  option (`--siri-hold` in tools/remote-sim/README.md). Tests and fake devices are reviewed like
-  driver code.
+  option (`--siri-hold` and `--wrong-password` in tools/remote-sim/README.md). Tests and fake
+  devices are reviewed like driver code.
 - A new or changed device test script sends each action itself when a command can do it, and logs
   each command with its time. A person acts only where no command can do it, and only on a cue from
   the script, because a person cannot time an action to the second.

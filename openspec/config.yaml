@@ -111,8 +111,8 @@ operations:
         failure output exactly; do not summarize it.
       - Ask before any contact with a real Apple TV or a real Remote (AGENTS.md, "Ask First").
         Never run a step that the "Never" section of AGENTS.md forbids, for example a step that
-        can lock the Apple TV without `--siri-hold`. Check the results of a device run before you
-        mark its task done.
+        can lock the Apple TV without its opt-in option (`--siri-hold`, `--wrong-password`). Check
+        the results of a device run before you mark its task done.
   archive:
     guidance:
       - Archive only after the implementing pull request has merged to `main`, and name the
