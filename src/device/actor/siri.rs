@@ -3,10 +3,9 @@
 
 //! Siri voice sessions.
 
-use super::connect::{JoinWait, connect_ended};
+use super::connect::connect_ended;
 use super::run::not_connected;
 use super::{AppleTvActor, Ctx, IntoSpan, PAIRING_INVALID};
-use crate::config_store::SiriMode;
 use crate::device::{DeviceStatus, SiriEvent, VoiceStart, VoiceToken};
 use crate::errors::ServiceError;
 use bytes::Bytes;
@@ -302,7 +301,6 @@ impl AppleTvActor {
         // and the session goes on.
         let closes = self.close_count();
         let counter = self.closes.clone();
-        let mode = self.cfg.siri_mode;
         // For the log lines of the wake.
         let name = self.cfg.name.clone();
         // The voice button can wake the Remote. Siri then starts when the connect has ended.
@@ -312,18 +310,13 @@ impl AppleTvActor {
             ConnectStage::Waits
         } else {
             let tv = self.tv.as_ref().ok_or_else(|| not_connected(self.status))?;
-            if !siri_available(tv, mode) {
-                return Err(ServiceError::ServiceUnavailable(siri_needs(mode).into()));
+            if !siri_available(tv) {
+                return Err(ServiceError::ServiceUnavailable(SIRI_NEEDS.into()));
             }
             ConnectStage::Past
         };
         let flags = self.new_siri_session(token, session_id, stage);
 
-        debug!(
-            "[{}] Siri session {session_id}: mode {}",
-            self.cfg.name,
-            mode.label()
-        );
         let ready_events = events.clone();
         let lock = self.siri_lock.clone();
         let ended = flags.clone();
@@ -343,7 +336,7 @@ impl AppleTvActor {
             if let Some(no) = no_start() {
                 return Ok(SiriRun::NotStarted(no));
             }
-            let device = TvSiri { tv: &tv, mode };
+            let device = TvSiri { tv: &tv };
             let session = SessionInfo {
                 name: &name,
                 session_id,
@@ -351,13 +344,8 @@ impl AppleTvActor {
             };
             run_siri(&device, &flags, &no_start, &ready_events, &session).await
         };
-        // Siri over MRP needs MRP. Over Companion it starts after the short join wait.
-        let join_wait = if mode == SiriMode::Mrp {
-            JoinWait::Full
-        } else {
-            JoinWait::Deadline
-        };
-        ctx.spawn(connect_ended(connecting, join_wait), move |(), act, ctx| {
+        // Siri starts after the short wait for the MRP join, as a command does.
+        ctx.spawn(connect_ended(connecting), move |(), act, ctx| {
             act.siri_connect_wait_ended(&ended);
             let session = fut(act.tv.clone()).into_span(act);
             ctx.spawn(session, move |result, act, _| {
@@ -530,26 +518,18 @@ const fn audio_error(e: ratv::Error, chunks: u32) -> Result<SiriRun, ratv::Error
     if chunks == 0 { start_result(e) } else { Err(e) }
 }
 
-/// The protocol that `mode` needs for Siri is connected.
-pub(super) fn siri_available(tv: &AppleTv, mode: SiriMode) -> bool {
-    siri_open(mode, |p| tv.is_open(p))
+/// A protocol that can start Siri is connected: Companion or MRP.
+pub(super) fn siri_available(tv: &AppleTv) -> bool {
+    siri_open(|p| tv.is_open(p))
 }
 
 /// [`siri_available`] with `is_open` for the open protocols.
-fn siri_open(mode: SiriMode, is_open: impl Fn(Protocol) -> bool) -> bool {
-    match mode {
-        SiriMode::Auto => is_open(Protocol::Companion) || is_open(Protocol::Mrp),
-        SiriMode::Mrp => is_open(Protocol::Mrp),
-    }
+fn siri_open(is_open: impl Fn(Protocol) -> bool) -> bool {
+    is_open(Protocol::Companion) || is_open(Protocol::Mrp)
 }
 
-/// Error text when [`siri_available`] is false for `mode`.
-const fn siri_needs(mode: SiriMode) -> &'static str {
-    match mode {
-        SiriMode::Auto => "Siri needs Companion or MRP",
-        SiriMode::Mrp => "Siri needs MRP (Siri mode: MRP only)",
-    }
-}
+/// Error text when [`siri_available`] is false.
+const SIRI_NEEDS: &str = "Siri needs Companion or MRP";
 
 /// What [`start_awake`] needs of the Apple TV. Tests use a fake.
 trait SiriDevice {
@@ -563,27 +543,17 @@ trait SiriDevice {
     fn companion_open(&self) -> bool;
 }
 
-/// The Apple TV with the Siri mode of its configuration.
+/// The Apple TV as a [`SiriDevice`].
 struct TvSiri<'a> {
     tv: &'a AppleTv,
-    mode: SiriMode,
 }
 
 impl SiriDevice for TvSiri<'_> {
     type Siri = ratv::Siri;
 
-    /// Starts Siri on the path of the mode.
+    /// Starts Siri over Companion, or over MRP when Companion is not connected.
     async fn start_siri(&self) -> Result<ratv::Siri, ratv::Error> {
-        match self.mode {
-            SiriMode::Auto => self.tv.start_siri().await,
-            SiriMode::Mrp => {
-                let mrp = self
-                    .tv
-                    .mrp()
-                    .ok_or(ratv::Error::NotConnected(Protocol::Mrp))?;
-                mrp.start_siri().await.map(ratv::Siri::Mrp)
-            }
-        }
+        self.tv.start_siri().await
     }
 
     async fn turn_on(&self) -> Result<(), ratv::Error> {
@@ -779,17 +749,14 @@ fn siri_result(
                  Siri",
             ))
         }
-        // A protocol that Siri needs is not open. Companion: no protocol is open, from ratv
-        // `start_siri`, or no handle. The code is the same as for a refused `voice_start`
-        // without a connection.
-        Err(e @ ratv::Error::NotConnected(protocol)) => {
+        // No protocol that Siri needs is open, from ratv `start_siri`, or no handle. The code is
+        // the same as for a refused `voice_start` without a connection.
+        Err(e @ ratv::Error::NotConnected(_)) => {
             warn!("[{name}] Siri failed: {e}");
             Err(if auth_error {
                 VoiceError::service_unavailable(PAIRING_INVALID)
-            } else if protocol == Protocol::Companion {
-                VoiceError::service_unavailable("Apple TV is not connected")
             } else {
-                VoiceError::service_unavailable(e.to_string())
+                VoiceError::service_unavailable("Apple TV is not connected")
             })
         }
         Err(e) => {
@@ -840,24 +807,15 @@ mod tests {
     use std::task::{Context, Poll, Waker};
     use ucr_integration::voice::VoiceErrorKind;
 
+    /// Siri can start with Companion only, with MRP only and with both. Without both, it cannot
+    /// start, and the error text names both.
     #[test]
-    fn siri_needs_names_the_protocol_of_the_mode() {
-        assert_eq!("Siri needs Companion or MRP", siri_needs(SiriMode::Auto));
-        assert!(!siri_needs(SiriMode::Mrp).contains("Companion"));
-        assert!(siri_needs(SiriMode::Mrp).contains(SiriMode::Mrp.label()));
-    }
-
-    /// With Companion only, Siri can start in the Auto mode and not in the MRP mode. With MRP,
-    /// both modes can start it.
-    #[test]
-    fn siri_mode_picks_the_protocol() {
-        let companion = |p| p == Protocol::Companion;
-        assert!(siri_open(SiriMode::Auto, companion));
-        assert!(!siri_open(SiriMode::Mrp, companion));
-        for mode in [SiriMode::Auto, SiriMode::Mrp] {
-            assert!(siri_open(mode, |p| p == Protocol::Mrp), "{mode:?}");
-            assert!(!siri_open(mode, |_| false), "{mode:?}");
-        }
+    fn siri_needs_companion_or_mrp() {
+        assert!(siri_open(|p| p == Protocol::Companion));
+        assert!(siri_open(|p| p == Protocol::Mrp));
+        assert!(siri_open(|_| true));
+        assert!(!siri_open(|_| false));
+        assert_eq!("Siri needs Companion or MRP", SIRI_NEEDS);
     }
 
     /// An actor that shows a connect, and a voice start with session id 5 that waits for it.
@@ -2673,7 +2631,7 @@ mod tests {
             event(Err(ratv::Error::NotConnected(Protocol::Companion)), false)
         );
         assert_eq!(
-            Some("MRP is not connected".into()),
+            Some("Apple TV is not connected".into()),
             event(Err(ratv::Error::NotConnected(Protocol::Mrp)), false)
         );
     }

@@ -419,25 +419,25 @@ The entries are in run order. Not every step has an entry: for a step without on
 - `third_party` asks you to open YouTube and start a video. It checks that the driver shows its
   app and title. Then it pauses the video, opens Settings and checks that the source stays
   Settings until 4.5 s after the command.
-- `siri_wake` tests Siri at wake in the _Auto_ mode. Siri over MRP gave no answer on tvOS 27.2.1
-  in tests, so the check does not use it.
+- `siri_wake` tests Siri at wake. Siri over MRP gave no answer on tvOS 27.2.1 in tests; the
+  driver starts Siri over Companion.
 - `siri_direct` sends the same audio to Siri through ratv directly, without the driver. This
   compares Siri with and without the driver.
 - `siri_cases` runs Siri sessions that end in unusual ways: a long phrase, the end before the
   ready event, a second session start, a standby, and a closed Remote connection right after the
   audio. The audio has 300 ms of silence after the speech, also with `--siri-hold`. Then it asks
   once whether the TV is left in Siri.
-- `siri_suspended` is `suspended_wake` with a `voice_start` in place of the command, in the
-  _Auto_ mode. The Siri session must go on to the end.
-- `siri_asleep` tests Siri on a sleeping Apple TV in the _Auto_ mode. It sends `on` when the
-  Apple TV is off, then `off`, and waits up to 180 s until the second connection shows the Apple
-  TV asleep. Then it starts a voice session without a standby of the Remote, waits up to 30 s for
-  `ready` and sends the same audio as `siri_wake`. `ready` must come before the Apple TV is
-  awake, so the audio is sent while the Apple TV wakes. The driver must wake the Apple TV: the
-  check fails when the driver log has no line `Apple TV is asleep, waking it`, or when `ready`
-  comes after the line `Apple TV is awake after`. It writes each action with its time, and the
-  result has the time to `ready`. It needs the Companion connection of the second connection,
-  and skips with `--no-power`.
+- `siri_suspended` is `suspended_wake` with a `voice_start` in place of the command. The Siri
+  session must go on to the end.
+- `siri_asleep` tests Siri on a sleeping Apple TV. It sends `on` when the Apple TV is off, then
+  `off`, and waits up to 180 s until the second connection shows the Apple TV asleep. Then it
+  starts a voice session without a standby of the Remote, waits up to 30 s for `ready` and sends
+  the same audio as `siri_wake`. `ready` must come before the Apple TV is awake, so the audio is
+  sent while the Apple TV wakes. The driver must wake the Apple TV: the check fails when the
+  driver log has no line `Apple TV is asleep, waking it`, or when `ready` comes after the line
+  `Apple TV is awake after`. It writes each action with its time, and the result has the time to
+  `ready`. It needs the Companion connection of the second connection, and skips with
+  `--no-power`.
 - `browse` browses the top level, the apps (also page 2 with 3 items) and Up Next.
 - `unsubscribe_all` ends all subscriptions: the driver must disconnect, and connect again after a
   new subscription.
@@ -582,7 +582,7 @@ The entries are in run order. Not every step has an entry: for a step without on
   notes the time from the address to the next setup page, then aborts the setup. The next page
   can be the PIN page, so the Apple TV can show a PIN for a moment, or the page for the AirPlay
   password. It skips without `--search-address`.
-- `siri_remote_wake` tests Siri like a voice button that wakes the Remote, in the _Auto_ mode.
+- `siri_remote_wake` tests Siri like a voice button that wakes the Remote.
   The Apple TV sleeps, the Remote is in standby and the driver has no connection to the Apple
   TV. Each try starts 5 s after the driver closed its connection, when tvOS can ignore the first
   wake. Try 1 sends `exit_standby` and `voice_start` at once: the driver must connect, wake the

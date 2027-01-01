@@ -999,7 +999,7 @@ async fn redefine(
 pub(crate) mod tests {
     use super::*;
     use crate::config_store::tests::{device, password, test_dir, with_unknown};
-    use crate::config_store::{FileStore, SiriMode, UnknownFields, device_key, open_devices};
+    use crate::config_store::{FileStore, UnknownFields, device_key, open_devices};
     use crate::device::{
         DEVICE_STOPPED, DeviceEvent, SiriEvent, local, panic_msg, save_cache_now,
         volume_control_msg,
@@ -3043,14 +3043,14 @@ pub(crate) mod tests {
         .await;
     }
 
-    /// A new Siri mode of one device goes only to the actor of that device.
+    /// A new volume option of one device goes only to the actor of that device.
     #[tokio::test]
-    async fn siri_mode_goes_to_its_actor() {
+    async fn a_new_option_goes_to_its_actor() {
         local(async {
             let (actors, start) = fake_actors();
-            let running = Running::start("siri-mode", &[&device(), &other()], &[], start).await;
+            let running = Running::start("new-option", &[&device(), &other()], &[], start).await;
             let cfg = DeviceConfig {
-                siri_mode: SiriMode::Mrp,
+                global_volume: false,
                 ..device()
             };
             running.devices.add_or_update(cfg).await.expect("stored");
@@ -3059,17 +3059,17 @@ pub(crate) mod tests {
                 .iter()
                 .position(|a| *a.key == *device().key)
                 .expect("actor");
-            let mut modes = Vec::new();
+            let mut options = Vec::new();
             until("the new configuration", || {
                 while let Ok(msg) = actors.borrow_mut()[index].rx.try_recv() {
                     if let DeviceMsg::UpdateConfig(cfg) = msg {
-                        modes.push(cfg.siri_mode);
+                        options.push(cfg.global_volume);
                     }
                 }
-                !modes.is_empty()
+                !options.is_empty()
             })
             .await;
-            assert_eq!(vec![SiriMode::Mrp], modes);
+            assert_eq!(vec![false], options);
             assert_eq!(
                 Vec::<String>::new(),
                 actors.borrow_mut()[1 - index].messages()

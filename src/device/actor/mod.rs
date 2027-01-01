@@ -44,7 +44,7 @@ use ratv::{AppleTv, Endpoints, Protocol};
 use reconnect::Reconnect;
 use run::Stops;
 use serde::{Deserialize, Serialize};
-use siri::{SiriFlags, SiriSession, siri_available};
+use siri::{SiriFlags, SiriSession};
 use std::cell::Cell;
 use std::collections::VecDeque;
 use std::convert::Infallible;
@@ -89,10 +89,7 @@ const CONNECT_WAIT: Duration = COMMAND_MAX_WAIT;
 /// After wake-up, the Wi-Fi link of the Remote can go down for a short time during the connect.
 /// Lost packets then wait for the TCP resend (1 s or more). A connect step takes much less.
 const STALL_TIMEOUT: Duration = Duration::from_millis(500);
-/// Longest wait of a command for MRP after a connect with Companion only. Siri over MRP waits for
-/// the end of the join, see [`JoinWait::Full`].
-///
-/// [`JoinWait::Full`]: connect::JoinWait::Full
+/// Longest wait of a command, and of a Siri start, for MRP after a connect with Companion only.
 const MRP_JOIN_WAIT: Duration = STALL_TIMEOUT;
 /// Timeouts of commands and state reads in [`COMMAND_TIMEOUT_WINDOW`] after which the connection
 /// is made again.
@@ -629,14 +626,10 @@ impl AppleTvActor {
     }
 
     /// Use a new configuration. A new name is shown in the output names and in a new media player
-    /// definition. A new Siri mode is logged and sets whether Siri can start. The refused
-    /// AirPlay password and its mark stay: [`Self::update_config`] clears them.
+    /// definition. The refused AirPlay password and its mark stay: [`Self::update_config`] clears
+    /// them.
     fn set_config(&mut self, cfg: DeviceConfig) {
         let mut dirty = Dirty::NONE;
-        let siri_mode = cfg.siri_mode != self.cfg.siri_mode;
-        if siri_mode {
-            info!("[{}] Siri mode: {}", cfg.name, cfg.siri_mode.label());
-        }
         let renamed = cfg.name != self.cfg.name;
         if renamed {
             dirty |= self.s.set_name(&cfg.name);
@@ -648,9 +641,6 @@ impl AppleTvActor {
         self.cfg = cfg;
         if renamed {
             self.send_media_player();
-        }
-        if siri_mode {
-            dirty |= self.siri_mode_changed();
         }
         self.emit(dirty);
     }
@@ -1044,21 +1034,6 @@ impl AppleTvActor {
         if self.status != DeviceStatus::AuthError {
             self.set_status(DeviceStatus::Disconnected);
         }
-    }
-
-    /// Set whether Siri can start with the Siri mode of [`Self::cfg`], and return
-    /// `Dirty::CONNECTION` if it changed. Without a connection, nothing changes.
-    fn siri_mode_changed(&mut self) -> Dirty {
-        let Some(tv) = &self.tv else {
-            return Dirty::NONE;
-        };
-        // Like at connect: in MRP mode also true while MRP joins.
-        let siri = siri_available(tv, self.cfg.siri_mode) || self.joining();
-        if self.s.siri == siri {
-            return Dirty::NONE;
-        }
-        self.s.siri = siri;
-        Dirty::CONNECTION
     }
 
     /// See [`DeviceMsg::UpdateConfig`].

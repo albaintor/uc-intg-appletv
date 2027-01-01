@@ -3,7 +3,7 @@
 
 //! Commands of the Remote: checks, the command queue, the run and the retry.
 
-use super::connect::{FIRST_STATE_WAIT, JoinWait, connect_ended};
+use super::connect::{FIRST_STATE_WAIT, connect_ended};
 use super::holds::{
     Held, HoldExit, HoldId, LostEnd, LostEnds, PowerRead, WakeEnds, releases_on_newer_handle,
 };
@@ -376,7 +376,7 @@ impl AppleTvActor {
         let connecting = self.running_connect();
         let lock = self.cmd_lock.clone();
         let wait = async move {
-            connect_ended(connecting, JoinWait::Deadline).await;
+            connect_ended(connecting).await;
             lock.lock_owned().await
         };
         ctx.spawn(wait, move |guard, act, ctx| {
@@ -625,7 +625,7 @@ impl AppleTvActor {
         // with its end does not: the run has not sent anything yet.
         let fut = until_stopped(
             async move {
-                connect_ended(connecting, JoinWait::Deadline).await;
+                connect_ended(connecting).await;
                 match held {
                     Some(guard) => guard,
                     None => lock.lock_owned().await,
@@ -763,7 +763,7 @@ impl AppleTvActor {
                 }
             }
             info!("[{}] {} not sent, sending again", act.cfg.name, name);
-            let wait = connect_ended(connecting, JoinWait::Deadline);
+            let wait = connect_ended(connecting);
             let wait = until_stopped(wait, act.stop.subscribe(), start.epoch.map(StopAt::wait));
             ctx.spawn(wait, move |_, act, ctx| {
                 match act.skip_reason(start) {

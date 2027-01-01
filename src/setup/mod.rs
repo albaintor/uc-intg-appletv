@@ -22,7 +22,7 @@
 mod pages;
 
 use crate::config_store::{
-    AirplayPassword, DeviceConfig, SiriMode, UnknownFields, clean_text, device_key, usable_id,
+    AirplayPassword, DeviceConfig, UnknownFields, clean_text, device_key, usable_id,
 };
 use crate::device::discovery;
 use crate::driver::host::ManagerHost;
@@ -373,15 +373,11 @@ impl AddressField {
     }
 }
 
-/// Apply the volume option, the play/pause option and the Siri mode of a page to the
-/// configuration of a device. A missing field keeps its value, and so does a Siri mode that is
-/// not known.
+/// Apply the volume option and the play/pause option of a page to the configuration of a device.
+/// A missing field keeps its value.
 fn apply_options(cfg: &mut DeviceConfig, values: &InputValues) {
     cfg.global_volume = parse_bool(values.get("global_volume"), cfg.global_volume);
     cfg.play_pause_key = parse_bool(values.get("play_pause_key"), cfg.play_pause_key);
-    if let Some(mode) = values.get("siri_mode").and_then(|id| id.parse().ok()) {
-        cfg.siri_mode = mode;
-    }
 }
 
 /// Apply the options page to the configuration of a device, and log a new link. `address` is
@@ -476,7 +472,7 @@ fn matching_config<'a>(
 
 /// The configuration of a new pairing, with the identifiers and credentials of `found`, and the
 /// address of [`device_address`] with the address `field` of the path. `existing`, the
-/// configuration of the same device, keeps its key, pairing id, name, volume option, Siri mode,
+/// configuration of the same device, keeps its key, pairing id, name, volume option,
 /// play/pause option and the fields that this version does not know. A new device has the
 /// volume option and the play/pause option on.
 ///
@@ -514,7 +510,6 @@ fn paired_config(
             manual_address,
             credentials,
             global_volume: true,
-            siri_mode: SiriMode::default(),
             play_pause_key: true,
             airplay_password: password,
             unknown: UnknownFields::default(),

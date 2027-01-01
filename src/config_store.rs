@@ -56,8 +56,6 @@ pub struct DeviceConfig {
     pub credentials: Credentials,
     /// Change the volume of all AirPlay outputs together.
     pub global_volume: bool,
-    /// Protocol for the Siri audio of this device.
-    pub siri_mode: SiriMode,
     /// Play/pause presses the Play/Pause key while nothing plays, so it goes to the app on the
     /// screen.
     pub play_pause_key: bool,
@@ -241,6 +239,7 @@ fn text(value: Value) -> Option<String> {
 ///   AirPlay password that is not a text of 1 to 255 characters is dropped.
 /// - Each replaced or dropped field is logged by name. A `null` field other than the name takes its
 ///   default without a log.
+/// - `siri_mode`, a field of earlier versions, is dropped without a log.
 /// - Fields that are not known are kept.
 impl<'de> Deserialize<'de> for DeviceConfig {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -317,9 +316,8 @@ impl DeviceConfig {
             manual_address = false;
         }
         let global_volume = fields.get("global_volume", |v| v.as_bool()).unwrap_or(true);
-        let siri_mode = fields
-            .get("siri_mode", |v| text(v)?.parse().ok())
-            .unwrap_or(SiriMode::Auto);
+        // A value of an earlier version. It is not used and not kept.
+        fields.object.remove("siri_mode");
         let play_pause_key = fields
             .get("play_pause_key", |v| v.as_bool())
             .unwrap_or(true);
@@ -337,7 +335,6 @@ impl DeviceConfig {
             manual_address,
             credentials,
             global_volume,
-            siri_mode,
             play_pause_key,
             airplay_password,
             unknown: UnknownFields(fields.object),
@@ -481,39 +478,6 @@ fn remove_old_bad_files(dir: &Path, kept: &Path) {
         match removed {
             Ok(()) => info!("Deleted the old moved file {}", path.display()),
             Err(e) => warn!("Cannot delete the old moved file {}: {e}", path.display()),
-        }
-    }
-}
-
-/// Protocol for the Siri audio. The id in the setup page is the name in snake case.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    Default,
-    PartialEq,
-    Eq,
-    Serialize,
-    strum::IntoStaticStr,
-    strum::EnumString,
-    strum::VariantArray,
-)]
-#[serde(rename_all = "snake_case")]
-#[strum(serialize_all = "snake_case")]
-pub enum SiriMode {
-    /// Companion, as the iPhone remote sends it. MRP if Companion is not connected.
-    #[default]
-    Auto,
-    /// MRP only. tvOS 27.2 and 27.2.1 record but do not hear this audio; tvOS 26.6.1 and 27.3
-    /// hear it.
-    Mrp,
-}
-
-impl SiriMode {
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Auto => "Auto (Companion, else MRP)",
-            Self::Mrp => "MRP only",
         }
     }
 }
@@ -684,7 +648,6 @@ pub(crate) mod tests {
             manual_address: false,
             credentials: CREDS.parse().expect("credentials"),
             global_volume: true,
-            siri_mode: SiriMode::Auto,
             play_pause_key: true,
             airplay_password: None,
             unknown: UnknownFields::default(),
@@ -749,30 +712,6 @@ pub(crate) mod tests {
         assert!(!d.matches("UUID-2"));
     }
 
-    #[test]
-    fn siri_mode_ids() {
-        use strum::VariantArray;
-        let ids: Vec<&str> = SiriMode::VARIANTS.iter().map(|&t| t.into()).collect();
-        assert_eq!(["auto", "mrp"], ids.as_slice());
-        let read = |v: Value| serde_json::from_value::<DeviceConfig>(v);
-        // Each mode is saved with its id and loads again.
-        for &t in SiriMode::VARIANTS {
-            assert_eq!(Ok(t), <&str>::from(t).parse());
-            let d = DeviceConfig {
-                siri_mode: t,
-                ..device()
-            };
-            let v = serde_json::to_value(&d).expect("json");
-            assert_eq!(<&str>::from(t), v["siri_mode"]);
-            assert_eq!(d, read(v).expect("device"), "{t:?}");
-        }
-        assert!("fast".parse::<SiriMode>().is_err());
-        // An unknown name, for example of a newer version, loads as `Auto`.
-        let mut v = serde_json::to_value(device()).expect("json");
-        v["siri_mode"] = "fast".into();
-        assert_eq!(device(), read(v).expect("unknown"));
-    }
-
     /// The caches are written and deleted in the order they were queued.
     #[tokio::test]
     async fn cache_round_trip() {
@@ -805,7 +744,6 @@ pub(crate) mod tests {
         let store = open_devices(&dir).await.expect("open");
         assert!(store.is_empty());
         let d = DeviceConfig {
-            siri_mode: SiriMode::Mrp,
             play_pause_key: false,
             ..device()
         };
@@ -815,24 +753,56 @@ pub(crate) mod tests {
         assert_eq!("AA:BB:CC:DD:EE:FF", file[0]["id"]);
         assert!(file[0].get("pairing_id").is_none());
         assert_eq!(CREDS, file[0]["credentials"]);
-        assert_eq!("mrp", file[0]["siri_mode"]);
         let again = open_devices(&dir).await.expect("open");
         assert_eq!(vec![d], again.all());
         fs::remove_dir_all(&dir).expect("cleanup");
     }
 
-    /// A `config.json` with an unknown Siri mode loads the device with `Auto`, and the file is not
-    /// moved.
+    /// A stored `siri_mode` is dropped: it is no replaced field and no unknown field.
+    #[test]
+    fn a_stored_siri_mode_is_dropped() {
+        for value in [Value::from("mrp"), Value::from(1), Value::Null] {
+            let mut v = serde_json::to_value(device()).expect("json");
+            v["siri_mode"] = value.clone();
+            let (read, replaced) = DeviceConfig::read::<serde_json::Error>(v).expect("device");
+            assert_eq!(device(), read, "{value}");
+            assert_eq!(Vec::<&str>::new(), replaced, "{value}");
+            let written = serde_json::to_value(&read).expect("json");
+            assert!(written.get("siri_mode").is_none(), "{value}");
+        }
+    }
+
+    /// A `config.json` with `siri_mode` loads, the file is not moved, and the next write has no
+    /// `siri_mode`.
     #[tokio::test]
-    async fn config_with_an_unknown_siri_mode_loads() {
-        let dir = test_dir("unknown-siri-mode");
+    async fn config_with_siri_mode_is_written_without_it() {
+        let dir = test_dir("siri-mode");
         let mut v = serde_json::to_value(device()).expect("json");
-        v["siri_mode"] = "fast".into();
+        v["siri_mode"] = "mrp".into();
         fs::write(dir.join(CONFIG_FILE), serde_json::json!([v]).to_string()).expect("write");
         let store = open_devices(&dir).await.expect("open");
         assert_eq!(vec![device()], store.all());
         assert_eq!(Vec::<PathBuf>::new(), bad_files(&dir));
+        let d = DeviceConfig {
+            play_pause_key: false,
+            ..device()
+        };
+        store.add_or_update(d).await.expect("update");
+        let text = fs::read_to_string(dir.join(CONFIG_FILE)).expect("read");
+        let file: Value = serde_json::from_str(&text).expect("json");
+        assert_eq!(false, file[0]["play_pause_key"]);
+        assert!(file[0].get("siri_mode").is_none(), "{text}");
         fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    /// A volume option that is not a boolean is on, and the replaced fields name it.
+    #[test]
+    fn a_volume_option_as_text_is_on_and_named() {
+        let mut v = serde_json::to_value(device()).expect("json");
+        v["global_volume"] = "no".into();
+        let (read, replaced) = DeviceConfig::read::<serde_json::Error>(v).expect("device");
+        assert!(read.global_volume);
+        assert_eq!(["global_volume"], replaced.as_slice());
     }
 
     /// The defaults of a device without the optional fields.
@@ -850,7 +820,6 @@ pub(crate) mod tests {
             known_ids: Vec::new(),
             address: None,
             global_volume: true,
-            siri_mode: SiriMode::Auto,
             ..d
         };
         assert_eq!(expected, read);
@@ -947,15 +916,12 @@ pub(crate) mod tests {
         assert_eq!(named_by_id, with("name", true.into()));
         assert!(!with("manual_address", "yes".into()).manual_address);
         assert!(with("global_volume", "no".into()).global_volume);
-        assert_eq!(SiriMode::Auto, with("siri_mode", 1.into()).siri_mode);
         assert!(with("play_pause_key", "no".into()).play_pause_key);
         let mut v = good.clone();
-        v["siri_mode"] = "mrp".into();
         v["global_volume"] = false.into();
         v["play_pause_key"] = false.into();
         v["address"] = Value::Null;
         let read_back = read(v);
-        assert_eq!(SiriMode::Mrp, read_back.siri_mode);
         assert!(!read_back.global_volume);
         assert!(!read_back.play_pause_key);
         assert_eq!(None, read_back.address);
@@ -1372,14 +1338,13 @@ pub(crate) mod tests {
         }
 
         /// The fields that take a default when they cannot be used.
-        const LENIENT: [&str; 8] = [
+        const LENIENT: [&str; 7] = [
             "airplay_password",
             "name",
             "known_ids",
             "address",
             "manual_address",
             "global_volume",
-            "siri_mode",
             "play_pause_key",
         ];
 
@@ -1392,7 +1357,6 @@ pub(crate) mod tests {
                 any::<i64>().prop_map(Value::from),
                 any::<u64>().prop_map(Value::from),
                 ".{0,20}".prop_map(Value::from),
-                Just(Value::from("mrp")),
                 Just(Value::from("192.0.2.1")),
             ];
             leaf.prop_recursive(2, 8, 4, |inner| {

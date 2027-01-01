@@ -33,6 +33,8 @@ their notes only on GitHub.
 
 ### Changed
 
+- The _Siri protocol_ setting of the advanced setup is gone. Siri uses Companion, and MRP only
+  when Companion is not connected.
 - When nothing plays, play/pause goes to the app on the screen, so one press is enough right
   after an app was opened. On the Home Screen it then does nothing. An option in the advanced
   setup turns this off for an Apple TV.

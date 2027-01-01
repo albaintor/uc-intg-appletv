@@ -55,8 +55,6 @@ Contents:
 - **Entity**: what the Remote shows and controls for a device, for example the media player and
   the remote entity.
 - **Standby**: always the standby of the Remote. An Apple TV sleeps or is asleep.
-- **Siri protocol**: the setup option of a device that says how Siri starts. See
-  [Setup options](#setup-options).
 - **Hold**, **release**: a hold is a held button of the Remote, and the release is its end.
 - **`hold` value**: the `hold` parameter of a command of the remote entity, a time. It is not a
   hold as above.
@@ -98,7 +96,7 @@ One pairing with one PIN covers all features.
 - Entities keep their state while the Remote is in standby. They do not show as unavailable when
   it wakes up.
 - _Pair a device again_ in the setup (_Advanced setup_).
-- _Siri protocol_ setting for each Apple TV and a log level choice in the setup (_Advanced setup_).
+- A log level choice in the setup (_Advanced setup_).
 
 The built-in integration has some things that this driver does not have:
 
@@ -203,19 +201,16 @@ With _Advanced setup_ ticked on the first page, the page also has:
 
 - _IP address (leave empty to search the network)_: leave it empty to find the Apple TV by
   search.
-- _Siri protocol_: keep it at _Auto_. Siri then uses Companion, the protocol of the iPhone remote,
-  and MRP only when Companion is not connected. _MRP only_ is only for finding errors. See
-  [Network and wake-up](#network-and-wake-up) for the protocols.
 - _When nothing plays, play/pause goes to the app on the screen_ is on by default. Play/pause
   then presses the Play/Pause key when the Apple TV reports that nothing plays, for example
   right after an app was opened. Turn it off to always send the play/pause media command. See
   [Known limits](#known-limits).
 
-Without _Advanced setup_, the Siri protocol and the play/pause option keep their values. An IP
-address that you entered stays while the Apple TV still has it, or while the search does not
-find the Apple TV. When the Apple TV has another address, or when you choose another Apple TV in
-_Apple TV on the network_, the driver uses the address that the search found. A link to another
-Apple TV always ends the entered address.
+Without _Advanced setup_, the play/pause option keeps its value. An IP address that you entered
+stays while the Apple TV still has it, or while the search does not find the Apple TV. When the
+Apple TV has another address, or when you choose another Apple TV in _Apple TV on the network_,
+the driver uses the address that the search found. A link to another Apple TV always ends the
+entered address.
 
 _Configure a device_ has two more fields:
 
@@ -515,9 +510,7 @@ capability.
   - A device without a stored password tries again when a Remote wakes.
 - **The Apple TV is not found after a tvOS update**: run the setup again, use
   _Configure a device_ and choose it in _Apple TV on the network_. The entity ids stay the same.
-- **Siri does nothing**: Siri must be on in Settings > General > Siri on the Apple TV. Keep
-  _Siri protocol_ of the Apple TV at _Auto_ (_Configure a device_ in the setup, with
-  _Advanced setup_).
+- **Siri does nothing**: Siri must be on in Settings > General > Siri on the Apple TV.
 - **No volume controls, or volume does nothing**: the media player shows only the volume
   controls that the Apple TV reports. When the Apple TV cannot change the volume (no HDMI CEC,
   no AirPlay speakers and no HomePod), the media player shows no volume controls. With HDMI CEC,
@@ -593,8 +586,7 @@ MRP (Media Remote Protocol) gives most of the playback data.
   fails, the driver tries again at once.
 - A command that comes while the driver connects waits up to 10 seconds for the connection.
   After that, the command is dropped.
-- The driver connects Companion first. Commands wait at most 0.5 seconds for MRP. Siri in the
-  _MRP only_ mode waits for the MRP connect, also at most 10 seconds.
+- The driver connects Companion first. Commands and Siri wait at most 0.5 seconds for MRP.
 - The driver connects again at once when a connection that was up for 30 seconds or more is lost,
   when 3 commands or state reads time out within 60 seconds, and after a new pairing, address,
   device ids or play/pause option. The entities keep their state, and become unavailable only if
@@ -623,8 +615,8 @@ files and `UC_DATA_HOME` the folder of the cache files, see
   `20261219T101500Z`. Only the newest 3 of these files are kept. The driver then starts without
   devices.
 - A device whose key an earlier device has is skipped.
-- Another value of a device that cannot be used, for example an unknown _Siri protocol_ from a
-  newer version, takes its default with a warning in the log.
+- Another value of a device that cannot be used takes its default with a warning in the log.
+- The value `siri_mode` of a device, which earlier versions stored, is dropped.
 - A name that cannot be used is replaced by the identifier. A known identifier that cannot be
   used is dropped.
 - An AirPlay password that cannot be used (not a text, empty, or longer than 255 characters) is

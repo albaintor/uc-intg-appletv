@@ -113,7 +113,8 @@ Each ADR is in at least one topic. "(superseded)" marks an ADR that a later ADR 
   [press-and-hold](../../openspec/specs/press-and-hold/spec.md), and
   [Press-and-hold](../ARCHITECTURE.md#press-and-hold) in `docs/ARCHITECTURE.md`.
 - **Siri:**
-  [0013](0013-siri-uses-companion-mrp-is-a-fallback.md)
+  [0013](0013-siri-uses-companion-mrp-is-a-fallback.md),
+  [0038](0038-siri-has-no-protocol-setting.md)
 - **Media player features:**
   [0014](0014-the-media-player-keeps-its-volume-features.md) (superseded),
   [0032](0032-mute-toggle-presses-the-mute-key-when-the-apple-tv-cannot-set-mute.md),
@@ -170,7 +171,7 @@ The `Status` column uses these forms:
 | [0010](0010-the-remote-build-is-a-static-musl-binary.md) | The Remote build is a static musl binary | Accepted |
 | [0011](0011-a-command-is-answered-when-the-device-accepts-it.md) | A command is answered when the device accepts it, not when it ends | Accepted; part superseded by [0024](0024-a-full-command-queue-answers-ok.md), [0028](0028-a-command-without-an-apple-tv-command-answers-ok.md), [0033](0033-shuffle-and-repeat-that-the-app-does-not-list-answer-ok.md) |
 | [0012](0012-press-and-hold-is-off-by-default.md) | Press-and-hold is off by default and turned on with `UC_PRESS_AND_HOLD` | Accepted; part superseded by [0030](0030-press-and-hold-of-the-media-player-uses-the-same-switch.md) |
-| [0013](0013-siri-uses-companion-mrp-is-a-fallback.md) | Siri uses Companion; MRP is a fallback and a setting for finding errors | Accepted |
+| [0013](0013-siri-uses-companion-mrp-is-a-fallback.md) | Siri uses Companion; MRP is a fallback and a setting for finding errors | Accepted; part superseded by [0038](0038-siri-has-no-protocol-setting.md) |
 | [0014](0014-the-media-player-keeps-its-volume-features.md) | The media player keeps its volume features when the Apple TV cannot change the volume | Superseded by [0032](0032-mute-toggle-presses-the-mute-key-when-the-apple-tv-cannot-set-mute.md) |
 | [0015](0015-artwork-bytes-go-to-the-library-store-urls-pass-through.md) | Image bytes go to the library artwork store; Apple CDN URLs go to the Remote as they are | Accepted |
 | [0016](0016-the-driver-shows-what-the-apple-tv-reports.md) | The driver shows what the Apple TV reports and does not hide or invent media data | Accepted |
@@ -195,3 +196,4 @@ The `Status` column uses these forms:
 | [0035](0035-the-media-player-features-follow-what-the-apple-tv-reports.md) | The media player features follow what the Apple TV reports | Accepted; supersedes part of [0032](0032-mute-toggle-presses-the-mute-key-when-the-apple-tv-cannot-set-mute.md), [0033](0033-shuffle-and-repeat-that-the-app-does-not-list-answer-ok.md) |
 | [0036](0036-the-airplay-password-is-stored-with-the-device.md) | The AirPlay password is stored with the device, and a missing one is not an error state | Accepted; supersedes part of [0006](0006-companion-connects-first-and-mrp-joins-after.md) |
 | [0037](0037-home-only-access-is-not-an-error-state.md) | An Apple TV that allows only its home is not an error state, and the setup trusts the search value | Accepted; supersedes part of [0006](0006-companion-connects-first-and-mrp-joins-after.md) |
+| [0038](0038-siri-has-no-protocol-setting.md) | Siri has no protocol setting | Accepted; supersedes part of [0013](0013-siri-uses-companion-mrp-is-a-fallback.md) |

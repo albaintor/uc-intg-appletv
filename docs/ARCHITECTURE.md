@@ -82,9 +82,6 @@ Contents:
 - **MRP join**: an MRP connect that follows a Companion connect that is already in use.
 - **Missing protocol**: a protocol that is not open while the status of the device is
   `Connected`. See [Missing protocol](#missing-protocol).
-- **Siri protocol**: the setting of a device that says how Siri starts: `Auto` or `Mrp`
-  (`SiriMode` in `config_store.rs`, the field `siri_mode`). It is not one of the two protocols
-  of the Apple TV. See [Start](#start).
 - **`Wanted`**, **wanted**: `Wanted` is a value of the library: a Remote uses an entity of the
   device. "Wanted" in lower case is the `wanted` field of `DeviceEvent::Status`: the actor wants
   a connection. See [Connection in the library](#connection-in-the-library).
@@ -401,8 +398,8 @@ The normal setup searches the network and has no address field. The checkbox _Ad
 (`uc.expert`) on the intro page chooses the advanced setup: in a first setup, a reset or an add, a
 page to search, to enter the IP address, or to restore a backup (restore not for add); in the
 menu, backup, restore, the log level (`log_level`, a library page) and the own action `pair`.
-The device page and the options page show the IP address, the Siri protocol and the play/pause
-option only in the advanced setup.
+The device page and the options page show the IP address and the play/pause option only in the
+advanced setup.
 
 ```mermaid
 stateDiagram-v2
@@ -457,8 +454,7 @@ For an Apple TV that announces `Require Password`, the page `AirPlay password` t
 - The intro page is in `resources/driver.json`, with the checkbox `uc.expert`. Its label is in
   English, like the rest of the page. The ids of the library fields start with `uc.`; the ids of
   the own fields (`info` on the intro page, the PIN page and `Configure <name>`, `pin`,
-  `airplay_password`, `device`, `address`, `global_volume`, `siri_mode`, `play_pause_key`) do
-  not.
+  `airplay_password`, `device`, `address`, `global_volume`, `play_pause_key`) do not.
 - `locales/en_US.json` gives own English texts for some library pages, with the keys of the
   library. Other languages keep the library texts.
 - The library runs one setup at a time, and aborts the setup when its Remote sends
@@ -558,12 +554,11 @@ These two pages hold the options of a device. A field that a page does not show 
 value.
 
 - The device page (`device`) follows the PIN or the AirPlay password of a new device. It has the
-  `global_volume` option, and in the advanced setup the address, the Siri protocol and the
-  play/pause option (`play_pause_key`). The address follows the
-  [address rule](#address-rule).
+  `global_volume` option, and in the advanced setup the address and the play/pause option
+  (`play_pause_key`). The address follows the [address rule](#address-rule).
 - `configure_device` searches the network and shows the options page (`Configure <name>`): an
   Apple TV on the network to use for the device (its ids), the `global_volume` option, and in
-  the advanced setup an optional IP address, the Siri protocol and the play/pause option.
+  the advanced setup an optional IP address and the play/pause option.
   The list hides the Apple TVs of other configured devices. When the device itself is not
   found, the list ends with a selected item that keeps the ids. When the search finds no Apple TV
   other than those of other configured devices, the page has no list; the other options are saved
@@ -649,8 +644,9 @@ The backup is the device list of `config.json`.
   both.
 - The library checks the pasted list; each device is checked like a device of `config.json`
   (`DeviceConfig::check`). A bad identifier, key or pairing key refuses the list. Another value
-  that cannot be used takes its default or is dropped, with a warning in the log. Fields that
-  the driver does not know are kept. Invalid text shows the page again.
+  that cannot be used takes its default or is dropped, with a warning in the log. The value
+  `siri_mode` of an earlier version is dropped without a warning. Fields that the driver does
+  not know are kept. Invalid text shows the page again.
 - The text is not logged, only the device name in a warning.
 
 ## Device connection
@@ -717,7 +713,7 @@ run soon, and MRP joins after it
 - `Connected` can have only one protocol open. The actor tries to connect the missing protocol
   again and keeps the status, see [Missing protocol](#missing-protocol).
 - With the MRP join, Companion connects first and the status becomes `Connected`. MRP connects
-  next. Commands wait for MRP for at most 0.5 s. Siri over MRP waits for the end of the join.
+  next. Commands and Siri wait for MRP for at most 0.5 s.
   If MRP connects while Companion connects, both are used at once and there is no join.
 - When Companion fails for another reason than a network that is not ready, an MRP connect
   alone runs after it. When Companion takes longer than 0.5 s (its head start,
@@ -1335,9 +1331,10 @@ list: the command is accepted and the error is only logged.
 ## Siri voice
 
 The voice assistant entity relays the audio of the Remote to Siri on the Apple TV. Siri starts
-over Companion; MRP is a fallback and a setting for finding errors
-([ADR 0013](adr/0013-siri-uses-companion-mrp-is-a-fallback.md)). Siri shows its answer on the
-TV. No text or speech goes back to the Remote.
+over Companion, and over MRP only when Companion is not connected
+([ADR 0013](adr/0013-siri-uses-companion-mrp-is-a-fallback.md),
+[ADR 0038](adr/0038-siri-has-no-protocol-setting.md)). Siri shows its answer on the TV. No text
+or speech goes back to the Remote.
 
 ```mermaid
 sequenceDiagram
@@ -1385,11 +1382,11 @@ sequenceDiagram
   Siri with `finish` before the next audio chunk. Each session sends one end event.
 - `VoiceStart` starts a connect if needed. When no connect runs, the actor refuses the start at
   once in two cases (`voice_start` in `device/actor/siri.rs`): there is no connection (after a
-  pairing error with the text of the pairing error), or the connection lacks the protocol
-  that the Siri protocol setting needs (`siri_available`).
-- The Siri protocol is a setting of each device (`SiriMode`): `Auto` uses ratv `start_siri`,
-  `Mrp` uses MRP only. A new value reaches the actor with `UpdateConfig`. The session waits for
-  the connect and the MRP join as described in [Two protocols](#two-protocols).
+  pairing error with the text of the pairing error), or the connection has neither Companion
+  nor MRP (`siri_available`).
+- Siri starts with ratv `start_siri`: over Companion, and over MRP only when Companion is not
+  connected. The session waits for the connect and the MRP join as described in
+  [Two protocols](#two-protocols).
 - ratv allows one Siri session. A session waits up to 15 s (`SIRI_WAIT`) for the one before to
   end (`siri_lock`).
 - The handler calls `ready()` only after the actor has sent the Siri start to the Apple TV, or
