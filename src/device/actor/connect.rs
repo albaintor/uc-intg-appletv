@@ -656,7 +656,7 @@ impl AppleTvActor {
             .as_ref()
             .is_some_and(|rx| rx.has_changed().unwrap_or(false))
         {
-            dirty |= self.update_volume();
+            dirty |= self.update_volume(ctx);
         }
         // An item that waits for MRP gets its fetch now, or after the first MRP value.
         dirty |= self.artwork_connected(ctx);
@@ -692,7 +692,7 @@ impl AppleTvActor {
             if act.generation == generation {
                 act.mrp_first = false;
                 let dirty = act.update_now_playing(ctx)
-                    | act.update_volume()
+                    | act.update_volume(ctx)
                     | act.fetch_artwork_if_wanted(ctx);
                 act.emit(dirty);
             }

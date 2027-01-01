@@ -1549,6 +1549,10 @@ The Apple TV does not report every change, so the actor also reads the state its
   (`POLL_INTERVAL`), the actor reads the accounts while Companion is open. It reads the apps only
   when the last read is 270 s old or older (`poll_due`). The AirPlay scan runs at each connect
   and each poll, with the same 270 s rule, only while MRP is open and no scan runs.
+- A known AirPlay device that did not answer the scan stays in the list until it misses 3 scans in
+  a row (`MissedOutputs`). Until then, the next scan comes after 15 s (`SCAN_RETRY`) or at the next
+  connect. A speaker in the group that is not in the list also starts a scan, unless the last one
+  ended less than 15 s ago (`group_changed`).
 - The actor reads the state again at a `Connect` while it is connected, and when the Apple TV
   wakes from a sleep seen on the same Companion connection.
 - The Apple TV can keep the media controls of a paused app whose item it no longer has, and it
