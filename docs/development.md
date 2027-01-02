@@ -27,7 +27,8 @@ does not announce it.
 
 The release build for the Remote is a static binary for `aarch64-unknown-linux-musl`, built on
 an arm64 Linux host with `RUSTFLAGS="-C target-cpu=cortex-a55"`, the CPU of the Remote. It needs
-no toolchain download. It is built with `--no-default-features`, which leaves out the mDNS
+no Rust toolchain download, but `ring` has C code, so it needs the musl C compiler (`musl-tools`,
+with `CC_aarch64_unknown_linux_musl=musl-gcc`). It is built with `--no-default-features`, which leaves out the mDNS
 announcement of the driver: the Remote turns the announcement off for a driver that it runs. The
 search for Apple TVs with mDNS is not part of that feature and stays. See
 `.github/workflows/build.yml`.
