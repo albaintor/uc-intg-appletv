@@ -120,7 +120,7 @@ Each ADR is in at least one topic. "(superseded)" marks an ADR that a later ADR 
   [0032](0032-mute-toggle-presses-the-mute-key-when-the-apple-tv-cannot-set-mute.md),
   [0033](0033-shuffle-and-repeat-that-the-app-does-not-list-answer-ok.md),
   [0035](0035-the-media-player-features-follow-what-the-apple-tv-reports.md),
-  [0039](0039-the-search-features-follow-the-apple-music-developer-token.md) (proposed).
+  [0039](0039-the-search-features-follow-the-apple-music-developer-token.md).
   For the volume and mute features, read 0032, then 0035. For the shuffle and repeat features,
   read 0033, then 0035. For the search features, read 0039. The rule as it is: the spec
   [media-player](../../openspec/specs/media-player/spec.md), and
@@ -195,8 +195,8 @@ The `Status` column uses these forms:
 | [0032](0032-mute-toggle-presses-the-mute-key-when-the-apple-tv-cannot-set-mute.md) | The media player keeps its volume features, and mute toggle presses the Mute key when the Apple TV cannot set mute | Accepted; part superseded by [0035](0035-the-media-player-features-follow-what-the-apple-tv-reports.md); supersedes [0014](0014-the-media-player-keeps-its-volume-features.md) |
 | [0033](0033-shuffle-and-repeat-that-the-app-does-not-list-answer-ok.md) | Shuffle and repeat that the app does not list answer OK and are logged | Accepted; part superseded by [0035](0035-the-media-player-features-follow-what-the-apple-tv-reports.md); supersedes part of [0011](0011-a-command-is-answered-when-the-device-accepts-it.md), [0028](0028-a-command-without-an-apple-tv-command-answers-ok.md) |
 | [0034](0034-the-command-that-finds-the-end-of-a-standby-first-sends-standbyended-before-itself.md) | The command that finds the end of a standby first sends `StandbyEnded` before itself | Accepted |
-| [0035](0035-the-media-player-features-follow-what-the-apple-tv-reports.md) | The media player features follow what the Apple TV reports | Accepted; supersedes part of [0032](0032-mute-toggle-presses-the-mute-key-when-the-apple-tv-cannot-set-mute.md), [0033](0033-shuffle-and-repeat-that-the-app-does-not-list-answer-ok.md) |
+| [0035](0035-the-media-player-features-follow-what-the-apple-tv-reports.md) | The media player features follow what the Apple TV reports | Accepted; part superseded by [0039](0039-the-search-features-follow-the-apple-music-developer-token.md); supersedes part of [0032](0032-mute-toggle-presses-the-mute-key-when-the-apple-tv-cannot-set-mute.md), [0033](0033-shuffle-and-repeat-that-the-app-does-not-list-answer-ok.md) |
 | [0036](0036-the-airplay-password-is-stored-with-the-device.md) | The AirPlay password is stored with the device, and a missing one is not an error state | Accepted; supersedes part of [0006](0006-companion-connects-first-and-mrp-joins-after.md) |
 | [0037](0037-home-only-access-is-not-an-error-state.md) | An Apple TV that allows only its home is not an error state, and the setup trusts the search value | Accepted; supersedes part of [0006](0006-companion-connects-first-and-mrp-joins-after.md) |
 | [0038](0038-siri-has-no-protocol-setting.md) | Siri has no protocol setting | Accepted; supersedes part of [0013](0013-siri-uses-companion-mrp-is-a-fallback.md) |
-| [0039](0039-the-search-features-follow-the-apple-music-developer-token.md) | The search features follow the Apple Music developer token | Proposed |
+| [0039](0039-the-search-features-follow-the-apple-music-developer-token.md) | The search features follow the Apple Music developer token | Accepted; supersedes part of [0035](0035-the-media-player-features-follow-what-the-apple-tv-reports.md) |

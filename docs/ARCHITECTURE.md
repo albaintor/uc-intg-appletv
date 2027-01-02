@@ -1750,12 +1750,12 @@ actor sends a new definition of the entity when it does.
   `CONNECTED_HOLD` delay.
 - The search features (`search_media`, `search_media_classes`) are the exception: they follow the
   stored Apple Music developer token, not the Apple TV
-  ([ADR 0039](adr/0039-the-search-features-follow-the-apple-music-developer-token.md),
-  proposed). The token goes to each actor by a `watch` channel, which the actor loop reads on
-  each turn. A change sets the switch `search` of `MediaFeatures` and sends a new definition at
-  once, also while the Apple TV is not connected (`developer_token_changed`). `next` keeps the
-  switch. The manager adds the media player with `MediaFeatures::ALL.with_search` of the stored
-  token. A device without an actor gets the search features of the token at its next start.
+  ([ADR 0039](adr/0039-the-search-features-follow-the-apple-music-developer-token.md)). The
+  token goes to each actor by a `watch` channel, which the actor loop reads on each turn. A change
+  sets the switch `search` of `MediaFeatures` and sends a new definition at once, also while the
+  Apple TV is not connected (`developer_token_changed`). `next` keeps the switch. The manager adds
+  the media player with `MediaFeatures::ALL.with_search` of the stored token. A device without an
+  actor gets the search features of the token at its next start.
 - The entity always has the attribute `search_media_classes` (`album`, `playlist`, `artist`,
   `track`, `directory`), also without the search features: the library applies the attributes of
   a definition only when it adds the entity. The ids of browse and search are stable

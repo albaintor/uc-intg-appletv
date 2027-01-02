@@ -2,7 +2,7 @@
 
 |                |                                                                          |
 | -------------- | ------------------------------------------------------------------------ |
-| **Status**     | Proposed, supersedes part of ADR-0035. Accepted with the pull request of the change. |
+| **Status**     | Accepted, supersedes part of ADR-0035                                    |
 | **Supersedes** | [ADR 0035](0035-the-media-player-features-follow-what-the-apple-tv-reports.md), only this part: the paragraph that starts "A feature changes only when the Apple TV reports its value" (also its sentences on the features when the driver adds the Apple TV, and after a rename and a restart), for the features `search_media` and `search_media_classes` only. |
 | **Date**       | 2027-01-01                                                               |
 | **Deciders**   | uc-intg-appletv maintainers                                              |

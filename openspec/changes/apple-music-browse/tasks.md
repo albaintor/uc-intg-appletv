@@ -193,7 +193,7 @@ Phase 5 depends on 2, 3 and 4.1. Phase 6 depends on 4 and 5. Phase 7 comes last.
       its time. Update `tools/remote-sim/README.md`. Verify: remote-sim fmt, clippy and tests.
 - [ ] 6.6 Run the full check set of `docs/development.md` once, after a full review finds
       nothing new.
-- [ ] 6.7 In the pull request: set ADR 0039 to accepted, and update `docs/adr/README.md`: the
+- [x] 6.7 In the pull request: set ADR 0039 to accepted, and update `docs/adr/README.md`: the
       index rows (0035 "part superseded by 0039", 0039 "Accepted; supersedes part of 0035"), the
       "(proposed)" mark of 0039 in the media player topic, and the place of 0039 under the topic
       for Apple Music browse, which stays proposed; and the "proposed" mark of 0039 in
