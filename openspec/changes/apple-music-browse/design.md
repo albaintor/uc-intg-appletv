@@ -271,7 +271,7 @@ ratv has a public call that plays given catalog songs in the Music app, with an 
 and a start index (`AppleTv::play_apple_music_songs`, ratv `b79676c`, on `main` at `a0f1af7`,
 ratv ADR 0052). It sends `PrepareForSetQueue` and `SetPlaybackQueue` in the form of PR 227, with
 the start index by `PlayItemInPlaybackQueue` (ratv probe facts in proposal.md - Impact). Task 4.4
-moves the ratv pin to `a0f1af7`; the driver builds no queue data.
+moves the ratv pin to `a0f1af7` or later; the driver builds no queue data.
 
 The driver part of a play:
 

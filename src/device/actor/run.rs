@@ -1364,7 +1364,6 @@ async fn exec_prepared(
         Ok((Handle::Tv(tv), calls, music)) => {
             let mut sender = Sender::new(tv, music);
             let send = async |call| sender.exec(call).await;
-            #[expect(clippy::large_futures, reason = "Ctx::spawn boxes the whole run")]
             let end = exec_run(calls, phase, stop, at, send).await;
             exec_end(end, sender.take_learned())
         }
@@ -1564,7 +1563,6 @@ impl AppleTvActor {
             .and_then(|ends| self.lost_send(ends));
         let fut = async move {
             let sent = send_lost_ends(lost).await;
-            #[expect(clippy::large_futures, reason = "Ctx::spawn boxes the whole run")]
             let end = exec_prepared(prepared, no_tv, phase, stop, at).await;
             (end, guard, sent)
         };

@@ -95,7 +95,7 @@ This change uses the same browse scope and the same playback command, with the o
 - Library, ratv: a public call that plays given catalog songs in the Music app, with an optional
   album id and a start index. The ratv maintainer chose on 2027-01-01 to take it (ratv ADR 0052,
   which supersedes the song part of ratv ADR 0018). It is built: `AppleTv::play_apple_music_songs`
-  (ratv `b79676c`, on `main` at `a0f1af7`). Task 4.4 moves the ratv pin to `a0f1af7`.
+  (ratv `b79676c`, on `main` at `a0f1af7`). Task 4.4 moves the ratv pin to `a0f1af7` or later.
 - Library, ucr-integration: its HTTP port serves only artwork. The driver opens its own port for
   the sign-in page while the sign-in runs. The library does not give the country of the Remote to
   a driver; the driver uses the storefront of the account, or the region of the Remote language.
