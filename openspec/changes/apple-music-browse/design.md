@@ -16,7 +16,7 @@ ratv takes it as a public call (see D6).
   from its snapshot (`src/device/actor/mod.rs:853-854`, `browse::browse`). `src/device/browse.rs`
   has the root with 2 directories, `apps` and `up_next`, and no I/O.
 - The library runs each browse with a deadline of the command timeout, 10 s by default, and
-  answers 408 after it (ucr-integration `media.rs:648-664`). The driver does not change the
+  answers 408 after it (ucr-integration `media.rs:835-851`). The driver does not change the
   timeout.
 - Search: not implemented. The library default answers 501. The entity sets
   `with_stable_ids(Always, Never)` (`src/entities/media_player.rs:197`). `FEATURES`
@@ -203,7 +203,7 @@ rule 6).
   227's `limit * (page - 1) + count` can be too big. The
   query is the search text with white space at both ends removed; the 2-character minimum counts
   that text. PR 227 also adds the `artist` and `album` filter values; the library passes only
-  `media_classes` (ucr-integration `media.rs:162-175`, `:456-459`), so the driver has no such
+  `media_classes` (ucr-integration `media.rs:352-365`, `:643-646`), so the driver has no such
   filter (asked in
   [unfoldedcircle/integration-rust-sdk#263](https://github.com/unfoldedcircle/integration-rust-sdk/issues/263)).
 - The response types are small `serde` structs with only the fields used (`data`, `next`,
