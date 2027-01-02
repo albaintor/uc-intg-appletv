@@ -438,7 +438,10 @@ The entries are in run order. Not every step has an entry: for a step without on
   `Apple TV is awake after`. It writes each action with its time, and the result has the time to
   `ready`. It needs the Companion connection of the second connection, and skips with
   `--no-power`.
-- `browse` browses the top level, the apps (also page 2 with 3 items) and Up Next.
+- `browse` browses the top level, the apps (also page 2 with 3 items) and Up Next. The top level
+  has `Apple Music` only when `apple_music.json` is in the config folder of the driver. The
+  run starts the driver with a new empty config folder, so the step expects the top level
+  without it.
 - `unsubscribe_all` ends all subscriptions: the driver must disconnect, and connect again after a
   new subscription.
 - `driver_restart` stops the driver with SIGTERM: it must end by itself with exit code 0.

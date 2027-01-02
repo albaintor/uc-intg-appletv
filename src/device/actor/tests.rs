@@ -6,6 +6,7 @@
 use super::connect::Refusal;
 use super::ctx::tests::ready_rx;
 use super::*;
+use crate::apple_music::{AppleMusic, Languages};
 use crate::config_store::FileStore;
 use crate::device::{Command, DeviceAddr, Request, SiriEvent};
 use crate::panics::{PanicReport, Part};
@@ -106,16 +107,17 @@ async fn alloc_position_emit() {
     .await;
 }
 
-/// [`idle_actor_with`] with the features cell `features`, and with `press_and_hold` in the
-/// context.
+/// [`idle_actor_with`] with the features cell `features`, and with `press_and_hold` and the
+/// developer token `tokens` in the context.
 fn features_actor(
     name: &str,
     link: mpsc::UnboundedSender<DeviceEvent>,
     features: Rc<Cell<MediaFeatures>>,
     press_and_hold: bool,
+    tokens: watch::Receiver<Option<DeveloperToken>>,
 ) -> DeviceAddr {
     let (tx, rx) = mpsc::unbounded_channel();
-    let actor = new_actor_with(name, link, features, press_and_hold);
+    let actor = new_actor_with(name, link, features, press_and_hold, tokens, music_off());
     tokio::task::spawn_local(actor.into_task(rx));
     DeviceAddr::new(tx)
 }
@@ -325,13 +327,116 @@ async fn a_new_actor_sends_the_features_of_the_cell() {
     local(async {
         let (tx, mut events) = mpsc::unbounded_channel();
         let features = Rc::new(Cell::new(NO_VOLUME));
-        let actor = features_actor("features-new-actor", tx, features, false);
+        let actor = features_actor("features-new-actor", tx, features, false, no_token());
         actor.send(Step::Nothing).await.expect("send");
         assert_eq!(
             vec![definition(&device_name(), false, NO_VOLUME)],
             take_definitions(&mut events)
         );
         assert_eq!(NO_VOLUME, cell(&actor).await);
+    })
+    .await;
+}
+
+/// A developer token for the tests.
+fn developer_token() -> DeveloperToken {
+    DeveloperToken::parse("dev-token").expect("token")
+}
+
+/// A new actor takes the search features from the developer token, also when the cell has
+/// other ones, and writes them to the cell.
+#[tokio::test]
+async fn a_new_actor_takes_the_search_features_of_the_token() {
+    local(async {
+        for (index, (cell_search, token)) in [
+            (false, Some(developer_token())),
+            (true, None),
+            (true, Some(developer_token())),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let search = token.is_some();
+            let (tx, mut events) = mpsc::unbounded_channel();
+            let features = Rc::new(Cell::new(NO_VOLUME.with_search(cell_search)));
+            let (_token, tokens) = watch::channel(token);
+            let name = format!("features-search-start-{index}");
+            let actor = features_actor(&name, tx, features, false, tokens);
+            actor.send(Step::Nothing).await.expect("send");
+            let expected = NO_VOLUME.with_search(search);
+            assert_eq!(
+                vec![definition(&device_name(), false, expected)],
+                take_definitions(&mut events),
+                "{index}"
+            );
+            assert_eq!(expected, cell(&actor).await, "{index}");
+        }
+    })
+    .await;
+}
+
+/// A stored or removed developer token sends one definition with the new search features at
+/// once, also without a connection, and writes the cell. Another token, with the search features
+/// that the media player has, sends none.
+#[tokio::test]
+async fn a_token_change_sends_one_definition() {
+    local(async {
+        let (tx, mut events) = mpsc::unbounded_channel();
+        let features = Rc::new(Cell::new(MediaFeatures::ALL));
+        let (token, tokens) = watch::channel(None);
+        let actor = features_actor("features-search-change", tx, features, false, tokens);
+        actor.send(Step::Nothing).await.expect("send");
+        take_definitions(&mut events);
+        let status = Run(|act: &mut AppleTvActor| act.status);
+        assert_eq!(
+            DeviceStatus::Disconnected,
+            actor.send(status).await.expect("send")
+        );
+        let search = MediaFeatures::ALL.with_search(true);
+        token.send_replace(Some(developer_token()));
+        actor.send(Step::Nothing).await.expect("send");
+        token.send_replace(Some(DeveloperToken::parse("other").expect("token")));
+        actor.send(Step::Nothing).await.expect("send");
+        assert_eq!(
+            vec![definition(&device_name(), false, search)],
+            take_definitions(&mut events)
+        );
+        assert_eq!(search, cell(&actor).await);
+        token.send_replace(None);
+        actor.send(Step::Nothing).await.expect("send");
+        assert_eq!(
+            vec![definition(&device_name(), false, MediaFeatures::ALL)],
+            take_definitions(&mut events)
+        );
+        assert_eq!(MediaFeatures::ALL, cell(&actor).await);
+    })
+    .await;
+}
+
+/// The watch of the developer token does not keep the actor alive: it ends when all addresses
+/// are dropped, also while the sender of the token lives.
+#[tokio::test]
+async fn the_token_watch_does_not_keep_the_actor() {
+    local(async {
+        let (tx, _events) = mpsc::unbounded_channel();
+        let features = Rc::new(Cell::new(MediaFeatures::ALL));
+        let (token, tokens) = watch::channel(None);
+        let (addr_tx, rx) = mpsc::unbounded_channel();
+        let actor = new_actor_with(
+            "features-search-end",
+            tx,
+            features,
+            false,
+            tokens,
+            music_off(),
+        );
+        let task = tokio::task::spawn_local(actor.into_task(rx));
+        drop(addr_tx);
+        tokio::time::timeout(WAIT_LIMIT, task)
+            .await
+            .expect("the actor ends")
+            .expect("no panic");
+        token.send_replace(Some(developer_token()));
     })
     .await;
 }
@@ -359,15 +464,18 @@ async fn a_found_name_sends_the_definition_with_the_new_name() {
     .await;
 }
 
-/// With press-and-hold on, the start definition, a feature change and a rename keep
-/// `press_and_hold` as the last feature.
+/// With press-and-hold on, the start definition, a feature change, a change of the developer
+/// token and a rename keep `press_and_hold` as the last feature.
 #[tokio::test]
 async fn start_and_rename_keep_press_and_hold() {
     local(async {
         let (tx, mut events) = mpsc::unbounded_channel();
         let features = Rc::new(Cell::new(MediaFeatures::ALL));
-        let actor = features_actor("features-hold", tx, features, true);
+        let (token, tokens) = watch::channel(None);
+        let actor = features_actor("features-hold", tx, features, true, tokens);
         actor.send(report_volume(false)).await.expect("send");
+        token.send_replace(Some(developer_token()));
+        actor.send(Step::Nothing).await.expect("send");
         let rename = Run(|act: &mut AppleTvActor| {
             let mut cfg = act.cfg.clone();
             cfg.name = "Kitchen".into();
@@ -376,11 +484,13 @@ async fn start_and_rename_keep_press_and_hold() {
         actor.send(rename).await.expect("send");
         let name = device_name();
         let definitions = take_definitions(&mut events);
+        let search = NO_VOLUME.with_search(true);
         assert_eq!(
             vec![
                 definition(&name, true, MediaFeatures::ALL),
                 definition(&name, true, NO_VOLUME),
-                definition("Kitchen", true, NO_VOLUME),
+                definition(&name, true, search),
+                definition("Kitchen", true, search),
             ],
             definitions
         );
@@ -707,15 +817,31 @@ pub(super) fn idle_actor_with(name: &str, link: mpsc::UnboundedSender<DeviceEven
 /// An actor that is not started.
 fn new_actor(name: &str, link: mpsc::UnboundedSender<DeviceEvent>) -> AppleTvActor {
     let features = Rc::new(Cell::new(MediaFeatures::ALL));
-    new_actor_with(name, link, features, false)
+    new_actor_with(name, link, features, false, no_token(), music_off())
 }
 
-/// [`new_actor`] with the features cell `features`, and with `press_and_hold` in the context.
-fn new_actor_with(
+/// A developer token that is not stored and does not change.
+fn no_token() -> watch::Receiver<Option<DeveloperToken>> {
+    watch::channel(None).1
+}
+
+/// Apple Music without a client, as the driver runs when the client cannot be built.
+fn music_off() -> AppleMusic {
+    AppleMusic {
+        api: None,
+        languages: Languages::Fixed(None),
+    }
+}
+
+/// [`new_actor`] with the features cell `features`, and with `press_and_hold`, the developer
+/// token `tokens` and Apple Music `music` in the context.
+pub(super) fn new_actor_with(
     name: &str,
     link: mpsc::UnboundedSender<DeviceEvent>,
     features: Rc<Cell<MediaFeatures>>,
     press_and_hold: bool,
+    tokens: watch::Receiver<Option<DeveloperToken>>,
+    music: AppleMusic,
 ) -> AppleTvActor {
     let dir = std::env::temp_dir().join(format!(
         "uc-intg-appletv-actor-{name}-{}",
@@ -726,6 +852,8 @@ fn new_actor_with(
         store: FileStore::new(&dir),
         artwork: artwork_store(),
         press_and_hold,
+        developer_token: tokens,
+        apple_music: music,
     });
     let cfg = crate::config_store::tests::device();
     AppleTvActor::new(ActorStart {

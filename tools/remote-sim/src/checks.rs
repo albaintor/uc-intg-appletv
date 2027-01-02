@@ -8988,16 +8988,23 @@ fn media_ids(answer: &Value) -> Vec<String> {
 }
 
 /// Browse the top level, the apps with a second page, and Up Next. Each answer comes within 10 s
-/// and has the items and the `pagination` count of its level.
+/// and has the items and the `pagination` count of its level. With `apple_music.json` in the
+/// config folder of the driver, the top level also has `Apple Music` (`am:`).
 pub async fn browse(ctx: &mut Ctx) -> Check {
+    let apple_music = ctx.driver.dir.join("apple_music.json").exists();
+    let expected: &[&str] = if apple_music {
+        &["apps", "up_next", "am:"]
+    } else {
+        &["apps", "up_next"]
+    };
     let root = browse_media(ctx, "root", None).await?;
     ensure!(
-        media_ids(&root) == ["apps", "up_next"],
+        media_ids(&root) == expected,
         "root items: {}",
         root["media"]
     );
     ensure!(
-        root["pagination"]["count"] == 2,
+        root["pagination"]["count"] == expected.len(),
         "root pagination: {}",
         root["pagination"]
     );
@@ -9039,7 +9046,8 @@ pub async fn browse(ctx: &mut Ctx) -> Check {
         up_next["pagination"]
     );
     Ok(format!(
-        "root with 2 items, {} apps, page 2 of 3 apps right, {} Up Next items",
+        "root with {} items, {} apps, page 2 of 3 apps right, {} Up Next items",
+        expected.len(),
         apps.len(),
         count.unwrap_or_default()
     ))
