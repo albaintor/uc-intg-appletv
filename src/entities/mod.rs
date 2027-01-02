@@ -17,7 +17,6 @@ use crate::device::state::{Dirty, Snapshot};
 use crate::errors::ServiceError;
 use std::borrow::Cow;
 use std::fmt;
-use uc_api::EntityType;
 use ucr_integration::entity as lib;
 
 /// The parse of a command: its log name and its value, or the log name and the [`Refusal`] of
@@ -127,13 +126,13 @@ impl EntityKind {
             .chain(SensorKind::VARIANTS.iter().copied().map(Self::Sensor))
     }
 
-    pub const fn entity_type(self) -> EntityType {
+    pub const fn entity_type(self) -> &'static str {
         match self {
-            Self::MediaPlayer => EntityType::MediaPlayer,
-            Self::Remote => EntityType::Remote,
-            Self::VoiceAssistant => EntityType::VoiceAssistant,
-            Self::Select(_) => EntityType::Select,
-            Self::Sensor(_) => EntityType::Sensor,
+            Self::MediaPlayer => lib::MediaPlayer::ENTITY_TYPE,
+            Self::Remote => lib::Remote::ENTITY_TYPE,
+            Self::VoiceAssistant => lib::VoiceAssistant::ENTITY_TYPE,
+            Self::Select(_) => lib::Select::ENTITY_TYPE,
+            Self::Sensor(_) => lib::Sensor::ENTITY_TYPE,
         }
     }
 
@@ -307,7 +306,7 @@ pub(crate) mod tests {
                 .iter()
                 .find(|e| e["entity_id"] == id.as_str())
                 .unwrap_or_else(|| panic!("{id} is not available"));
-            assert_eq!(kind.entity_type().as_ref(), typed["entity_type"], "{id}");
+            assert_eq!(kind.entity_type(), typed["entity_type"], "{id}");
             assert_eq!(entity_name(&cfg.name, kind), typed["name"]["en"], "{id}");
             let expected = definition(kind);
             for (key, value) in expected.as_object().expect("map") {

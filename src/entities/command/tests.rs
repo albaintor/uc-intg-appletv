@@ -55,7 +55,7 @@ mod props {
     use serde_json::json;
     use std::borrow::Cow;
     use std::time::Duration;
-    use strum::{VariantArray, VariantNames};
+    use strum::VariantArray;
     use test_strategy::proptest;
     use ucr_integration::entity as lib;
 
@@ -64,7 +64,7 @@ mod props {
     fn name() -> impl Strategy<Value = String> {
         prop_oneof![
             prop::sample::select(SimpleCommand::VARIANTS).prop_map(|c| c.as_ref().to_owned()),
-            prop::sample::select(uc_api::MediaPlayerCommand::VARIANTS).prop_map(str::to_owned),
+            prop::sample::select(lib::MediaPlayerCommand::NAMES).prop_map(str::to_owned),
             "remote\\.[a-z_]{0,10}",
             any::<String>(),
         ]
@@ -83,7 +83,7 @@ mod props {
         let api = (
             // Not `stop_send`: the library refuses it, and `EntityCommand::of` panics on a
             // refused command.
-            prop::sample::select(uc_api::MediaPlayerCommand::VARIANTS)
+            prop::sample::select(lib::MediaPlayerCommand::NAMES)
                 .prop_filter("stop_send", |id| *id != "stop_send"),
             any::<u32>(),
             0u8..=100,

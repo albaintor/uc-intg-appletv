@@ -916,7 +916,7 @@ mod tests {
     fn each_command_is_taken_with_its_name() {
         use strum::VariantNames;
         let params = json!({ "option": "b", "cycle": false });
-        for name in uc_api::SelectCommand::VARIANTS {
+        for name in ucr_integration::uc_api::SelectCommand::VARIANTS {
             let cmd = library(name, params.clone()).expect("the library takes the command");
             let (cmd_name, _) = parse(cmd).expect(name);
             assert_eq!(*name, cmd_name);

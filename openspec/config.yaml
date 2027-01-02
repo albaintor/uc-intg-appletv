@@ -22,8 +22,8 @@ context: |
   because of what a Remote or an Apple TV sends.
 
   Stack: Rust edition 2024, minimum supported Rust version in `rust-version` of Cargo.toml, the
-  toolchain in rust-toolchain.toml, Tokio, `tracing`, `uc_api` for the wire types. Sans-IO
-  protocol work and generic Apple TV APIs belong in ratv; driver-shaped APIs do not.
+  toolchain in rust-toolchain.toml, Tokio, `tracing`, `ucr-integration` for the Integration API.
+  Sans-IO protocol work and generic Apple TV APIs belong in ratv; driver-shaped APIs do not.
 
   New crates and dependencies need approval first: name each with its license in the proposal; only
   licenses compatible with MPL-2.0 and accepted by deny.toml are allowed.

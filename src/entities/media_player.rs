@@ -18,8 +18,8 @@ use ratv::mrp::{
 use std::borrow::Cow;
 use std::str::FromStr;
 use std::time::Duration;
-use uc_api::MediaContentType;
 use ucr_integration::entity as lib;
+use ucr_integration::media;
 
 /// Additional commands that are not covered by the media player features.
 #[derive(
@@ -389,7 +389,7 @@ fn metadata(s: &Snapshot, update: lib::MediaPlayerUpdate) -> lib::MediaPlayerUpd
         .title(shown_title(s))
         .artist(artist.as_deref().unwrap_or(""))
         .album(s.album.as_deref().unwrap_or(""))
-        .media_type(media_type(s).as_ref().map_or("", MediaContentType::as_str))
+        .media_type(media_type(s).map_or("", media::MediaType::as_str))
 }
 
 /// Position in whole seconds, rounded down, at `now` (MRP time), and the MRP time at which the
@@ -495,16 +495,16 @@ pub fn current_app(s: &Snapshot) -> Option<Cow<'_, str>> {
         .or(Some(Cow::Borrowed(name)))
 }
 
-fn media_type(s: &Snapshot) -> Option<MediaContentType> {
+fn media_type(s: &Snapshot) -> Option<media::MediaType> {
     match s.media_type? {
         MediaType::Audio => Some(match s.media_sub_type {
-            Some(MediaSubType::Podcast) => MediaContentType::Podcast,
-            _ => MediaContentType::Music,
+            Some(MediaSubType::Podcast) => media::MediaType::Podcast,
+            _ => media::MediaType::Music,
         }),
         MediaType::Video if s.series_name.is_some() || s.episode.is_some() => {
-            Some(MediaContentType::TvShow)
+            Some(media::MediaType::TvShow)
         }
-        MediaType::Video => Some(MediaContentType::Video),
+        MediaType::Video => Some(media::MediaType::Video),
         MediaType::UnknownMediaType => None,
     }
 }
@@ -821,7 +821,6 @@ mod tests {
     use crate::device::state::Cover;
     use lib::EntityKind as _;
     use serde_json::{Map, Value, json};
-    use uc_api::MediaPlayerCommand as Cmd;
 
     /// The attributes that the library sends for the change of the dirty groups, without the
     /// position pre-filter. Empty without a change.
@@ -1169,10 +1168,9 @@ mod tests {
     /// gets: as a name it has no Apple TV command, see `named_commands`.
     #[test]
     fn only_the_listed_commands_have_no_apple_tv_command() {
-        use strum::VariantNames;
-        for name in Cmd::VARIANTS {
+        for name in lib::MediaPlayerCommand::NAMES {
             // The library refuses `stop_send` here, see `command_names_are_the_command_ids`.
-            if *name == Cmd::StopSend.as_ref() {
+            if *name == "stop_send" {
                 continue;
             }
             let cmd = library(name, all_params()).expect("the library takes the command");
@@ -1183,7 +1181,7 @@ mod tests {
             }
         }
         for name in NO_COMMAND {
-            assert!(Cmd::VARIANTS.contains(&name), "{name}");
+            assert!(lib::MediaPlayerCommand::NAMES.contains(&name), "{name}");
         }
     }
 
@@ -1227,11 +1225,11 @@ mod tests {
     /// command. A refused name that is text from the Remote is owned, a command id is not.
     #[test]
     fn command_names_are_the_command_ids() {
-        use strum::{VariantArray, VariantNames};
-        for name in Cmd::VARIANTS {
+        use strum::VariantArray;
+        for name in lib::MediaPlayerCommand::NAMES {
             // The library refuses `stop_send` here. Its engine answers it, only for a player
             // with press-and-hold.
-            if *name == Cmd::StopSend.as_ref() {
+            if *name == "stop_send" {
                 assert!(matches!(
                     library(name, all_params()),
                     Err(lib::CommandError::NotImplemented(_))
@@ -1589,7 +1587,7 @@ mod tests {
     /// are [`NO_COMMAND`] and `stop_send`.
     #[test]
     fn named_commands() {
-        use strum::{VariantArray, VariantNames};
+        use strum::VariantArray;
         assert_eq!(Ok(Action::Press(Key::Up)), named("cursor_up"));
         assert_eq!(Ok(Action::Press(Key::Up)), named("CURSOR_UP"));
         assert_eq!(Ok(Action::Press(Key::Up)), named("Cursor_Up"));
@@ -1642,13 +1640,13 @@ mod tests {
         }
         // Each command without parameters gives the action of the library command. Only the
         // names of `NO_COMMAND` and `stop_send` have no Apple TV command.
-        let names = Cmd::VARIANTS
+        let names = lib::MediaPlayerCommand::NAMES
             .iter()
             .copied()
             .chain(SimpleCommand::VARIANTS.iter().map(AsRef::as_ref));
         for name in names {
             let result = named(name);
-            let listed = NO_COMMAND.contains(&name) || name == Cmd::StopSend.as_ref();
+            let listed = NO_COMMAND.contains(&name) || name == "stop_send";
             assert_eq!(
                 listed,
                 matches!(result, Err(Refusal::NoCommand(id)) if id == name),
@@ -1661,8 +1659,7 @@ mod tests {
 
     #[test]
     fn command_names_fit_the_lowercase_buffer() {
-        use strum::VariantNames;
-        let longest = Cmd::VARIANTS.iter().map(|n| n.len()).max();
+        let longest = lib::MediaPlayerCommand::NAMES.iter().map(|n| n.len()).max();
         assert!(longest.is_some_and(|n| n <= MAX_COMMAND_LEN), "{longest:?}");
         assert!(named(&"A".repeat(MAX_COMMAND_LEN + 1)).is_err());
         assert!(named("CURSOR_ÜP").is_err());

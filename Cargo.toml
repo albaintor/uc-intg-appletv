@@ -18,11 +18,10 @@ mdns = ["ucr-integration/mdns"]
 sensitive-logs = ["ratv/sensitive-logs"]
 
 [dependencies]
-uc_api = { git = "https://github.com/unfoldedcircle/api-model-rs", tag = "v0.28.0" }
 ratv = { git = "https://github.com/henrikwidlund/ratv", rev = "7ad55d7a07dfbff7d7360e3aa4800806bc02cdd9", features = ["opus"] }
 # The Integration API server, the log output and the artwork store. A commit of `main`: no
 # release has the crate yet.
-ucr-integration = { git = "https://github.com/unfoldedcircle/integration-rust-sdk", rev = "2bc94049f4853166fbf059e7f90e504ee112868a", default-features = false, features = ["artwork", "logging"] }
+ucr-integration = { git = "https://github.com/unfoldedcircle/integration-rust-sdk", rev = "b2ee909974b4c72162dd0050d423b329a0e19903", default-features = false, features = ["artwork", "logging"] }
 
 bytes = "1.12"
 futures = { version = "0.3", default-features = false, features = ["std"] }
@@ -54,9 +53,9 @@ ratv-hap = { git = "https://github.com/henrikwidlund/ratv", rev = "7ad55d7a07dfb
 # `ratv`.
 ratv-airplay = { git = "https://github.com/henrikwidlund/ratv", rev = "7ad55d7a07dfbff7d7360e3aa4800806bc02cdd9" }
 # Plays the Remote in tests of the driver on ucr-integration.
-ucr-integration-testing = { git = "https://github.com/unfoldedcircle/integration-rust-sdk", rev = "2bc94049f4853166fbf059e7f90e504ee112868a" }
+ucr-integration-testing = { git = "https://github.com/unfoldedcircle/integration-rust-sdk", rev = "b2ee909974b4c72162dd0050d423b329a0e19903" }
 # `SetupScript` gives a test a handle without a running driver, for its artwork store.
-ucr-integration = { git = "https://github.com/unfoldedcircle/integration-rust-sdk", rev = "2bc94049f4853166fbf059e7f90e504ee112868a", default-features = false, features = ["testing"] }
+ucr-integration = { git = "https://github.com/unfoldedcircle/integration-rust-sdk", rev = "b2ee909974b4c72162dd0050d423b329a0e19903", default-features = false, features = ["testing"] }
 # Paused time in tests.
 tokio = { version = "1.54", features = ["rt", "test-util"] }
 # Counts the allocations of the calling thread in the `alloc_` tests. It sets the global allocator
