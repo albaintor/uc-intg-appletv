@@ -251,3 +251,14 @@ change that device. A device that was not given up SHALL keep its actor.
 - **WHEN** a user restores a backup that has this device unchanged and one more device
 - **THEN** the log has one `[<name>] starting the device again` line for the given-up device
 - **AND** both devices have an actor
+
+### Requirement: The names of the Integration API come from the library
+A name of the Integration API that the driver takes from a crate, such as an entity type, a media
+type or a list of command ids, SHALL come from `ucr-integration`. The driver SHALL NOT have a
+dependency on `uc_api` of its own in `Cargo.toml`.
+
+#### Scenario: A library update with a newer wire model
+- **WHEN** a maintainer changes the pinned commit of `ucr-integration` to one that uses a newer
+  `uc_api`
+- **THEN** the driver uses the names of that `ucr-integration` commit, and the lock file has one
+  `uc_api` crate
