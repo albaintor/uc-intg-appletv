@@ -2476,15 +2476,16 @@ mod tests {
                 .expect("accepted");
             let mut got = Vec::new();
             let mut calls = Vec::new();
+            // The lane keeps a call when it ends, after its queue reached ratv: wait for both.
             until_async(
                 "the play of the second try",
                 async || {
                     let (c, g) = fake_lane_got(&actor).await;
                     calls.extend(c);
                     got.extend(g);
-                    got.len()
+                    (calls.len(), got.len())
                 },
-                |&n| n > 0,
+                |&(c, g)| c >= 2 && g > 0,
             )
             .await;
             assert_eq!(vec![queue_of(&[1, 2])], got);
