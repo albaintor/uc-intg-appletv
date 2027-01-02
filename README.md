@@ -67,7 +67,8 @@ Contents:
   repeat and shuffle, audio track and subtitles, captions on and off, navigation, swipes, channel
   up and down, Guide, Context Menu, Play/Pause hold, App Switcher, Control Center, Screensaver,
   like and dislike, app list, audio outputs, browse (apps and Up Next) and play media.
-  Browse and search of [Apple Music](#apple-music) with your own developer token (not tested yet).
+  Browse, search and play of [Apple Music](#apple-music) with your own developer token (not
+  tested yet).
   It shows title, artist, album, artwork, position, duration and media type. When an item has no
   image, it shows the icon of the app that plays it. The simple command `CLEAR_IMAGE_CACHE` makes
   the driver forget the images that it remembers for items.
@@ -277,8 +278,8 @@ item: `PREVIOUS` and `NEXT` do that. A rewind or fast forward runs until `REWIND
 ## Apple Music
 
 With your own MusicKit developer token, the media browser has the folder _Apple Music_, and the
-media player can search Apple Music. This is a proof of concept. It is not tested with a real
-developer token, and the Apple Music items cannot be played yet.
+media player can search and play Apple Music. This is a proof of concept. It is not tested with
+a real developer token.
 
 What it needs:
 
@@ -316,11 +317,28 @@ What the media browser shows:
 - A search finds songs, albums, artists and playlists in the catalog. In a library folder of an
   Apple TV that is signed in, it searches the library. A search needs at least 2 characters.
 
+What a play does:
+
+- A play of a song, an album or a playlist replaces the queue of the Music app on the Apple TV
+  and starts it. The screen keeps its app: the Music app plays in the background, and an app
+  that played is paused.
+- A song of an album or a playlist starts at that song, and _Previous_ goes to the songs before
+  it. The queue has at most the first 500 songs. A start song after them plays alone.
+- A single song, for example from a search, needs no request to Apple, so it plays also without
+  a developer token. An album or a playlist needs the developer token, and one of the library
+  also the sign-in.
+- An artist cannot be played. A play needs the MRP connection of the Apple TV.
+
 Limits and errors:
 
 - All requests of one browse or search have 8 seconds. After that, or when a request fails, the
   Remote gets an error and the log has a warning with the kind of request and the status. A list
   that Apple does not find is an empty page.
+- The song read of a play has 8 seconds too. When the time ends, the songs read so far play.
+  When the Apple TV does not take the queue, the Music app can stop, and the log says
+  `The app did not run the command`.
+- When the user of the Apple TV has no Apple Music, the Apple TV refused the queue in tests. The
+  log then says `The Apple TV did not play the songs. Does its user have Apple Music?`.
 - When Apple does not accept the developer token, each browse and search fails, and the log says
   `Apple Music did not accept the developer token`. Enter a new token.
 - Each Apple TV runs at most 4 Apple Music browses and searches at a time. One more gets the

@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The pages of Apple Music: the `Apple Music` directory, its folders, the items, and the
-//! search, with the requests to Apple that they need.
+//! search, with the requests to Apple that they need, and the song read of a play.
 //!
 //! The device actor decides from the state of its Apple TV what a browse or a search needs: the
-//! Music User Token and what Apple said about it. A [`Session`] runs the requests of one browse
-//! or search with one deadline, and keeps what Apple said about the Music User Token for the
-//! actor.
+//! Music User Token and what Apple said about it. A [`Session`] runs the requests of one browse,
+//! search or song read with one deadline, and keeps what Apple said about the Music User Token
+//! for the actor.
 
 use super::api::{
     self, Api, ApiError, Auth, Failed, Fill, List, Request, Resource, Scope, Storefront,
@@ -128,7 +128,26 @@ pub struct Learned {
     pub storefront: Option<Storefront>,
 }
 
-/// The requests of one browse or search. They share one deadline.
+/// What a [`Session`] needs, before its deadline starts. A play starts the session of its song
+/// read only when the read begins, see [`Self::session`].
+#[derive(Debug, Clone)]
+pub struct SessionStart {
+    pub api: Api,
+    pub auth: Auth,
+    pub catalog: Catalog,
+    /// The name of the Apple TV, for the log lines.
+    pub name: String,
+}
+
+impl SessionStart {
+    /// The session, with the deadline [`api::DEADLINE`] from now.
+    pub fn session(self) -> Session {
+        let deadline = Instant::now() + api::DEADLINE;
+        Session::new(self.api, self.auth, self.catalog, self.name, deadline)
+    }
+}
+
+/// The requests of one browse, search or song read. They share one deadline.
 #[derive(Debug)]
 pub struct Session {
     api: Api,
@@ -375,6 +394,61 @@ impl Session {
                 ))
             }
         }
+    }
+
+    /// The catalog ids of the songs of the album or playlist `id` of `kind`, in their order, for
+    /// a play. It reads pages of [`List::page_size`] items, at most `max` items in all. A 404 ends
+    /// the list, also on the first page. Items without a catalog id, for example a song that the
+    /// user uploaded or a music video, are left out and counted in a debug line. When the
+    /// deadline ends after a page, the songs read so far are the answer. Each other failed
+    /// request fails the read.
+    pub async fn songs(&mut self, kind: Kind, id: &str, max: usize) -> Result<Vec<u64>, Failed> {
+        let list = List::Children { kind, id };
+        let storefront = if list.needs_user_token() {
+            Storefront::DEFAULT
+        } else {
+            self.storefront().await?
+        };
+        let size = list.page_size();
+        let mut songs = Vec::with_capacity(size.min(max));
+        let mut left_out = 0_usize;
+        let mut offset = 0;
+        while offset < max {
+            let request = list.request(storefront, offset, size.min(max - offset));
+            let page = match self.get(&request).await {
+                Ok(Some(body)) => api::page(list, &body).map_err(|error| Failed {
+                    what: request.what,
+                    error,
+                })?,
+                Ok(None) => break,
+                Err(f) if f.error == ApiError::Timeout && !songs.is_empty() => {
+                    debug!(
+                        "[{}] Apple Music: the time ended after {} songs",
+                        self.name,
+                        songs.len()
+                    );
+                    break;
+                }
+                Err(f) => return Err(f),
+            };
+            offset += page.resources.len();
+            for resource in &page.resources {
+                match api::catalog_id(resource).and_then(|id| id.parse().ok()) {
+                    Some(song) => songs.push(song),
+                    None => left_out += 1,
+                }
+            }
+            if !page.more || page.resources.is_empty() {
+                break;
+            }
+        }
+        if left_out > 0 {
+            debug!(
+                "[{}] Apple Music: {left_out} items without a catalog song id left out",
+                self.name
+            );
+        }
+        Ok(songs)
     }
 
     /// The items of `query` and the total, see [`api::search_results`]. A 403 in a library

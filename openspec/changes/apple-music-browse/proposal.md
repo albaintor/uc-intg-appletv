@@ -93,9 +93,9 @@ This change uses the same browse scope and the same playback command, with the o
 - MusicKit JS v3 from `https://js-cdn.music.apple.com/musickit/v3/musickit.js` on the sign-in
   page (`MusicKit.configure`, `authorize()`). Not tested by the maintainer.
 - Library, ratv: a public call that plays given catalog songs in the Music app, with an optional
-  album id and a start index. The ratv maintainer chose on 2027-01-01 to take it (a ratv OpenSpec
-  change with a new ADR that supersedes the song part of ratv ADR 0018); not built yet, no issue
-  or pull request (ratv work goes to `main`). Task 4.4 waits for it and moves the ratv pin.
+  album id and a start index. The ratv maintainer chose on 2027-01-01 to take it (ratv ADR 0052,
+  which supersedes the song part of ratv ADR 0018). It is built: `AppleTv::play_apple_music_songs`
+  (ratv `b79676c`, on `main` at `a0f1af7`). Task 4.4 moves the ratv pin to `a0f1af7`.
 - Library, ucr-integration: its HTTP port serves only artwork. The driver opens its own port for
   the sign-in page while the sign-in runs. The library does not give the country of the Remote to
   a driver; the driver uses the storefront of the account, or the region of the Remote language.

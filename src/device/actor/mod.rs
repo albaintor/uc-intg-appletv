@@ -273,6 +273,9 @@ pub struct AppleTvActor {
     /// token write [`Self::shown`] to it.
     features: Rc<Cell<MediaFeatures>>,
     tv: Option<AppleTv>,
+    /// A fake that takes the calls of the runs in place of [`Self::tv`].
+    #[cfg(test)]
+    fake_lane: Option<Rc<tests::FakeLane>>,
     s: Snapshot,
     /// The shown status, set with [`Self::set_status`]. It stays `Connecting` between the quick
     /// connects while the network is not ready, see [`Self::waits_network_retry`].
@@ -468,6 +471,8 @@ impl AppleTvActor {
             shown: features.get(),
             features,
             tv: None,
+            #[cfg(test)]
+            fake_lane: None,
             s,
             status: DeviceStatus::Disconnected,
             status_tx: watch::Sender::new(DeviceStatus::Disconnected),

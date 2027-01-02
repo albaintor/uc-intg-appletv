@@ -6,6 +6,7 @@
 use super::connect::Refusal;
 use super::ctx::tests::ready_rx;
 use super::*;
+use crate::apple_music::play::fake::FakeTv;
 use crate::apple_music::{AppleMusic, Languages};
 use crate::config_store::FileStore;
 use crate::device::{Command, DeviceAddr, Request, SiriEvent};
@@ -13,6 +14,7 @@ use crate::panics::{PanicReport, Part};
 use crate::test_support::{WAIT_LIMIT, artwork_store, until, until_async_within};
 use ratv::mrp::{Command as MrpCommand, PlaybackState};
 use serde_json::Value;
+use std::cell::RefCell;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize};
 use tokio::sync::oneshot;
@@ -831,6 +833,81 @@ fn music_off() -> AppleMusic {
         api: None,
         languages: Languages::Fixed(None),
     }
+}
+
+/// A fake that takes the calls of the runs in place of the Apple TV, see
+/// [`AppleTvActor::fake_lane`]. It keeps each call when the call ends. A
+/// [`Call::PlayMusic`](crate::device::commands::Call::PlayMusic) runs on [`Self::tv`]; each other
+/// call succeeds at once.
+pub(crate) struct FakeLane {
+    pub(super) tv: FakeTv,
+    calls: RefCell<Vec<crate::device::commands::Call>>,
+}
+
+impl FakeLane {
+    /// Run `call`. `music`: how the song read of a play starts its session. `learned`: what the
+    /// song read learned.
+    #[expect(clippy::future_not_send, reason = "the fake is not `Sync`")]
+    pub(super) async fn exec(
+        &self,
+        call: crate::device::commands::Call,
+        music: &mut Option<crate::apple_music::browse::SessionStart>,
+        learned: &mut Option<crate::apple_music::browse::Learned>,
+    ) -> Result<(), crate::device::commands::CallError> {
+        let result = match &call {
+            crate::device::commands::Call::PlayMusic(play) => {
+                let (result, read) = Box::pin(self.tv.play(play, music.take())).await;
+                *learned = read;
+                result
+            }
+            _ => Ok(()),
+        };
+        self.calls.borrow_mut().push(call);
+        result
+    }
+}
+
+/// An actor whose runs go to a [`FakeLane`] with `tv`, with Apple Music on and the fake Apple
+/// API `api`. The Apple TV is on and looks connected. Keep the token sender: the actor reads the
+/// token from it.
+pub(super) fn fake_lane_actor(
+    name: &str,
+    api: crate::apple_music::api::Api,
+    tv: FakeTv,
+) -> (DeviceAddr, watch::Sender<Option<DeveloperToken>>) {
+    let music = AppleMusic {
+        api: Some(api),
+        languages: Languages::Fixed(None),
+    };
+    let token = DeveloperToken::parse("dev-token").expect("token");
+    let (token_tx, tokens) = watch::channel(Some(token));
+    let features = Rc::new(Cell::new(MediaFeatures::ALL));
+    let mut actor = new_actor_with(name, no_link(), features, false, tokens, music);
+    actor.fake_lane = Some(Rc::new(FakeLane {
+        tv,
+        calls: RefCell::default(),
+    }));
+    actor.want = true;
+    actor.set_status(DeviceStatus::Connected);
+    actor.s.power = Power::On;
+    let (tx, rx) = mpsc::unbounded_channel();
+    tokio::task::spawn_local(actor.into_task(rx));
+    (DeviceAddr::new(tx), token_tx)
+}
+
+/// The calls that ended on the [`FakeLane`] of `actor`, and the queues that reached its ratv call,
+/// each since the last call.
+pub(super) async fn fake_lane_got(
+    actor: &DeviceAddr,
+) -> (
+    Vec<crate::device::commands::Call>,
+    Vec<crate::apple_music::play::Queue>,
+) {
+    let got = Run(|act: &mut AppleTvActor| {
+        let lane = act.fake_lane.as_ref().expect("a fake lane");
+        (lane.calls.take(), lane.tv.got())
+    });
+    actor.send(got).await.expect("send")
 }
 
 /// [`new_actor`] with the features cell `features`, and with `press_and_hold`, the developer

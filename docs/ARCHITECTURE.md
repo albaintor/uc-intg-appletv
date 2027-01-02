@@ -216,7 +216,8 @@ flowchart LR
   ([ADR 0031](adr/0031-an-item-without-an-image-shows-the-icon-of-its-app.md)).
 - Apple Music (`apple_music/`): with a developer token, the media browser lists the Apple Music
   catalog, and after a sign-in the library of the user, with HTTPS requests to the Apple Music
-  API. The actor of each device runs them. See [Apple Music](#apple-music).
+  API. The actor of each device runs them. A play replaces the queue of the Music app through
+  MRP. See [Apple Music](#apple-music).
 - `tools/remote-sim` runs the driver against a simulated Remote for tests.
 
 ### Device actor
@@ -334,7 +335,7 @@ Use this table to find the code of a part of the driver.
 | `device/state.rs`         | `Snapshot`, the last known state of one Apple TV, and `Dirty`        |
 | `device/commands.rs`      | `Planner` and `Call`: entity actions as Apple TV calls               |
 | `device/browse.rs`        | Media browsing: the apps and the Up Next queue                       |
-| `apple_music/`            | Apple Music: the API client, browse and search pages, ids, tokens    |
+| `apple_music/`            | Apple Music: the API client, browse, search and play, ids, tokens    |
 | `apple_music/qr.rs`       | The QR code of the sign-in address as a PNG image                    |
 | `apple_music/sign_in.rs`  | The sign-in page of Apple Music on its own port                      |
 | `device/discovery.rs`     | The search for Apple TVs and AirPlay outputs on the network          |
@@ -356,7 +357,7 @@ The files of `device/actor/`:
 | `artwork.rs`   | The image of the current item                                              |
 | `app_icons.rs` | The icons of the installed apps                                            |
 | `siri.rs`      | Siri voice sessions                                                        |
-| `music.rs`     | The Apple Music browses and searches, and what Apple said of the sign-in   |
+| `music.rs`     | The Apple Music browses, searches and play tokens, and the sign-in state   |
 
 ### Build features
 
@@ -1605,6 +1606,8 @@ queue. With a developer token it also shows Apple Music, see [Apple Music](#appl
     not in it is `NotFound` and nothing is sent. The actor then reads the app list again, at
     most once in 10 s (`MISSING_APP_INTERVAL`), so a later command finds an app that was
     installed after the last read.
+  - An `am:` id plays Apple Music (`Call::PlayMusic`), see [Apple Music](#apple-music). It is
+    never opened as an app.
 
 ### Apple Music
 
@@ -1665,6 +1668,46 @@ proposed). This is a proof of concept: it is not tested with a real developer to
   answer that cannot be read is 503, with a warning.
 - A log line about a request names its kind and status, never the URL (its query has the search
   text) and never a header.
+- Play (`apple_music/play.rs`): `play_media` with an `am:` song, album or playlist replaces the
+  queue of the Music app with one ratv call (`AppleTv::play_apple_music_songs`). It runs in the
+  command lane, like the other commands. `play::plan` checks the id and the tokens when the
+  command runs: a song needs no request and no token, an album or a playlist needs the developer
+  token, and a library one also the Music User Token. An artist is `NotSupported`, and a folder
+  or `am:signin` is `NotFound`.
+- Without an MRP connection the play fails with `MRP not connected` before any request to Apple.
+  When the play is the first call of the command, it then counts as not sent, so the living
+  resend sends it once more after MRP joins, and that try reads the songs. After a `TurnOn`, for
+  example when the Apple TV is off, the play is the second call: without MRP it fails with
+  `MRP not connected` and is not sent again, as other MRP calls.
+- When MRP drops while the songs are read, the ratv call fails with `Closed`, and the play is not
+  sent again.
+- The song read (`Session::songs` in `apple_music/browse.rs`) asks for pages of 100 songs, at
+  most 500 (`MAX_SONGS`), with the 8 s deadline of a browse. A 404 ends the list. When the
+  deadline ends after a page, the songs read so far play. Items without a catalog song id are
+  left out. The start song is named by its catalog id; when it is not in the list, it plays
+  alone. Only a catalog album gives its id to ratv.
+- ratv sets no overall limit on the play call, and the driver sets none either. Each MRP
+  request of the call has the 5 s ratv timeout. A ratv timeout ends the call and counts toward
+  the 3 command timeouts in 60 s. A command queued behind a slow play is dropped after
+  `COMMAND_MAX_WAIT` (10 s).
+- An Apple error of a play is a `ServiceError` (`CallError::Music`), not a ratv timeout, so it
+  does not count toward the 3 command timeouts that end the connection. What the song read
+  learns (a refused Music User Token, the storefront) goes back to the actor.
+- A Disconnect during a play, for example a standby of the Remote, waits `DISCONNECT_WAIT`
+  (2 s) for it and then closes. The ratv call can end between its steps, so the new queue may be
+  set and the Music app paused.
+- What the Apple TV does with the queue, as seen by ratv on an AppleTV18,1 with tvOS 27.3.1
+  (ratv `docs/device-notes.md`, "Apple Music songs"): the Music app plays in the background; an
+  app that played is paused and stays on the screen. After a start song, _Previous_ goes to the
+  songs before it. A queue with a song id that Apple does not know is refused (handler status 2),
+  the Music app stops, and its old queue is gone.
+- More results of the ratv developers on the same device, not in the ratv docs of the pinned
+  version: the play works while the Music app does not run, also as the first call after a
+  restart of the Apple TV (about 2.6 s with a start song, 0.3 s without). The Apple TV does not
+  check the album id: songs with the id of another album or an id that is not valid still play.
+  For a user without an Apple Music subscription, the call failed with handler status 104 (seen
+  in 2 of 2 calls, not documented by Apple). The driver reports it as `The Apple TV did not play
+  the songs. Does its user have Apple Music?`. What the Apple TV shows then is not known.
 
 ## State changes
 
@@ -1844,11 +1887,14 @@ table does not list each timeout.
 | `setup/mod.rs`              |             |                                                      |
 | `MAX_WRONG_PINS`            | 3           | Wrong PINs or AirPlay passwords of one setup         |
 | `apple_music/api.rs`        |             |                                                      |
-| `DEADLINE`                  | 8 s         | All requests of one Apple Music browse or search     |
+| `DEADLINE`                  | 8 s         | All requests of one browse, search or song read      |
+| `LIST_PAGE`                 | 100         | Items of one request of a library list or song list  |
 | `MAX_REQUESTS`              | 10          | List requests that fill one Apple Music browse page  |
 | `MAX_BODY`                  | 2 MiB       | Body of an answer of the Apple Music API             |
 | `apple_music/ids.rs`        |             |                                                      |
 | `MAX_CHARS`                 | 255 chars   | Apple Music media id                                 |
+| `apple_music/play.rs`       |             |                                                      |
+| `MAX_SONGS`                 | 500         | Songs in the queue of one Apple Music play           |
 | `apple_music/token.rs`      |             |                                                      |
 | `MAX_CHARS`                 | 4096 chars  | Developer token or Music User Token                  |
 | `apple_music/sign_in.rs`    |             |                                                      |

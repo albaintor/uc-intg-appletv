@@ -28,8 +28,8 @@ ratv takes it as a public call (see D6).
   0011). The id is checked when the command runs, after the OK answer.
 - The actor can run a future and handle its output on the actor: `Ctx::spawn`
   (`src/device/actor/ctx.rs:181`; the future need not be `Send`).
-- MRP: the actor holds `AppleTv`; `tv.mrp()` gives `ratv::mrp::Client`. ratv has no call to play
-  given songs yet at the pinned `7ad55d7`.
+- MRP: the actor holds `AppleTv`; `tv.mrp()` gives `ratv::mrp::Client`. The call to play given
+  songs is `AppleTv::play_apple_music_songs` (ratv `a0f1af7`, pinned with task 4.4).
 - Store: `DeviceConfig` (`src/config_store.rs:40`) is what `config.json` and the backup hold;
   every field is in the backup. The type `AirplayPassword` (`src/config_store.rs:115`) is the
   pattern for a secret field. No driver-level setting file exists.
@@ -108,21 +108,22 @@ the storefront it learned and the MRP client, so no other task needs them.
 
 Play of an `am:` id is a command of the command lane (ADR 0011), as other ids are: answered OK,
 then run in order, and it waits for a connect as other commands do. Its run reads the songs of
-an album or a playlist from Apple (at most 8 s, D6), then calls ratv. The ratv call is bounded by
-the ratv client timeout for each MRP request (5 s by default, `ClientOptions::timeout`; the
-number of requests of the new call is not checked, the probes took 1.1 s to 1.3 s). PR 227 waits
-15 s for each queue command, because the Music app may have to start first; an Apple TV after a
-restart is not checked, so the ratv change sets the limit of its call (passed to the ratv
-session with task 4.4). A timeout fails the play and counts as other MRP timeouts do. The end of
-the song read and other Apple errors are no command timeout of the Apple TV: they do not count
-for the living `Three timeouts in 60 s connect again or close` (`src/device/actor/mod.rs:96-97`).
-`RunError` holds only a `ratv::Error` (`src/device/commands.rs:441-445`), so the play has its own
-error type beside it, and only its ratv part goes to `timed_out`. The ADR 0011 bound of 10 s
-counts from the time a command was queued (`src/device/actor/run.rs:677`), so a command queued
-behind a play waits for the whole play and is dropped when that takes more than 10 s with its
-own wait: after a slow song read, or a slow Apple TV. The drop is logged with the reason
-`waited too long` (`src/device/actor/run.rs:884`). The user then presses the key again. The
-proof of concept accepts this; a play of a single song has no read.
+an album or a playlist from Apple (at most 8 s, D6), then calls ratv. ratv sets no overall limit
+on its call (`AppleTv::play_apple_music_songs` at `a0f1af7`), and the driver sets none either.
+Each MRP request of the call has the ratv client timeout (5 s by default,
+`ClientOptions::timeout`). The call waits up to about 5.7 s between its steps, and ratv saw it
+take 0.3 s to about 4 s, and about 2.6 s right after a restart of the Apple TV. A ratv timeout
+ends the call, fails the play, and counts toward `Three timeouts in 60 s` as other MRP timeouts
+do. The end of the song read and other Apple errors are no command timeout of the Apple TV:
+they do not count for the living `Three timeouts in 60 s connect again or close`
+(`src/device/actor/mod.rs:99-100`). The play has its own error type beside `ratv::Error`
+(`CallError` in `src/device/commands.rs`), and only its ratv part goes to `timed_out`. The
+ADR 0011 bound of 10 s (`COMMAND_MAX_WAIT`) counts from the time a command was queued
+(`src/device/actor/run.rs:679`), so a command queued behind a play waits for the whole play and
+is dropped when that takes more than 10 s with its own wait: after a slow song read, or a slow
+Apple TV. The drop is logged with the reason `waited too long` (`src/device/actor/run.rs:886`).
+The user then presses the key again. The proof of concept accepts this; a play of a single song
+has no read.
 
 Alternative for play: read the songs outside the lane, then queue the play. Rejected by the
 maintainer: play and pause could change their order.
@@ -266,11 +267,11 @@ than Apple counts.
 
 ### D6. Play with the ratv call
 
-ratv adds a public call that plays given catalog songs in the Music app, with an optional album
-id and a start index (ratv OpenSpec change of 2027-01-01, not built yet). It sends
-`PrepareForSetQueue` and `SetPlaybackQueue` in the form of PR 227, with the start index by
-`PlayItemInPlaybackQueue` (ratv probe facts in proposal.md - Impact). Task 4.4 waits for it and
-moves the ratv pin; the driver builds no queue data.
+ratv has a public call that plays given catalog songs in the Music app, with an optional album id
+and a start index (`AppleTv::play_apple_music_songs`, ratv `b79676c`, on `main` at `a0f1af7`,
+ratv ADR 0052). It sends `PrepareForSetQueue` and `SetPlaybackQueue` in the form of PR 227, with
+the start index by `PlayItemInPlaybackQueue` (ratv probe facts in proposal.md - Impact). Task 4.4
+moves the ratv pin to `a0f1af7`; the driver builds no queue data.
 
 The driver part of a play:
 
@@ -299,13 +300,22 @@ The driver part of a play:
   command`, another refusal `Not supported: The Apple TV refused the command: <error>`, a missing
   MRP connection `Service unavailable: MRP not connected` (living `command-execution` texts). The
   run checks for an MRP connection before it reads songs, so no Apple request and no lane time is
-  spent without one. A failed check counts as a first call that was not sent
-  (`ratv::Error::NotConnected`, `src/device/commands.rs:467-472`), so the living resend applies:
-  a play while MRP joins after a wake waits for the join (`src/device/actor/run.rs:891-894`); the
-  text comes only when a resend cannot help. MRP can still drop before the ratv call, which then
-  gives the same result. Not checked: that the new ratv call reports a handler status as
-  `CommandFailed`. A refused queue (the probe saw handler status 2 for an unknown song id) leaves
-  the Music app without a queue; the driver does not restore it.
+  spent without one. When the play is the first call of the command, a failed check counts as a
+  call that was not sent (`ratv::Error::NotConnected`, `CallError::not_sent` at
+  `src/device/commands.rs:500-507`, used only for the first call at `:520`), so the living resend
+  applies: a play while MRP joins after a wake waits for the join
+  (`src/device/actor/run.rs:891-894`); the text comes only when a resend cannot help. After a
+  `TurnOn`, for example when the Apple TV is off (calls `[TurnOn, PlayMusic]`), the play is the
+  second call: without MRP it fails with `Service unavailable: MRP not connected` and is not sent
+  again, as other MRP calls after a `TurnOn`. When MRP drops while the songs are read, the ratv
+  call fails with `Closed`; a play is not a call that is unsent after `Closed`
+  (`Call::unsent_when_closed`), so it is not sent again. The ratv call reports a handler status
+  as `CommandFailed` (read in the
+  ratv source at `a0f1af7`). A refused queue (the probe saw handler status 2 for an unknown song
+  id) leaves the Music app without a queue; the driver does not restore it.
+  Handler status 104, seen by ratv for an Apple TV user without Apple Music (AppleTV18,1, tvOS
+  27.3.1, 2 of 2 calls; not documented by Apple), gets its own text: `Not supported: The Apple
+  TV did not play the songs. Does its user have Apple Music?`.
 - A folder id (`am:`, `am:lib/<folder>`, `am:top/<folder>`) and `am:signin` cannot be played:
   `Not found: Unknown media_id: "<id>"`, as a broken id.
 
@@ -336,7 +346,7 @@ Rejected: it depends on the focus of the screen and cannot start at a song.
   token not yet checked counts as accepted, so the library folders show, as PR 227) and a warning
   is logged; only a 403 marks the token.
 - A new Music User Token does not reconnect the Apple TV: `update_config` reconnects only for
-  credentials, pairing id, address and ids (`src/device/actor/mod.rs:1051-1054`), so waiting
+  credentials, pairing id, address and ids (`src/device/actor/mod.rs:1100-1103`), so waiting
   commands stay. A first setup and a reset keep the token of a matching device, as they keep its
   key (`setup-flow` delta).
 
@@ -489,6 +499,9 @@ command lane):
   with the sign-in, so a traced nonce is of no use later.
 - [MRP drops during a play] → the ratv call fails and is logged; a call that was sent in part is
   not retried (a call that was not sent at all is sent once more, D6).
+- [A Disconnect during a play, for example a standby of the Remote] → the Disconnect waits
+  `DISCONNECT_WAIT` (2 s) for the running command, then closes. The ratv call can end between
+  its steps, so the new queue may be set and the Music app paused. Accepted.
 - [A panic in the Apple Music code] → it restarts only its device (ADR 0008).
 - [A large JSON answer] → refused over 2 MiB, 503.
 - [Apple changes the queue format] → the ratv call fails and is logged; browse still works.
@@ -519,7 +532,7 @@ at most version 10, its image 26092 base64 characters at most.
   `SetupSession` of a `TestRemote` from `ucr-integration-testing`), the actor browse and search
   paths with a fake API (a local `hyper` test server with a base URL set by the test), the play
   plan, and the sign-in listener. remote-sim: the
-  `browse` step with and without a token file, and a step `apple-music-play` that plays one
+  `browse` step with and without a token file, and a step `apple_music_play` that plays one
   catalog song (`am:song:<id>`) through the driver with no token. Albums and a start at a later
   song need the song read from Apple, so they are covered by unit tests and by the ratv probe
   facts; ratv tests its own call. The Apple Music API itself and the sign-in page are not tested

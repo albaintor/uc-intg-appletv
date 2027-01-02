@@ -236,8 +236,8 @@ errors come after the answer and are logged as other command errors (see `comman
 A play of an album or a playlist SHALL give `Service unavailable: Apple Music needs a developer
 token` while no developer token is stored, and of a library item `Service unavailable: Apple
 Music needs a sign-in` without a Music User Token. A 404 on any page of its songs SHALL end the
-list. Another failed song request SHALL give `Service unavailable: Apple Music answered
-<status>` or `Service unavailable: Apple Music could not be reached`, and nothing plays.
+list. Another failed song request SHALL give one of the `Service unavailable` texts of the
+scenario `Texts of a failed song read`, and nothing plays.
 
 #### Scenario: An album without a developer token
 - **WHEN** no developer token is stored and the Remote sends `play_media` with an album id
@@ -253,16 +253,30 @@ list. Another failed song request SHALL give `Service unavailable: Apple Music a
 - **THEN** the log warns `play_media failed: Service unavailable: Apple Music answered 401`, and
   the Apple TV does not change
 
+#### Scenario: Texts of a failed song read
+- **WHEN** a song request of a playlist gets another status than 404, no answer, an answer that
+  cannot be read, or an answer that is too large
+- **THEN** the log warns `play_media failed:` with `Service unavailable: Apple Music answered
+  <status>`, `Service unavailable: Apple Music could not be reached`, `Service unavailable: The
+  answer of Apple Music cannot be read` or `Service unavailable: The answer of Apple Music is too
+  large`, and the Apple TV does not change
+
 ### Requirement: The queue that the Apple TV refuses
 When the Apple TV does not run the queue, the play SHALL give `Not supported: The app did not run
-the command`, and for another refusal `Not supported: The Apple TV refused the command: <error>`
-(see `command-execution`). The Music app then has no queue and stops; the driver SHALL NOT try
-to bring the old queue back.
+the command`, with handler status 104 `Not supported: The Apple TV did not play the songs. Does
+its user have Apple Music?`, and for another refusal `Not supported: The Apple TV refused the
+command: <error>` (see `command-execution`). The Music app can then have no queue and stop; the
+driver SHALL NOT try to bring the old queue back.
 
 #### Scenario: A song id that Apple does not know
 - **WHEN** the Remote sends `play_media` with `am:song:1`
 - **THEN** the log has `play_media not run: Not supported: The app did not run the command`, and
   the Music app stops
+
+#### Scenario: An Apple TV user without Apple Music
+- **WHEN** the Apple TV answers the queue of a play with handler status 104
+- **THEN** the log has `play_media not run: Not supported: The Apple TV did not play the songs.
+  Does its user have Apple Music?`
 
 ### Requirement: Apple Music media ids
 Apple Music media ids SHALL start with `am:` and SHALL be at most 255 characters. A media id with

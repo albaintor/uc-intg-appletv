@@ -286,10 +286,6 @@ impl<'a> MediaId<'a> {
     }
 
     /// The id of the catalog song to play, if this id names one.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the play of Apple Music ids uses it")
-    )]
     pub const fn song(self) -> Option<&'a str> {
         match self {
             Self::Item {

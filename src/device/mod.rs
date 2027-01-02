@@ -5,7 +5,7 @@
 
 mod actor;
 mod browse;
-mod commands;
+pub(crate) mod commands;
 pub mod discovery;
 pub mod state;
 

@@ -93,6 +93,7 @@ The column "Use with" names the commands that the usage text of the tool lists f
 | `--no-power` | off | run | Skips the checks that turn the Apple TV off, see [Choose checks](#choose-checks). |
 | `--siri-hold` | off | run | Sends 1500 ms of silence after the speech instead of 300 ms. It can leave the Apple TV blocked, see [Siri checks](#siri-checks). |
 | `--music-url <url>` | not set | run | The `music.apple.com` link that `open_url` opens on the Apple TV. |
+| `--song-id <id>` | not set | run | The catalog song id that `apple_music_play` plays through the driver. |
 | `--launch-ids a,b` | no id | run | Adds bundle ids to the ones that `launch_unlisted` tries. |
 | `--play-pause-app <name>` | Music | run | The app that `play_pause_ways` and `play_pause_home` open, by its name in the source list. Without it they open Music. |
 | `--search-address <address>` | not set | run | The address that `setup_search` types into the setup. |
@@ -289,6 +290,7 @@ The column "Person" says what a person does:
 | `airplay_password` | `--only` | | The driver with the stored AirPlay password, and with a wrong one only with `--wrong-password`. |
 | `airplay_password_setting` | `--only` | asks | The driver follows the `Require Password` setting. |
 | `home_only_access` | `--only` | asks | The driver follows the `Allow Access` setting. |
+| `apple_music_play` | `--only` | asks | `play_media` with `am:song:<id>` plays one catalog song through the driver. |
 | `restore_power` | end | | Turns the Apple TV off again if it was off at the start. |
 | `log` | end | | The driver log has no secret key, no stored password, no ERROR line and no panic. |
 
@@ -656,6 +658,13 @@ The entries are in run order. Not every step has an entry: for a step without on
   6. Cue: set `Everyone`. A standby and a wake: MRP must connect, and the mark must end.
 
   It skips without a terminal. After a failure, check the setting on the Apple TV by hand.
+- `apple_music_play` checks that `play_media` with `am:song:<--song-id>` plays one catalog song
+  through the driver, with no developer token. It sends the command, logs it and its answer with
+  the time, and logs each change of the playback state, app and title until a new item plays,
+  for up to 8 s. Then it asks
+  whether the song plays with the same app on the screen, and pauses over the second connection.
+  It fails when the answer is not code 200. Without `--song-id` it skips. It replaces the queue
+  of the Music app, so it runs only with `--only`.
 - `log` reads the whole driver log. It fails when:
   - the log has the secret key of a pairing in the `config.json` of the driver or in the file
     of `--config`. It searches for the first 24 characters of each key, and it also fails when
@@ -700,6 +709,7 @@ Some checks ask on the terminal:
 - For the PIN that the Apple TV shows (`wrong_creds`).
 - To turn `Require Password` on or off on the Apple TV (`airplay_password_setting`).
 - To change `Allow Access` on the Apple TV (`home_only_access`).
+- Whether the song plays with the same app on the screen (`apple_music_play`).
 
 The prompt says what each key does. For the Siri question, s + Enter does not wait for the answer.
 The results file has the questions and the answers.

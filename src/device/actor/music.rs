@@ -7,17 +7,20 @@
 //! A browse or a search that needs Apple runs as a task of the actor ([`Ctx::spawn`]), at most
 //! [`MAX_TASKS`] at a time. Each task ends within [`api::DEADLINE`], so the count goes down by
 //! itself. A browse that needs no request is answered at once.
+//!
+//! A play of an Apple Music id runs in the command lane, see [`play`]: the actor gives it the
+//! tokens and the storefront, and keeps what its song read learned.
 
 use super::{AppleTvActor, Ctx};
 use crate::apple_music::api::{self, Api, Auth, Storefront};
 use crate::apple_music::browse::{
-    self, Catalog, Learned, Library, PageError, Query, Session, Target, TokenAnswer,
+    self, Catalog, Learned, Library, PageError, Query, Session, SessionStart, Target, TokenAnswer,
 };
 use crate::apple_music::ids::{self, Kind, MediaId};
+use crate::apple_music::play::{self, unknown};
 use crate::apple_music::token::DeveloperToken;
 use crate::device::{Browse, Search, browse as own};
 use crate::errors::ServiceError;
-use crate::logging::RemoteText;
 use log::warn;
 use std::time::Duration;
 use tokio::sync::oneshot;
@@ -60,11 +63,6 @@ pub(super) struct MusicState {
     /// Incremented when the Music User Token changes: what a task from before learned is not
     /// used.
     version: u64,
-}
-
-/// The answer to a browse or search of `media_id` that the driver cannot read.
-fn unknown(media_id: &str) -> ServiceError {
-    ServiceError::NotFound(format!("Unknown media_id: {}", RemoteText(media_id)))
 }
 
 fn browse_result((media, total): (MediaItem, Option<u32>)) -> BrowseResult {
@@ -111,6 +109,11 @@ impl AppleTvActor {
 
     /// A session for the requests of one browse or search.
     fn music_session(&self, api: Api, developer: DeveloperToken) -> Session {
+        self.music_session_start(api, developer).session()
+    }
+
+    /// What a session needs, with the tokens and the storefront of the Apple TV.
+    fn music_session_start(&self, api: Api, developer: DeveloperToken) -> SessionStart {
         let user = self.cfg.apple_music_user_token.clone();
         let catalog = self.music.storefront.map_or_else(
             || {
@@ -123,9 +126,32 @@ impl AppleTvActor {
             },
             Catalog::Known,
         );
-        let auth = Auth { developer, user };
-        let deadline = Instant::now() + api::DEADLINE;
-        Session::new(api, auth, catalog, self.cfg.name.clone(), deadline)
+        SessionStart {
+            api,
+            auth: Auth { developer, user },
+            catalog,
+            name: self.cfg.name.clone(),
+        }
+    }
+
+    /// How the song read of a play starts its session. `None` while Apple Music is off, see
+    /// [`Self::music_token`].
+    pub(super) fn music_start(&self) -> Option<SessionStart> {
+        let (api, developer) = self.music_token()?;
+        Some(self.music_session_start(api, developer))
+    }
+
+    /// The tokens for the play of an Apple Music id.
+    pub(super) fn play_tokens(&self) -> play::Tokens {
+        play::Tokens {
+            developer: self.music_on(),
+            user: self.cfg.apple_music_user_token.is_some(),
+        }
+    }
+
+    /// The version of the Music User Token, for [`Self::music_learned`].
+    pub(super) const fn music_version(&self) -> u64 {
+        self.music.version
     }
 
     /// Run `work` as a task and answer `reply` with its result, unless [`MAX_TASKS`] tasks run.
@@ -143,16 +169,17 @@ impl AppleTvActor {
         let version = self.music.version;
         ctx.spawn(work, move |(result, learned), act: &mut Self, _| {
             act.music.tasks -= 1;
-            act.music_learned(version, learned);
+            act.music_learned(version, Some(learned));
             let _ = reply.send(result);
         });
     }
 
-    /// Keep what a task of the token version `version` learned about the Music User Token.
-    fn music_learned(&mut self, version: u64, learned: Learned) {
-        if version != self.music.version {
+    /// Keep what a task or a play of the token version `version` learned about the Music User
+    /// Token, if anything.
+    pub(super) fn music_learned(&mut self, version: u64, learned: Option<Learned>) {
+        let Some(learned) = learned.filter(|_| version == self.music.version) else {
             return;
-        }
+        };
         if let Some(storefront) = learned.storefront {
             self.music.storefront = Some(storefront);
         }

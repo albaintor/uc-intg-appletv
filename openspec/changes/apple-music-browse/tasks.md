@@ -91,7 +91,7 @@ Phase 5 depends on 2, 3 and 4.1. Phase 6 depends on 4 and 5. Phase 7 comes last.
       folder without a class, all kinds with only `directory`, a catalog search from `am:` and from
       `root`, `apps` and `up_next`, a short query with no request, 501 without a token, the log
       line of a failed search.
-- [ ] 4.4 Waits for the ratv call. Move the ratv pin (check the range for other driver changes).
+- [x] 4.4 Waits for the ratv call. Move the ratv pin (check the range for other driver changes).
       `play_media` with `am:` ids in the command lane: a song from its id with no request; the
       songs of an album or playlist (pages of 100, at most 500, at most 8 s, the start index by
       catalog id, a start song not in the list plays alone, album id only for a catalog album);
@@ -103,9 +103,13 @@ Phase 5 depends on 2, 3 and 4.1. Phase 6 depends on 4 and 5. Phase 7 comes last.
       left out, the other errors of the spec with their log lines and levels, a refused queue
       (`The app did not run the command`), a folder id and `am:signin` (`Unknown media_id`), the
       8 s read (a first page that hangs gives `Apple Music could not be reached`), three hanging
-      song reads in 60 s do not reconnect, the order with a `pause` behind it, a `pause` dropped
-      behind a slow play, a send once more that reads the songs again, and what reaches ratv
-      (with the test tools that ratv gives for the new call). `am:` ids are not opened as apps.
+      song reads in 60 s do not reconnect (a ratv timeout after them counts), the order with a
+      `pause` behind it, a `pause` dropped behind a slow play (a song with a ratv call of 11 s), a
+      send once more after the MRP join that reads the songs in its own run, handler status 104
+      with its own text, and what reaches ratv. ratv gives no test tools for the call, so the play
+      is tested with an own fake of the ratv call, and the lane tests run the command lane of the
+      actor with that fake in place of the Apple TV; the device run (remote-sim
+      `apple_music_play`, task 7.1) checks the real path. `am:` ids are not opened as apps.
       Update `CHANGELOG.md`, `README.md` (Features, Apple Music) and `docs/ARCHITECTURE.md`
       (Browse, Apple Music, Limits) for play.
 - [x] 4.5 Add the handler test `search_goes_to_the_actor` next to `browse_goes_to_the_actor`;
@@ -179,15 +183,15 @@ Phase 5 depends on 2, 3 and 4.1. Phase 6 depends on 4 and 5. Phase 7 comes last.
 - [x] 6.3 `docs/ARCHITECTURE.md`: Browse (the Apple Music folder, requests to Apple, search),
       media player features (ADR 0039), files on disk, setup pages, backup, source layout, limits,
       build features (the crypto provider). Doc comments of the new module.
-- [ ] 6.4 `docs/development.md`: how to try it with your own developer token, and the fake API
+- [x] 6.4 `docs/development.md`: how to try it with your own developer token, and the fake API
       server of the tests. `docs/device-notes.md`: the queue behavior seen on the Apple TV (plays
-      in the background, start index, a refused queue clears it). The `docs/development.md`
-      part is done; the `docs/device-notes.md` part waits for 4.4.
-- [ ] 6.5 `tools/remote-sim`: the `browse` step accepts the root with `Apple Music` when a token
-      file exists; a new step `apple-music-play` with `--song-id` that plays one catalog song
+      in the background, start index, a refused queue clears it). The queue facts come
+      from ratv (its device notes and its developers).
+- [x] 6.5 `tools/remote-sim`: the `browse` step accepts the root with `Apple Music` when a token
+      file exists; a new step `apple_music_play` with `--song-id` that plays one catalog song
       through the driver (`am:song:<id>`, no token). The step sends the command and logs it with
       its time. Update `tools/remote-sim/README.md`. Verify: remote-sim fmt, clippy and tests.
-      The `browse` part is done; the `apple-music-play` step waits for 4.4.
+      The step is not run yet (task 7.1).
 - [ ] 6.6 Run the full check set of `docs/development.md` once, after a full review finds
       nothing new.
 - [ ] 6.7 In the pull request: set ADR 0039 to accepted, and update `docs/adr/README.md`: the
@@ -198,7 +202,7 @@ Phase 5 depends on 2, 3 and 4.1. Phase 6 depends on 4 and 5. Phase 7 comes last.
 
 ## 7. Device tests
 
-- [ ] 7.1 Ask the maintainer, then run remote-sim `apple-music-play` against the Apple TV: one
+- [ ] 7.1 Ask the maintainer, then run remote-sim `apple_music_play` against the Apple TV: one
       song through the driver, once with the Music app running and once with it closed. Check
       that the screen keeps its app. Record the results in ADR 0026, Probe results.
 - [ ] 7.2 Not done by the maintainer: a run with a real developer token and a sign-in that

@@ -388,7 +388,7 @@ pub fn item(storefront: Storefront, kind: Kind, id: &str) -> Request {
     }
 }
 
-/// A list that a browse page reads in pages.
+/// A list that a browse page or a play reads in pages.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum List<'a> {
     /// A chart of the catalog.

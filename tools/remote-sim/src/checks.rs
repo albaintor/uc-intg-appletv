@@ -3122,6 +3122,56 @@ pub async fn open_url(ctx: &mut Ctx) -> Check {
     Ok(p.lines.join("; "))
 }
 
+/// Whether `play_media` with `am:song:<--song-id>` plays one catalog song through the driver,
+/// with no developer token, and whether the screen keeps its app. It sends the command, logs it
+/// with its time, watches the second connection for a new item, and asks the owner. Then it
+/// pauses over the second connection. Only with `--only apple_music_play`: it replaces the queue
+/// of the Music app.
+pub async fn apple_music_play(ctx: &mut Ctx) -> Check {
+    let Some(song) = ctx.opt.song_id else {
+        return Err(Fail::skip("no --song-id: give the catalog id of a song"));
+    };
+    reopen_oracle(ctx).await?;
+    turn_on(ctx).await?;
+    let mut p = Probe {
+        name: "apple_music_play",
+        start: Instant::now(),
+        lines: Vec::new(),
+    };
+    let before = UrlView::read(ctx)?;
+    p.note(format!("before: {before}"));
+    let mp = ctx.mp();
+    let media_id = format!("am:song:{song}");
+    p.note(format!("play_media {media_id}"));
+    let code = command_code(
+        ctx,
+        "media_player",
+        &mp,
+        "play_media",
+        json!({ "media_id": media_id }),
+    )
+    .await?;
+    p.note(format!("play_media answer: {code}"));
+    ensure!(code == 200, "play_media answered {code}");
+    let new = url_watch(ctx, &mut p, &before, 8).await?;
+    let plays = ask(
+        ctx,
+        Ask::Question {
+            yes: "the song plays and the screen shows the same app as before",
+            no: "it does not play, or the screen changed to another app",
+            skip: SKIP_CHECK,
+        },
+        "Does the song play, with the same app on the screen as before?",
+    )
+    .await?;
+    p.note(format!(
+        "plays, same screen: {plays:?}, new item seen: {new}"
+    ));
+    let sent = oracle_mrp(ctx)?.pause().await;
+    p.note(format!("MRP pause: {}", sent_text(&sent)));
+    Ok(p.lines.join("; "))
+}
+
 /// Whether `CAPTIONS_TOGGLE` of the remote entity changes the captions of the video that plays.
 /// It reads the caption state of the Companion now playing value on the second connection, sends
 /// the command through the driver, and waits up to 5 s for the other state. Then it sends the

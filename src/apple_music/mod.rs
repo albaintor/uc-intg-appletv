@@ -1,12 +1,14 @@
 // Copyright (c) 2027 Henrik Widlund
 // SPDX-License-Identifier: MPL-2.0
 
-//! Apple Music: browse and search of the catalog and of the library of the user, with a
+//! Apple Music: browse, search and play of the catalog and of the library of the user, with a
 //! `MusicKit` developer token and the Music User Token of a sign-in.
 //!
 //! - [`api`]: the HTTPS client, the requests and the answers of the Apple Music API.
-//! - [`browse`]: the pages of browse and search, and the requests that they need.
+//! - [`browse`]: the pages of browse and search, the song read of a play, and the requests that
+//!   they need.
 //! - [`ids`]: the media ids.
+//! - [`play`]: the play of an Apple Music id on the Apple TV.
 //! - [`qr`]: the QR code of the address of the sign-in page, as a PNG image.
 //! - [`sign_in`]: the sign-in page for the Music User Token.
 //! - [`token`]: the two tokens and the file of the developer token.
@@ -16,6 +18,7 @@ pub mod browse;
 #[cfg(test)]
 pub(crate) mod fake;
 pub mod ids;
+pub mod play;
 pub mod qr;
 pub mod sign_in;
 pub mod token;
