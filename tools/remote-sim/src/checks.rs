@@ -3125,8 +3125,8 @@ pub async fn open_url(ctx: &mut Ctx) -> Check {
 /// Whether `play_media` with `am:song:<--song-id>` plays one catalog song through the driver,
 /// with no developer token, and whether the screen keeps its app. It sends the command, logs it
 /// with its time, watches the second connection for a new item, and asks the owner. Then it
-/// pauses over the second connection. Only with `--only apple_music_play`: it replaces the queue
-/// of the Music app.
+/// pauses over the second connection. It fails when the owner answers No. Only with
+/// `--only apple_music_play`: it replaces the queue of the Music app.
 pub async fn apple_music_play(ctx: &mut Ctx) -> Check {
     let Some(song) = ctx.opt.song_id else {
         return Err(Fail::skip("no --song-id: give the catalog id of a song"));
@@ -3169,6 +3169,12 @@ pub async fn apple_music_play(ctx: &mut Ctx) -> Check {
     ));
     let sent = oracle_mrp(ctx)?.pause().await;
     p.note(format!("MRP pause: {}", sent_text(&sent)));
+    if plays == Answer::No {
+        return Err(Fail::new(format!(
+            "the song did not play with the same app on the screen: {}",
+            p.lines.join("; ")
+        )));
+    }
     Ok(p.lines.join("; "))
 }
 
@@ -9071,15 +9077,15 @@ pub async fn browse(ctx: &mut Ctx) -> Check {
         "app ids: {apps:?}"
     );
     let page = browse_media(ctx, "apps", Some((2, 3))).await?;
-    let expected: Vec<String> = apps.iter().skip(3).take(3).cloned().collect();
+    let want: Vec<String> = apps.iter().skip(3).take(3).cloned().collect();
     ensure!(
-        media_ids(&page) == expected,
-        "apps page 2 of 3: {:?}, expected {expected:?}",
+        media_ids(&page) == want,
+        "apps page 2 of 3: {:?}, expected {want:?}",
         media_ids(&page)
     );
     let paging = &page["pagination"];
     ensure!(
-        paging["page"] == 2 && paging["limit"] == expected.len() && paging["count"] == apps.len(),
+        paging["page"] == 2 && paging["limit"] == want.len() && paging["count"] == apps.len(),
         "apps page 2 of 3: pagination {paging}"
     );
     let up_next = browse_media(ctx, "up_next", None).await?;

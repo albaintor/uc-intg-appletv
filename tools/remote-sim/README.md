@@ -661,10 +661,10 @@ The entries are in run order. Not every step has an entry: for a step without on
 - `apple_music_play` checks that `play_media` with `am:song:<--song-id>` plays one catalog song
   through the driver, with no developer token. It sends the command, logs it and its answer with
   the time, and logs each change of the playback state, app and title until a new item plays,
-  for up to 8 s. Then it asks
-  whether the song plays with the same app on the screen, and pauses over the second connection.
-  It fails when the answer is not code 200. Without `--song-id` it skips. It replaces the queue
-  of the Music app, so it runs only with `--only`.
+  for up to 8 s. Then it asks whether the song plays with the same app on the screen, and pauses
+  over the second connection. It fails when `play_media` does not answer with code 200, or when
+  the owner answers No. Without `--song-id` it skips. It replaces the queue of the Music app, so
+  it runs only with `--only`.
 - `log` reads the whole driver log. It fails when:
   - the log has the secret key of a pairing in the `config.json` of the driver or in the file
     of `--config`. It searches for the first 24 characters of each key, and it also fails when
