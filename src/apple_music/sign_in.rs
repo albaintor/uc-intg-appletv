@@ -54,8 +54,6 @@ const DRAIN: usize = 64 * 1024;
 const NONCE_BYTES: usize = 16;
 /// The wait after an accept error.
 const ACCEPT_RETRY: Duration = Duration::from_millis(100);
-/// The `MusicKit` JS version 3 of Apple.
-const MUSICKIT: &str = "https://js-cdn.music.apple.com/musickit/v3/musickit.js";
 
 /// The texts of the sign-in and of the developer token page, for the setup and for the answers
 /// of the page.
@@ -262,7 +260,6 @@ fn script_string(text: &str) -> String {
 fn page_html(developer: &DeveloperToken) -> String {
     const TEMPLATE: &str = include_str!("sign_in.html");
     TEMPLATE
-        .replace("@MUSICKIT@", MUSICKIT)
         .replace("@BUILD@", &script_string(env!("CARGO_PKG_VERSION")))
         .replace("@TOKEN@", &script_string(developer.expose()))
 }

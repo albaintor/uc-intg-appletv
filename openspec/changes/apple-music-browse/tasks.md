@@ -22,11 +22,10 @@ Phase 5 depends on 2, 3 and 4.1. Phase 6 depends on 4 and 5. Phase 7 comes last.
       client in a child process whose `SSL_CERT_FILE` and `SSL_CERT_DIR` point to an empty folder
       (`Command::env`, as in `src/panics.rs:306`; `set_var` is unsafe and `unsafe_code` is
       forbidden), to show that it needs no CA files (design D4, Docker `FROM scratch`).
-- [ ] 1.4 Draft the ucr-integration issue: a route hook for a driver page on the HTTP port, and
-      the Remote country for drivers, the `artist` and `album` search filter (design D4), and
-      whether a phone can reach a port of a driver on the
-      Remote (design D8, Open Questions 3 and 6). Show the draft to the
-      maintainer; post only after the maintainer says so. Put the link in proposal.md.
+- [x] 1.4 Draft the ucr-integration issue: the Remote country for drivers and the `artist` and
+      `album` search filter (design D4, Open Question 3). Show the draft to the maintainer; post
+      only after the maintainer says so. Put the link in proposal.md. Posted as
+      [unfoldedcircle/integration-rust-sdk#263](https://github.com/unfoldedcircle/integration-rust-sdk/issues/263).
 - [x] 1.5 `src/apple_music/token.rs`: `DeveloperToken`, `MusicUserToken` (`Debug` is `***`, the
       character check of design D3), and `apple_music.json` load and store with the library
       `ConfigStore`. Unit tests: missing file, broken file (warning names the file), round trip,
@@ -147,6 +146,18 @@ Phase 5 depends on 2, 3 and 4.1. Phase 6 depends on 4 and 5. Phase 7 comes last.
       accepted token, 403, 401, another status and a network error with their texts and the
       error kinds of design D10), a sign-out (then the catalog uses the Remote language and the
       refused mark is gone), and a new sign-in over an old one.
+- [x] 5.6 Without a developer token, the sign-in applies only to an Apple TV with a Music User
+      Token (`action_applies`), and shows only the page with `Remove the sign-in` (design D10,
+      Open Question 8). Unit tests: no developer token and no Music User Token (no action), no
+      developer token and one of two Apple TVs with a token (the action for that Apple TV, no
+      device page, only the page with the checkbox, no request), the sign-in kept without the
+      checkbox, removed with it, and then no action; with a developer token as in 5.1 and 5.4.
+- [x] 5.7 `src/apple_music/qr.rs`: the QR code of the sign-in address as a base64 PNG below the
+      text of the wait page (design D8), with `qrcodegen` (MIT, approved by the maintainer; update
+      `THIRD-PARTY-LICENSES.md`). Unit tests: the PNG signature, the `IHDR` fields, each CRC, the
+      zlib stream inflates (a stored-block inflate in the test) to rows that draw each module with
+      its quiet zone, CRC-32, Adler-32 and base64 values, the largest image within the limit of
+      the library, no image for a longer address, and the wait page carries the image.
 - [x] 5.5 The one backup note (`backup.note` in `locales/en_US.json`) with the Apple Music
       sign-ins, and a first setup and a reset keep the
       Music User Token of a matching device. Unit tests: the `setup-backup-restore` scenarios and
@@ -191,10 +202,11 @@ Phase 5 depends on 2, 3 and 4.1. Phase 6 depends on 4 and 5. Phase 7 comes last.
       song through the driver, once with the Music app running and once with it closed. Check
       that the screen keeps its app. Record the results in ADR 0026, Probe results.
 - [ ] 7.2 Not done by the maintainer: a run with a real developer token and a sign-in that
-      answers design Open Questions 1, 2, 4, 5, 6 and 7: the sign-in on a plain `http` page,
+      answers design Open Questions 1, 2, 4, 5 and 7: the sign-in on a plain `http` page,
       another Apple ID, the token in the browser storage (clear it after the post when it is
-      there), the page sizes, a phone to a driver on the Remote, and what Apple's sign-in page
-      shows. Leave open for Unfolded Circle; ADR 0026 and ADR 0027 stay proposed until then.
+      there), the page sizes, and what Apple's sign-in page shows. Also check that the wait page
+      shows the QR code and that a phone camera opens the address. Leave open for Unfolded
+      Circle; ADR 0026 and ADR 0027 stay proposed until then.
 
 ## Workflow follow-up
 

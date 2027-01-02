@@ -4,11 +4,13 @@
 //! The Apple Music actions of the setup menu: the page of the developer token, and the sign-in
 //! of an Apple TV, which stores its Music User Token.
 //!
-//! Both actions are offered only when the driver has an HTTPS client for Apple Music, and the
-//! sign-in only while a developer token is stored.
+//! Both actions are offered only when the driver has an HTTPS client for Apple Music. The
+//! sign-in applies to each Apple TV while a developer token is stored, and without one only to an
+//! Apple TV with a Music User Token, so that the sign-in can still be removed.
 
 use super::parse_bool;
 use crate::apple_music::api::{self, Api, ApiError, Auth, Storefront};
+use crate::apple_music::qr;
 use crate::apple_music::sign_in::{Limits, Settings, SignInError, SignInPage, texts};
 use crate::apple_music::token::{self, DeveloperToken, TokenError};
 use crate::config_store::DeviceConfig;
@@ -86,18 +88,23 @@ impl MusicSetup {
         self.tokens.borrow().is_some()
     }
 
-    /// The Apple Music actions of the menu.
+    /// The Apple Music actions of the menu. The library leaves out the sign-in when it applies
+    /// to no device, see [`Self::sign_in_applies`].
     pub(super) fn menu_actions(&self, actions: &mut Vec<MenuAction>) {
         if self.api.is_none() {
             return;
         }
         actions.push(MenuAction::new(TOKEN_ACTION, page_texts::TOKEN_TITLE).advanced());
-        if self.has_token() {
-            actions.push(MenuAction::for_device(
-                SIGN_IN_ACTION,
-                page_texts::SIGN_IN_TITLE,
-            ));
-        }
+        actions.push(MenuAction::for_device(
+            SIGN_IN_ACTION,
+            page_texts::SIGN_IN_TITLE,
+        ));
+    }
+
+    /// The sign-in applies to `cfg` while a developer token is stored, or while `cfg` has a
+    /// Music User Token, which it can then only remove.
+    pub(super) fn sign_in_applies(&self, cfg: &DeviceConfig) -> bool {
+        self.has_token() || cfg.apple_music_user_token.is_some()
     }
 
     /// The developer token page. An entered token is checked with the storefront `us` and
@@ -169,15 +176,20 @@ impl MusicSetup {
 
     /// The sign-in of the Apple TV of `cfg`: returns `cfg` with the new Music User Token, or
     /// without a token when the user removes the sign-in. While `cfg` has a token, a page with the
-    /// checkbox [`REMOVE_SIGN_IN`] comes first.
+    /// checkbox [`REMOVE_SIGN_IN`] comes first. Without a developer token only that page shows:
+    /// without the checkbox, `cfg` is returned as it is.
     pub(super) async fn sign_in(
         &self,
         ui: &mut SetupUi,
         mut cfg: DeviceConfig,
     ) -> Result<DeviceConfig, SetupError> {
-        let (Some(api), Some(developer)) = (self.api.clone(), self.tokens.borrow().clone()) else {
+        let Some(api) = self.api.clone() else {
             return Err(SetupError::not_supported());
         };
+        let developer = self.tokens.borrow().clone();
+        if developer.is_none() && cfg.apple_music_user_token.is_none() {
+            return Err(SetupError::not_supported());
+        }
         if cfg.apple_music_user_token.is_some() {
             let values = ui.ask(signed_in_form()).await?;
             if parse_bool(values.get(REMOVE_SIGN_IN), false) {
@@ -189,6 +201,9 @@ impl MusicSetup {
                 return Ok(cfg);
             }
         }
+        let Some(developer) = developer else {
+            return Ok(cfg);
+        };
         let (settings, limits) = self
             .sign_in
             .clone()
@@ -206,6 +221,10 @@ impl MusicSetup {
         let wait = Confirmation::new(page_texts::SIGN_IN_TITLE)
             .id(SIGN_IN_PAGE)
             .message(sign_in_text(page.address()));
+        let wait = match qr::png_base64(page.address()) {
+            Some(image) => wait.image(image),
+            None => wait,
+        };
         let token = ui
             .wait_for(wait, page.run(api, developer, limits))
             .await?

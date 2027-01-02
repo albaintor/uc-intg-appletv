@@ -32,11 +32,12 @@ This change uses the same browse scope and the same playback command, with the o
 - A setup menu action `Apple Music developer token` stores the developer token. It is stored
   outside `config.json`, so it is not part of the backup. An empty field keeps it; a checkbox
   removes it.
-- A setup menu action `Sign in to Apple Music` for an Apple TV shows a web address. The user opens
-  it on a computer or a phone on the same network and signs in with their Apple ID. The page
-  sends the Music User Token back to the driver, which stores it with the Apple TV. The page
-  exists only while this setup step runs. For an Apple TV that is signed in, the action first
-  offers a checkbox that removes the sign-in.
+- A setup menu action `Sign in to Apple Music` for an Apple TV shows a web address, as a text and
+  as a QR code. The user opens it on a computer or a phone on the same network and signs in with
+  their Apple ID. The page sends the Music User Token back to the driver, which stores it with the
+  Apple TV. The page exists only while this setup step runs. For an Apple TV that is signed in,
+  the action first offers a checkbox that removes the sign-in. Without a developer token the
+  action stays for an Apple TV that is signed in, with only that checkbox.
 - When Apple does not accept the Music User Token, the library folder shows one item that asks
   the user to sign in again. The catalog stays available.
 - The driver never writes the developer token or the Music User Token in its log lines.
@@ -70,7 +71,8 @@ This change uses the same browse scope and the same playback command, with the o
 
 - Integration API messages: `browse_media` and `search_media` (entity command), `media_player`
   command `play_media`, entity change of `features` and the attribute `search_media_classes`,
-  setup pages with a `password` field, a `checkbox` field and a `label` field. No new message.
+  setup pages with a `password` field, a `checkbox` field and a `label` field, and a confirmation
+  page with an image. No new message.
 - Apple TV protocols: MRP `SendCommandMessage` with `PrepareForSetQueue` (58),
   `SetPlaybackQueue` (48) with `CommandOptions.systemAppPlaybackQueueData`, and
   `PlayItemInPlaybackQueue` for the start song, all sent by ratv (see Library, ratv). The format
@@ -94,11 +96,11 @@ This change uses the same browse scope and the same playback command, with the o
   album id and a start index. The ratv maintainer chose on 2027-01-01 to take it (a ratv OpenSpec
   change with a new ADR that supersedes the song part of ratv ADR 0018); not built yet, no issue
   or pull request (ratv work goes to `main`). Task 4.4 waits for it and moves the ratv pin.
-- Library, ucr-integration: its HTTP port serves only artwork, and a driver cannot add a route.
-  The driver opens its own port for the sign-in page while the sign-in runs. An issue asks for a
-  route hook (task 1.4); the driver moves to it when it exists. The library does not give the
-  country of the Remote to a driver; the driver uses the storefront of the account, or the region
-  of the Remote language.
+- Library, ucr-integration: its HTTP port serves only artwork. The driver opens its own port for
+  the sign-in page while the sign-in runs. The library does not give the country of the Remote to
+  a driver; the driver uses the storefront of the account, or the region of the Remote language.
+  [unfoldedcircle/integration-rust-sdk#263](https://github.com/unfoldedcircle/integration-rust-sdk/issues/263)
+  asks for the country of the Remote and for the `artist` and `album` search filter (task 1.4).
 - Dependencies (approved by the maintainer on 2027-01-01). Licenses are as
   expected and not checked; task 1.1 checks each in the lock file, and `deny.toml` gets the ones
   it does not allow yet:
@@ -112,13 +114,16 @@ This change uses the same browse scope and the same playback command, with the o
     CDLA-Permissive-2.0.
   - `hyper` 1 (`http1`, `server`), `hyper-util` and `http-body-util` as direct dependencies, for
     the sign-in page. The library already builds them. MIT.
+  - `qrcodegen` 1.8, no features and no dependencies, for the QR code of the sign-in address
+    (approved by the maintainer on 2027-01-02). MIT. The PNG of the code is written by the
+    driver, with no crate.
   - No feature flag.
 - `config.json` and backups: one new optional field of a device, `apple_music_user_token`. Files
   of earlier versions load unchanged. An earlier driver version keeps the field as an unknown
   field. A new file `apple_music.json` in the config folder holds the developer token; it is not
   in the backup. Not a breaking change. Entity ids and simple command names do not change.
 - Code: `Cargo.toml`, `deny.toml`, `src/main.rs`, `src/config_store.rs`, a new module for the
-  Apple Music API and the sign-in page, `src/device/browse.rs`,
+  Apple Music API, the sign-in page and its QR code, `src/device/browse.rs`,
   `src/device/commands.rs`, `src/device/actor/mod.rs`, `src/device/mod.rs`,
   `src/driver/handlers.rs`, `src/entities/media_player.rs`, `src/setup/mod.rs`,
   `src/setup/pages.rs`, `locales/en_US.json`, `THIRD-PARTY-LICENSES.md`, and their tests.

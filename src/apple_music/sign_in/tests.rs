@@ -237,8 +237,11 @@ fn the_page_escapes_the_token() {
         html.contains(&format!("developerToken = \"{DEV}\";")),
         "{html}"
     );
-    assert!(html.contains(MUSICKIT), "{html}");
-    for marker in ["@MUSICKIT@", "@BUILD@", "@TOKEN@"] {
+    assert!(
+        html.contains(r#"src="https://js-cdn.music.apple.com/musickit/v3/musickit.js""#),
+        "{html}"
+    );
+    for marker in ["@BUILD@", "@TOKEN@"] {
         assert!(!html.contains(marker), "{marker}: {html}");
     }
 }

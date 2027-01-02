@@ -7,6 +7,7 @@
 //! - [`api`]: the HTTPS client, the requests and the answers of the Apple Music API.
 //! - [`browse`]: the pages of browse and search, and the requests that they need.
 //! - [`ids`]: the media ids.
+//! - [`qr`]: the QR code of the address of the sign-in page, as a PNG image.
 //! - [`sign_in`]: the sign-in page for the Music User Token.
 //! - [`token`]: the two tokens and the file of the developer token.
 
@@ -15,6 +16,7 @@ pub mod browse;
 #[cfg(test)]
 pub(crate) mod fake;
 pub mod ids;
+pub mod qr;
 pub mod sign_in;
 pub mod token;
 

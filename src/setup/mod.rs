@@ -1123,6 +1123,12 @@ impl<N: Network> DeviceSetup for AppleTvSetup<N> {
         actions
     }
 
+    /// The Apple Music sign-in applies only to some devices, see [`MusicSetup`]. The other own
+    /// actions apply to each device.
+    fn action_applies(&self, action: &str, device: &DeviceConfig) -> bool {
+        action != music::SIGN_IN_ACTION || self.music.sign_in_applies(device)
+    }
+
     /// The developer token page changes no device. The sign-in stores the device with its new
     /// Music User Token, or without one, and starts a device without an actor again, see
     /// [`Self::to_store`].

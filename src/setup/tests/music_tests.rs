@@ -7,6 +7,7 @@
 use super::*;
 use crate::apple_music::api::ApiError;
 use crate::apple_music::fake::{FakeApple, Reply};
+use crate::apple_music::qr;
 use crate::apple_music::sign_in::{Limits, Settings, SignInError, texts};
 use crate::apple_music::token;
 use crate::driver::manager::tests::Extra;
@@ -126,17 +127,19 @@ fn shown(step: SetupStep) -> SetupPage {
     }
 }
 
-/// The address that the sign-in page shows.
+/// The address that the sign-in page shows, after a check that the page also shows the QR code
+/// of the address.
 fn sign_in_address(page: &SetupPage) -> String {
     assert!(page.is_confirmation(), "{page:?}");
-    let text = page.raw()["require_user_action"]["confirmation"]["message1"]["en"]
-        .as_str()
-        .expect("the text");
+    let confirmation = &page.raw()["require_user_action"]["confirmation"];
+    let text = confirmation["message1"]["en"].as_str().expect("the text");
     let address = text
         .strip_prefix("Open ")
         .and_then(|rest| rest.split(' ').next())
         .expect("the address");
     assert_eq!(music::sign_in_text(address), text);
+    let image = confirmation["image"].as_str().expect("the QR code");
+    assert_eq!(qr::png_base64(address).as_deref(), Some(image));
     address.to_owned()
 }
 
@@ -161,8 +164,9 @@ fn signed_in(token: &str) -> DeviceConfig {
     }
 }
 
-/// The menu has the developer token in the advanced setup, and the sign-in only while a token is
-/// stored. Without an HTTPS client, the menu has neither (see the tests of the other actions).
+/// The menu has the developer token in the advanced setup, and, for an Apple TV without a Music
+/// User Token, the sign-in only while a developer token is stored. Without an HTTPS client, the
+/// menu has neither (see the tests of the other actions).
 #[tokio::test]
 async fn the_menu_with_and_without_a_developer_token() {
     local(async {
@@ -627,6 +631,59 @@ async fn a_sign_out_and_a_new_sign_in() {
             user_token("new-token"),
             setup.stored()[0].apple_music_user_token
         );
+    })
+    .await;
+}
+
+/// Without a developer token, the menu offers the sign-in only while an Apple TV has a Music User
+/// Token, and only for that Apple TV, so the one Apple TV needs no device page. Only the page
+/// with the checkbox shows, with no sign-in page: without the checkbox nothing changes, with it
+/// the token is removed. Then the menu has no sign-in.
+#[tokio::test]
+async fn a_sign_in_is_removed_without_a_developer_token() {
+    local(async {
+        let fake = fake_apple(Vec::new()).await;
+        let cfg = signed_in("old-token");
+        let den = other();
+        let setup = music_setup("sign-out-no-token", &[&cfg, &den], &[], with_api(&fake)).await;
+        let mut remote = setup.remote().await;
+        for remove in [false, true] {
+            let mut session = start(&mut remote, true).await;
+            let menu = page(&mut session, MENU).await;
+            assert!(
+                menu.items("uc.action").contains(&SIGN_IN_ACTION),
+                "{menu:?}"
+            );
+            let form = answer(
+                &mut session,
+                json!({ "uc.action": SIGN_IN_ACTION }),
+                SIGN_IN,
+            )
+            .await;
+            assert_eq!(["info", REMOVE_SIGN_IN], form.field_ids().as_slice());
+            let values = json!({ REMOVE_SIGN_IN: remove.to_string() });
+            assert_eq!(SetupResult::Completed, last(&mut session, values).await);
+            let stored = setup.stored();
+            let token = |key: &str| {
+                let cfg = stored.iter().find(|d| d.key == key).expect("the device");
+                cfg.apple_music_user_token.clone()
+            };
+            let expected = if remove {
+                None
+            } else {
+                cfg.apple_music_user_token.clone()
+            };
+            assert_eq!(expected, token(&cfg.key), "{remove}");
+            assert_eq!(None, token(&den.key), "{remove}");
+        }
+        let mut session = start(&mut remote, true).await;
+        let menu = page(&mut session, MENU).await;
+        assert!(
+            !menu.items("uc.action").contains(&SIGN_IN_ACTION),
+            "{menu:?}"
+        );
+        session.abort().await.expect("abort");
+        assert_eq!(Vec::<String>::new(), fake.paths());
     })
     .await;
 }

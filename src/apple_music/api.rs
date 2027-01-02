@@ -872,26 +872,37 @@ fn per_kind(limit: u32, kinds: usize) -> usize {
     (limit as usize / kinds.max(1)).clamp(1, SMALL_PAGE)
 }
 
-/// The search request for `text` and `kinds` (from [`search_kinds`]) on the page `paging`: in
-/// the library with `storefront` `None`, else in the catalog of `storefront`.
-pub fn search(
-    storefront: Option<Storefront>,
-    text: &str,
-    kinds: &[Kind],
-    paging: Paging,
-) -> Request {
+/// Where a search looks. The request and the reading of its answer take the same value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scope {
+    /// The library of the Music User Token.
+    Library,
+    /// The catalog of a storefront.
+    Catalog(Storefront),
+}
+
+impl Scope {
+    /// The search looks in the library.
+    pub const fn is_library(self) -> bool {
+        matches!(self, Self::Library)
+    }
+}
+
+/// The search request for `text` and `kinds` (from [`search_kinds`]) on the page `paging`, in
+/// `scope`.
+pub fn search(scope: Scope, text: &str, kinds: &[Kind], paging: Paging) -> Request {
     let limit = per_kind(paging.limit, kinds.len());
     let offset = limit.saturating_mul(paging.page.saturating_sub(1) as usize);
-    let (what, mut path, prefix) = storefront.map_or_else(
-        || {
+    let (what, mut path, prefix) = match scope {
+        Scope::Library => {
             let path = "/v1/me/library/search?term=".to_owned();
             ("library search", path, "library-")
-        },
-        |storefront| {
+        }
+        Scope::Catalog(storefront) => {
             let path = format!("/v1/catalog/{}/search?term=", storefront.as_str());
             ("search", path, "")
-        },
-    );
+        }
+    };
     push_query_text(&mut path, text);
     path.push_str("&types=");
     for (i, kind) in kinds.iter().enumerate() {
@@ -909,14 +920,14 @@ pub fn search(
     }
 }
 
-/// The items of the answer `body` to [`search`] with `kinds`, `library` and `paging`, joined in
+/// The items of the answer `body` to [`search`] with `scope`, `kinds` and `paging`, joined in
 /// the order of `kinds` and cut to the page limit, and the total: the count on page 1 when no
 /// kind has more and the join was not cut. An earlier page can have fewer items than the
 /// limit, so a later page has no total.
 pub fn search_results(
     body: &[u8],
+    scope: Scope,
     kinds: &[Kind],
-    library: bool,
     paging: Paging,
 ) -> Result<(Vec<MediaItem>, Option<u32>), ApiError> {
     let mut results = serde_json::from_slice::<SearchBody>(body)
@@ -925,7 +936,7 @@ pub fn search_results(
     let mut items = Vec::new();
     let mut more = false;
     for &kind in kinds {
-        let Some(group) = results.take(kind, library) else {
+        let Some(group) = results.take(kind, scope.is_library()) else {
             continue;
         };
         more |= group.next.is_some();
@@ -954,6 +965,7 @@ mod tests {
     use serde_json::{Value, json};
 
     const US: Storefront = Storefront::DEFAULT;
+    const CATALOG: Scope = Scope::Catalog(US);
 
     fn to_json(item: &MediaItem) -> Value {
         serde_json::to_value(item).expect("json")
@@ -1208,7 +1220,7 @@ mod tests {
         assert_eq!(Err(ApiError::Status(403)), status(403, &catalog_item));
         assert_eq!(Ok(Answer::Empty), status(404, &list));
         assert_eq!(Ok(Answer::Empty), status(404, &catalog_list));
-        let search = search(Some(US), "ab", &[Kind::Album], Paging::default());
+        let search = search(CATALOG, "ab", &[Kind::Album], Paging::default());
         assert_eq!(Ok(Answer::Empty), status(404, &search));
         assert_eq!(Err(ApiError::NotFound), status(404, &user_item));
         assert_eq!(Err(ApiError::NotFound), status(404, &catalog_item));
@@ -1690,7 +1702,7 @@ mod tests {
         assert_eq!(25, per_kind(100, 4));
         assert_eq!(16, per_kind(50, 3));
         let catalog = search(
-            Some(Storefront::parse("ch")),
+            Scope::Catalog(Storefront::parse("ch")),
             "abbey road & co/ä",
             &all,
             Paging::new(3, 10),
@@ -1703,7 +1715,7 @@ mod tests {
         assert_eq!("search", catalog.what);
         assert!(!format!("{catalog:?}").contains("abbey"));
         assert!(!catalog.needs_user_token());
-        let library = search(None, "ab", &[Kind::Song], Paging::default());
+        let library = search(Scope::Library, "ab", &[Kind::Song], Paging::default());
         assert_eq!(
             "/v1/me/library/search?term=ab&types=library-songs&limit=10&offset=0",
             library.path
@@ -1711,7 +1723,7 @@ mod tests {
         assert_eq!("library search", library.what);
         assert!(library.needs_user_token());
         // The largest page does not overflow.
-        let last = search(Some(US), "ab", &all, Paging::new(u32::MAX, 100));
+        let last = search(CATALOG, "ab", &all, Paging::new(u32::MAX, 100));
         assert!(last.path.ends_with(&format!(
             "&limit=25&offset={}",
             25 * (u32::MAX as usize - 1)
@@ -1731,7 +1743,7 @@ mod tests {
         });
         // Songs first, then albums; artists were not asked for.
         let (items, total) =
-            search_results(&bytes(&body), &kinds, false, Paging::new(1, 10)).expect("results");
+            search_results(&bytes(&body), CATALOG, &kinds, Paging::new(1, 10)).expect("results");
         assert_eq!(
             vec!["am:song:10", "am:song:11", "am:album:1", "am:album:2"],
             ids_of(&items)
@@ -1739,19 +1751,19 @@ mod tests {
         assert_eq!(Some(4), total);
         // Cut to the limit: no total.
         let (items, total) =
-            search_results(&bytes(&body), &kinds, false, Paging::new(1, 3)).expect("results");
+            search_results(&bytes(&body), CATALOG, &kinds, Paging::new(1, 3)).expect("results");
         assert_eq!(3, items.len());
         assert_eq!(None, total);
         // Not page 1: no total.
         let (items, total) =
-            search_results(&bytes(&body), &kinds, false, Paging::new(2, 10)).expect("results");
+            search_results(&bytes(&body), CATALOG, &kinds, Paging::new(2, 10)).expect("results");
         assert_eq!(4, items.len());
         assert_eq!(None, total);
         // A kind with more: no total.
         let mut more = body;
         more["results"]["albums"]["next"] = json!("/v1/catalog/us/search?offset=2");
         let (_, total) =
-            search_results(&bytes(&more), &kinds, false, Paging::new(1, 10)).expect("results");
+            search_results(&bytes(&more), CATALOG, &kinds, Paging::new(1, 10)).expect("results");
         assert_eq!(None, total);
         // A library search reads the groups with the prefix.
         let library = json!({
@@ -1760,26 +1772,30 @@ mod tests {
                 "songs": { "data": [catalog_song("10", "S1")] }
             }
         });
-        let (items, total) =
-            search_results(&bytes(&library), &[Kind::Song], true, Paging::default())
-                .expect("results");
+        let (items, total) = search_results(
+            &bytes(&library),
+            Scope::Library,
+            &[Kind::Song],
+            Paging::default(),
+        )
+        .expect("results");
         assert_eq!(vec!["am:song:77"], ids_of(&items));
         assert_eq!(Some(1), total);
         // No results.
         let (items, total) =
-            search_results(br#"{"results": {}}"#, &kinds, false, Paging::default())
+            search_results(br#"{"results": {}}"#, CATALOG, &kinds, Paging::default())
                 .expect("results");
         assert_eq!(Vec::<&str>::new(), ids_of(&items));
         assert_eq!(Some(0), total);
         assert_eq!(
             (Vec::new(), Some(0)),
-            search_results(b"{}", &kinds, false, Paging::default()).expect("results")
+            search_results(b"{}", CATALOG, &kinds, Paging::default()).expect("results")
         );
         assert_eq!((Vec::new(), Some(0)), no_search_results(Paging::default()));
         assert_eq!((Vec::new(), None), no_search_results(Paging::new(2, 10)));
         assert_eq!(
             Err(ApiError::Unreadable),
-            search_results(br#"{"results": 1}"#, &kinds, false, Paging::default())
+            search_results(br#"{"results": 1}"#, CATALOG, &kinds, Paging::default())
         );
     }
 

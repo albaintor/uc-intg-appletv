@@ -52,6 +52,8 @@ webpki-roots = "1.0"
 http-body-util = "0.1"
 hyper = { version = "1", default-features = false, features = ["http1", "server"] }
 hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
+# The QR code of the address of the sign-in page. It has no features and no dependencies.
+qrcodegen = "1.8"
 
 # Logging. The driver logs with `log` and makes spans with tracing. `ucr-integration` writes the
 # records of both.

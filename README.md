@@ -295,11 +295,11 @@ The setup has two menu actions for it:
 - _Apple Music developer token_, with _Advanced setup_. Enter the token. White space at both ends
   and a `Bearer ` at the start are removed. The driver checks the token with Apple before it
   stores it. An empty field keeps the stored token, and _Remove the token_ removes it.
-- _Sign in to Apple Music_, only while a developer token is stored. Choose the Apple TV. The page
-  shows an address: open it, and sign in with the Apple ID of the Apple TV. For an Apple TV that
-  is signed in, a page with _Remove the sign-in_ comes first. Without a developer token this
-  action is not in the menu, so a stored sign-in then stays until the device is removed or a
-  token is entered again.
+- _Sign in to Apple Music_, while a developer token is stored. Choose the Apple TV. The page
+  shows an address and its QR code: open it, and sign in with the Apple ID of the Apple TV. For an
+  Apple TV that is signed in, a page with _Remove the sign-in_ comes first. Without a developer
+  token the action stays for an Apple TV that is signed in, with only that page, so the sign-in
+  can still be removed.
 
 What the media browser shows:
 
@@ -345,16 +345,16 @@ Apple, and the page shows the result.
 - The address has a random part, so only a person who sees the setup page can open it. The page
   is plain `http`: the Music User Token crosses the local network once without encryption.
   Anyone who opens the page can read the developer token in it.
-- The message trace (`UC_API_MSG_TRACING`) shows the address. Do not share such a log while a
-  sign-in waits.
+- The wait page shows the address as a text and as a QR code, for the camera of a phone. A very
+  long `UC_APPLE_MUSIC_SIGN_IN_URL` gets no QR code.
+- The message trace (`UC_API_MSG_TRACING`) shows the address and its QR code. Do not share such a
+  log while a sign-in waits.
 - When the port is in use, the setup ends with
   `The sign-in page could not be started on port <port>.`
 - A `UC_SETUP_TIMEOUT` under 5 minutes ends the sign-in earlier. The Remote also ends a setup
   after a time of its own while it does not charge; how long is not known.
 - The address shows only on the wait page of the setup. After you go on from that page, the
   address is not shown again, but the sign-in page still waits until its time ends.
-- Not checked: whether a computer or a phone can open the sign-in page of a driver that runs on
-  the Remote.
 
 | Variable                           | Default            | Description                                                |
 |------------------------------------|--------------------|------------------------------------------------------------|

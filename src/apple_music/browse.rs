@@ -9,7 +9,9 @@
 //! or search with one deadline, and keeps what Apple said about the Music User Token for the
 //! actor.
 
-use super::api::{self, Api, ApiError, Auth, Failed, Fill, List, Request, Resource, Storefront};
+use super::api::{
+    self, Api, ApiError, Auth, Failed, Fill, List, Request, Resource, Scope, Storefront,
+};
 use super::ids::{self, Folder, Kind, LibraryFolder, MediaId, TopFolder};
 use log::{debug, warn};
 use strum::VariantArray;
@@ -378,14 +380,14 @@ impl Session {
     /// The items of `query` and the total, see [`api::search_results`]. A 403 in a library
     /// search gives [`signed_out_search`].
     pub async fn search(&mut self, query: &Query) -> Result<(Vec<MediaItem>, Option<u32>), Failed> {
-        let storefront = if query.library {
-            None
+        let scope = if query.library {
+            Scope::Library
         } else {
-            Some(self.storefront().await?)
+            Scope::Catalog(self.storefront().await?)
         };
-        let request = api::search(storefront, &query.text, &query.kinds, query.paging);
+        let request = api::search(scope, &query.text, &query.kinds, query.paging);
         match self.get(&request).await {
-            Ok(Some(body)) => api::search_results(&body, &query.kinds, query.library, query.paging)
+            Ok(Some(body)) => api::search_results(&body, scope, &query.kinds, query.paging)
                 .map_err(|error| Failed {
                     what: request.what,
                     error,

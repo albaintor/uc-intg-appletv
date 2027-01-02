@@ -8,7 +8,7 @@
 
 ## In-Force ADR Context Reviewed
 
-- docs/adr/0002-the-driver-builds-on-the-uc-rust-integration-library.md - the missing route hook and Remote country go to ucr-integration as an issue; the own sign-in port is a stopgap.
+- docs/adr/0002-the-driver-builds-on-the-uc-rust-integration-library.md - the sign-in page runs on its own port of the driver; the missing Remote country and search filter go to ucr-integration as an issue (unfoldedcircle/integration-rust-sdk#263).
 - docs/adr/0003-each-apple-tv-is-one-actor-task-on-one-thread.md - Apple Music work runs on the actor with `Ctx::spawn`; futures need not be `Send`.
 - docs/adr/0004-ratv-stays-a-generic-apple-tv-library.md - the queue command is Apple TV protocol and goes to ratv as a public call (ratv change of 2027-01-01); browse, tokens and sign-in stay in the driver.
 - docs/adr/0007-a-device-connects-while-a-remote-uses-it-or-a-command-needs-it.md - a play of an Apple Music id waits for a connect as other commands do.

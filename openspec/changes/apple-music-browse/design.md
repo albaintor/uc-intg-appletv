@@ -72,7 +72,7 @@ only on a first page without more (D4).
 
 ## Decisions
 
-### D1. A module `src/apple_music/` with five parts
+### D1. A module `src/apple_music/` with six parts
 
 - `api.rs`: the REST client. Request builders and response parsers are pure functions over
   bytes, so the unit tests need no network. A thin async part sends the requests.
@@ -80,6 +80,7 @@ only on a first page without more (D4).
   their shared deadline. The actor keeps what Apple said about the Music User
   Token (`src/device/actor/music.rs`).
 - `ids.rs`: media ids, parse and format.
+- `qr.rs`: the QR code of the sign-in address as a PNG image (D8).
 - `sign_in.rs`: the sign-in listener and its page.
 - `token.rs`: the developer token, the Music User Token, the file `apple_music.json`, and the
   character check.
@@ -202,7 +203,8 @@ rule 6).
   query is the search text with white space at both ends removed; the 2-character minimum counts
   that text. PR 227 also adds the `artist` and `album` filter values; the library passes only
   `media_classes` (ucr-integration `media.rs:162-175`, `:456-459`), so the driver has no such
-  filter (asked in the ucr-integration issue).
+  filter (asked in
+  [unfoldedcircle/integration-rust-sdk#263](https://github.com/unfoldedcircle/integration-rust-sdk/issues/263)).
 - The response types are small `serde` structs with only the fields used (`data`, `next`,
   `meta.total`, `results`, and in `attributes` `name`, `artistName`, `curatorName`, `albumName`,
   `durationInMillis`, `artwork.url`, `playParams.catalogId`, `playParams.id`). An answer that does
@@ -340,8 +342,8 @@ Rejected: it depends on the focus of the screen and cannot start at a song.
 
 ### D8. The sign-in page on its own port
 
-The library has no route hook (CSA). The driver opens its own listener only for the time of the
-sign-in, and an issue at ucr-integration asks for a route hook (task 1.4).
+The driver opens its own listener only for the time of the sign-in. A phone in the network can
+open a port of a driver that runs on the Remote (the maintainer, Open Question 6).
 
 - The three variables are read at each sign-in. A value that cannot be used (a port that is not a
   number from 1 to 65535, an interface that is not an IPv4 address, a URL that does not start with
@@ -359,6 +361,18 @@ sign-in, and an issue at ucr-integration asks for a route hook (task 1.4).
   an IPv4 address of the Apple TV, or when the system gives none, the setup ends with the text of
   the spec. Then `/<nonce>`, 16 random bytes from `ring::rand::SystemRandom` in hex; a `/` at the
   end of `UC_APPLE_MUSIC_SIGN_IN_URL` is removed first.
+- QR code: the wait page shows, below its text with the address, a QR code of the whole address
+  (`Confirmation::image`, a base64 PNG or JPEG of at most 32768 characters; ucr-integration
+  `setup/form.rs:467-470`), so a phone can open it with its camera and the user does not type it
+  on the Remote. `qrcodegen` makes the code with the error correction level medium, at most
+  version 10 (57 x 57 modules); `qr.rs` writes the PNG: 1-bit grayscale, 6 pixels for each
+  module, a quiet zone of 4 modules, zlib with stored deflate blocks, CRC-32 and Adler-32 in the
+  code. The largest image (version 10, 390 x 390 pixels) has 26092 base64 characters; a `const`
+  check keeps it within the limit. The longest address that the driver makes itself
+  (`http://255.255.255.255:65535/` and 32 hex characters) needs version 4. A longer
+  `UC_APPLE_MUSIC_SIGN_IN_URL` that needs a version over 10 gives no image and a debug line
+  without the address; the text stays. The image holds the nonce: the driver never logs it
+  (the library message trace shows it, see Risks).
 - Trace: whether the `hyper` server logs the path (with the nonce) or the body (the token) at
   trace is not checked; task 5.3 checks it, and stops for a maintainer decision if it does.
 - The server is `hyper` with `http1` and `server`, and `http-body-util`, the versions that the
@@ -387,7 +401,11 @@ sign-in, and an issue at ucr-integration asks for a route hook (task 1.4).
   setup time limit on battery (ucr-integration `docs/book/setup/reference.md:257-260`; its length
   is not known), which can also end the sign-in earlier. README says all three.
 
-Alternative: a library route. Preferred later; not there now.
+Alternative: a page on the HTTP port of the library. Rejected by the maintainer on 2027-01-02:
+the library has no route for a driver page, and the own port needs no library change.
+
+Alternative for the QR code: the `png` or `image` crate. Rejected by the maintainer: a QR code
+needs only uncompressed 1-bit pixels, which take a few lines of code.
 
 ### D9. Secrets
 
@@ -408,8 +426,14 @@ Alternative: a library route. Preferred later; not there now.
 ### D10. The setup
 
 - `menu_actions()` adds `MenuAction::new("apple_music_token", "Apple Music developer token")
-  .advanced()` and, while a token is stored, `MenuAction::for_device("apple_music_sign_in",
-  "Sign in to Apple Music")`.
+  .advanced()` and `MenuAction::for_device("apple_music_sign_in", "Sign in to Apple Music")`.
+  `action_applies` (ucr-integration `setup/devices/mod.rs:306-315`) lets the sign-in apply to
+  each device while a developer token is stored, else only to a device with a Music User Token.
+  The library leaves an action out of the menu when it applies to no device, and lists only the
+  devices it applies to on the device page.
+- Without a developer token the sign-in shows only the page with `Remove the sign-in`: no
+  sign-in page, no listener. Without the checkbox the device is returned as it is. So a stored
+  Music User Token can still be removed after the developer token is removed (as PR 227 can).
 - The token page: an empty field keeps a stored token (also a field that is empty after the trim
   of D3, for example only `Bearer `), the checkbox `Remove the token` removes it
   (as the AirPlay password field keeps its value when empty); with both, the checkbox wins and
@@ -460,9 +484,9 @@ command lane):
 - [A host in the network holds the 4 sign-in connections] → each is closed after 10 s without a
   request; a steady attack can block the sign-in for its 5 minutes. Accepted: the nonce is not
   needed for it, but it needs a host in the same network during the sign-in.
-- [Message tracing of the setup page] → the shown address with the nonce is a label text, which
-  the library does not hide in message tracing. The nonce ends with the sign-in, so a traced
-  nonce is of no use later.
+- [Message tracing of the setup page] → the shown address with the nonce is a text of the page,
+  and its QR code an image, which the library does not hide in message tracing. The nonce ends
+  with the sign-in, so a traced nonce is of no use later.
 - [MRP drops during a play] → the ratv call fails and is logged; a call that was sent in part is
   not retried (a call that was not sent at all is sent once more, D6).
 - [A panic in the Apple Music code] → it restarts only its device (ADR 0008).
@@ -481,7 +505,8 @@ command lane):
 Bounds: each request 8 s (connect 5 s); one browse or search 8 s in all, at most 10 list requests;
 body 2 MiB; 4 browses and searches of Apple Music per device; song read of a play 8 s, 500 songs
 (5 requests); sign-in 5 minutes, 4 connections, 10 s per request, one token, body 8 KiB; tokens 1
-to 4096 characters; token check and refused mark 10 minutes; media ids 255 characters.
+to 4096 characters; token check and refused mark 10 minutes; media ids 255 characters; QR code
+at most version 10, its image 26092 base64 characters at most.
 
 ## Migration Plan
 
@@ -508,18 +533,16 @@ to 4096 characters; token check and refused mark 10 minutes; media ids 255 chara
    README says to make the token without it.
 2. Does an item play when the Apple ID that signed in is not the Apple ID of the Apple TV user
    (ADR 0026 question 5)?
-3. Can the library give the Remote country to drivers? Asked in the same ucr-integration issue
-   as the route hook.
+3. Can the library give the Remote country to drivers? Asked in
+   [unfoldedcircle/integration-rust-sdk#263](https://github.com/unfoldedcircle/integration-rust-sdk/issues/263),
+   with the `artist` and `album` search filter (D4).
 4. Does MusicKit JS keep the Music User Token in the browser storage of the page origin
    (`http://<ip>:9091`), where a later page on that origin could read it? If so, the page clears
    it after the post. Not checked.
 5. Are the page sizes of D4 Apple's limits? From PR 227, not checked against Apple docs.
-6. Can a phone in the network open a page of a driver that runs on the Remote (ADR 0026 question
-   7)? The driver binds on all addresses (D8); a firewall of the Remote on port 9091, another
-   driver on that port, and whether a user can set the variables of a driver on the Remote are
-   not checked. Asked in the ucr-integration issue.
+6. Answered by the maintainer: a phone in the network can open a port of a driver that runs on
+   the Remote (ADR 0026 question 7). The driver binds on all addresses (D8). Not checked: whether
+   a user can set the variables of a driver on the Remote.
 7. What does Apple's sign-in page show about the app and its owner (ADR 0026 question 8)?
-8. Waits for the maintainer: after the developer token is removed, the menu no longer offers
-   `Sign in to Apple Music`, so a stored Music User Token can only be dropped by removing the
-   device. Offer the action (only its remove page) while any device has a token, as PR 227 can,
-   or accept the gap?
+8. Decided by the maintainer: after the developer token is removed, `Sign in to Apple Music`
+   stays for each device with a Music User Token, with only its remove page (D10).

@@ -43,8 +43,8 @@ and starts playback on the Apple TV with the MRP command `SetPlaybackQueue`.**
 - The sign-in runs on a page that the driver serves during setup, as Music Assistant does. The
   user opens the page on a computer or phone. The page loads MusicKit JS from Apple, calls
   `authorize()`, and sends the Music User Token back to the driver. No copy and paste is needed.
-  The page exists only while a sign-in runs. The library has no route for a driver page, so the
-  driver opens its own port for the time of the sign-in, until the library offers a route.
+  The page exists only while a sign-in runs, on its own port of the driver. The setup shows its
+  address as a text and as a QR code.
 - When the Music User Token ends, browse shows an item that asks the user to sign in again. The
   catalog stays available.
 - Playback sends the MRP commands `PrepareForSetQueue` and `SetPlaybackQueue` with a queue of
@@ -100,8 +100,9 @@ Ask the maintainer before each device run.
    TV does not report its current user, but the driver can switch users (account select). Does the
    browse then use the token of the user that the driver switched to last, or does the user pick
    a library in the browse?
-7. Can a computer or phone on the local network open a page that the driver serves when the driver
-   runs on the Remote? How does the setup show the user the page address?
+7. Answered by the maintainer: a computer or phone on the local network can open a port of a
+   driver that runs on the Remote. The setup shows the address of the page as a text and as a QR
+   code.
 8. What does Apple's sign-in page (`authorize.music.apple.com`) show about the app and its owner?
    The page of the driver sets the app name (`app.name` in `MusicKit.configure`). Does Apple also
    show the name of the Apple Developer account that signed the developer token? This matters if
@@ -169,8 +170,7 @@ More ratv probe runs the same day, same Apple TV:
 - Each user must sign in once, and again when the Music User Token ends.
 - Playback depends on a format that Apple does not document. A tvOS update can break it; browse
   still works then.
-- The sign-in needs a second port of the driver for some minutes, until the library offers a
-  route.
+- The sign-in needs a second port of the driver for some minutes.
 - The driver must keep one more secret, or one for each user (see open question 6).
 - On a plain `http` page, the Music User Token goes once over the local network without
   encryption. A device that listens on that network during the sign-in can read it.

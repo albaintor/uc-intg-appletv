@@ -34,18 +34,24 @@ name, volume option, Music User Token and unknown fields of that device, so its 
 
 ### Requirement: The menu offers the Apple Music actions
 The menu SHALL also offer `Sign in to Apple Music` while an Apple Music developer token is
-stored. With the advanced setup it SHALL also offer `Apple Music developer token`, before
-`Change the log level`. With one device, `Sign in to Apple Music` SHALL use it without the device
-page.
+stored, or while a configured Apple TV has a Music User Token. Without a developer token, the
+action SHALL apply only to the Apple TVs with a Music User Token. With the advanced setup the menu
+SHALL also offer `Apple Music developer token`, before `Change the log level`. When the sign-in
+applies to one Apple TV, it SHALL use it without the device page.
 
 #### Scenario: The advanced menu
-- **WHEN** a user starts the setup of a configured driver with the advanced setup, and no
-  developer token is stored
+- **WHEN** a user starts the setup of a configured driver with the advanced setup, no developer
+  token is stored, and no Apple TV has a Music User Token
 - **THEN** the menu offers `Apple Music developer token` and not `Sign in to Apple Music`
 
 #### Scenario: The menu with a developer token
 - **WHEN** a user starts the setup of a configured driver, and a developer token is stored
 - **THEN** the menu also offers `Sign in to Apple Music`
+
+#### Scenario: The menu with a sign-in and no developer token
+- **WHEN** no developer token is stored, one Apple TV has a Music User Token and another has none
+- **THEN** the menu offers `Sign in to Apple Music`, and it uses the Apple TV with the token
+  without the device page
 
 ### Requirement: The developer token page
 `Apple Music developer token` SHALL show a page with the note `A MusicKit developer token of an
@@ -64,7 +70,8 @@ SHALL remove it. Each ends the setup.
 
 #### Scenario: The token is removed
 - **WHEN** the user checks `Remove the token` and confirms the page
-- **THEN** the driver removes the token, and the menu no longer offers `Sign in to Apple Music`
+- **THEN** the driver removes the token, and while no Apple TV has a Music User Token the menu no
+  longer offers `Sign in to Apple Music`
 
 #### Scenario: A token and the checkbox
 - **WHEN** the user enters a token, checks `Remove the token` and confirms the page
@@ -96,13 +103,18 @@ page SHALL show again with `Apple Music could not be reached.`
 `Sign in to Apple Music` SHALL show, after the page of `A sign-in can be removed` when there is
 one, the page `Sign in to Apple Music` with the text
 `Open <address> on a computer or a phone in the same network, and sign in with the Apple ID of the Apple TV.`
-while the driver waits for the sign-in. When the sign-in ends, the driver SHALL store
-the Music User Token with the chosen Apple TV and end the setup.
+while the driver waits for the sign-in. Below the text it SHALL show a QR code of the address,
+when the image fits. When the sign-in ends, the driver SHALL store the Music User Token with the
+Apple TV and end the setup.
 
 #### Scenario: A sign-in
 - **WHEN** the user chooses `Sign in to Apple Music` and signs in on the shown address
 - **THEN** the Apple TV has the Music User Token, the setup ends, and the library folders show
   in the media browser
+
+#### Scenario: The QR code of the address
+- **WHEN** the sign-in page shows the address
+- **THEN** the page also shows a QR code of the same address, and the text stays
 
 #### Scenario: A sign-in is canceled
 - **WHEN** the user cancels the setup while the page waits
@@ -111,14 +123,24 @@ the Music User Token with the chosen Apple TV and end the setup.
 ### Requirement: A sign-in can be removed
 While the chosen Apple TV has a Music User Token, `Sign in to Apple Music` SHALL first show a page
 with the text `This Apple TV is signed in to Apple Music.` and the checkbox `Remove the sign-in`.
-When the user checks it and confirms the page, the driver SHALL remove the Music User Token of
-that Apple TV and end the setup; the library folders then no longer show. Without the checkbox,
-the sign-in page follows.
+When the user checks it and confirms the page, the driver SHALL remove the token of that Apple
+TV and end the setup; the library folders then no longer show. Without the checkbox, the sign-in
+page follows; without a developer token, the setup SHALL end instead, with no change.
 
 #### Scenario: A sign-out
 - **WHEN** the Apple TV has a Music User Token, and the user checks `Remove the sign-in` and
   confirms the page
 - **THEN** the Apple TV has no Music User Token, and `am:` lists the three chart folders only
+
+#### Scenario: A sign-out without a developer token
+- **WHEN** no developer token is stored, the Apple TV has a Music User Token, and the user checks
+  `Remove the sign-in` and confirms the page
+- **THEN** the Apple TV has no Music User Token, and no sign-in page shows
+
+#### Scenario: No sign-in without a developer token
+- **WHEN** no developer token is stored, the Apple TV has a Music User Token, and the user
+  confirms the page without the checkbox
+- **THEN** the setup ends, no sign-in page shows, and the Apple TV keeps its token
 
 #### Scenario: A new sign-in over an old one
 - **WHEN** the Apple TV has a Music User Token, and the user confirms the page without the

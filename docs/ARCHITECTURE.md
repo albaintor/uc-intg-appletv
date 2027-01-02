@@ -335,6 +335,7 @@ Use this table to find the code of a part of the driver.
 | `device/commands.rs`      | `Planner` and `Call`: entity actions as Apple TV calls               |
 | `device/browse.rs`        | Media browsing: the apps and the Up Next queue                       |
 | `apple_music/`            | Apple Music: the API client, browse and search pages, ids, tokens    |
+| `apple_music/qr.rs`       | The QR code of the sign-in address as a PNG image                    |
 | `apple_music/sign_in.rs`  | The sign-in page of Apple Music on its own port                      |
 | `device/discovery.rs`     | The search for Apple TVs and AirPlay outputs on the network          |
 | `entities/`               | The entities: ids, definitions, attributes and command mapping       |
@@ -696,8 +697,9 @@ step; the two menu actions are the only way in.
 
 - The menu has the actions only when the driver has its HTTPS client. `apple_music_token`
   (`Apple Music developer token`) is in the advanced menu. `apple_music_sign_in`
-  (`Sign in to Apple Music`) is an action for one device, and only while a developer token is
-  stored.
+  (`Sign in to Apple Music`) is an action for one device. It applies to each device while a
+  developer token is stored, else only to a device with a Music User Token (`action_applies`):
+  the library leaves it out of the menu when it applies to no device.
 - The token page has the password field `developer_token`, and while a token is stored the label
   `A token is stored.` and the checkbox `Remove the token`. A field that is empty after the trim
   keeps the stored token. The checkbox wins over an entered token. A new token is checked with
@@ -707,14 +709,21 @@ step; the two menu actions are the only way in.
 - A stored or removed developer token goes to each actor at once by a `watch` channel, see
   [Media player features](#media-player-features).
 - The sign-in first shows the checkbox `Remove the sign-in` while the device has a token. A
-  checked box returns the device without it. Else the setup opens the sign-in page
-  (`apple_music/sign_in.rs`) and shows its address on a wait page (`SetupUi::wait_for`), which
-  drops the page when the setup is aborted. The library stores the returned device through
-  `merge`.
-- The sign-in page runs on its own port, because the library has no route hook for a driver
-  page. It listens on `UC_APPLE_MUSIC_SIGN_IN_INTERFACE` (default `0.0.0.0`, not
-  `UC_INTEGRATION_INTERFACE`) and `UC_APPLE_MUSIC_SIGN_IN_PORT` (default 9091). The three
-  variables are read at each sign-in. The address has a nonce of 16 random bytes in hex.
+  checked box returns the device without it. Without a developer token that page is the only
+  one, and without the checkbox the device is returned as it is. Else the setup opens the
+  sign-in page (`apple_music/sign_in.rs`) and shows its address on a wait page
+  (`SetupUi::wait_for`), which drops the page when the setup is aborted. The library stores the
+  returned device through `merge`.
+- The sign-in page runs on its own port. It listens on `UC_APPLE_MUSIC_SIGN_IN_INTERFACE`
+  (default `0.0.0.0`, not `UC_INTEGRATION_INTERFACE`) and `UC_APPLE_MUSIC_SIGN_IN_PORT` (default
+  9091). The three variables are read at each sign-in. The address has a nonce of 16 random
+  bytes in hex.
+- Below the address, the wait page shows its QR code (`apple_music/qr.rs`, `qrcodegen` with the
+  error correction level medium): a 1-bit grayscale PNG, 6 pixels for each module, a quiet zone
+  of 4 modules, zlib with stored deflate blocks, base64 for `Confirmation::image`. A code over
+  version 10 (`MAX_VERSION`) gives no image and a debug line without the address, so the image
+  stays within the 32768 characters of the library. The image holds the nonce; the driver never
+  logs it (the message trace of the library shows it).
 - `GET /<nonce>` gives the page, which loads MusicKit JS v3 from Apple with the developer token
   as a JSON string (`<` escaped). `POST /<nonce>/token` takes the Music User Token: at most
   8 KiB (413), the character check (400), one token (409 for a later one). The driver checks
@@ -1846,6 +1855,8 @@ table does not list each timeout.
 | `MAX_CONNECTIONS`           | 4           | Connections to the sign-in page at a time            |
 | `MAX_BODY`                  | 8 KiB       | Posted Music User Token                              |
 | `Limits::DEFAULT`           | 5 min       | Wait of the sign-in page for a token                 |
+| `apple_music/qr.rs`         |             |                                                      |
+| `MAX_VERSION`               | 10          | QR code of the sign-in address (26092 base64 chars)  |
 | `device/actor/music.rs`     |             |                                                      |
 | `MAX_TASKS`                 | 4           | Apple Music browses and searches of a device         |
 | `MARK`                      | 10 min      | Refused mark and check of a Music User Token         |
