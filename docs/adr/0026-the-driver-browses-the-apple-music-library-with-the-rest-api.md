@@ -151,6 +151,19 @@ More ratv probe runs the same day, same Apple TV:
 - Not checked: playlists, songs of the library only, long lists (more than 12 songs), an Apple TV
   after a restart.
 
+2027-01-02, remote-sim step `apple_music_play`, the same Apple TV, one catalog song through the
+driver (`play_media` with `am:song:<id>`, no developer token):
+
+- Music app not running, nothing playing before: `play_media` answered 200 in 5 ms, and the song
+  played in Music about 1 s later. The screen kept its app.
+- Music app running with the same song paused: `play_media` answered 200 in 1 ms, and the song
+  played about 1 s later. The screen kept its app. Because the same song was paused before, this
+  run does not show whether the queue was replaced or the paused song only resumed.
+- Music app playing another song: `play_media` answered 200 in 1 ms, and the new song played
+  about 1 s later in place of the other song. The screen kept its app.
+- With Music paused on another song, song id `1440857781` gave "Not supported: The app did not
+  run the command" in the driver log, and nothing new played. The cause is not known.
+
 ## Consequences
 
 **Positive**

@@ -191,7 +191,6 @@ Phase 5 depends on 2, 3 and 4.1. Phase 6 depends on 4 and 5. Phase 7 comes last.
       file exists; a new step `apple_music_play` with `--song-id` that plays one catalog song
       through the driver (`am:song:<id>`, no token). The step sends the command and logs it with
       its time. Update `tools/remote-sim/README.md`. Verify: remote-sim fmt, clippy and tests.
-      The step is not run yet (task 7.1).
 - [ ] 6.6 Run the full check set of `docs/development.md` once, after a full review finds
       nothing new.
 - [ ] 6.7 In the pull request: set ADR 0039 to accepted, and update `docs/adr/README.md`: the
@@ -202,7 +201,7 @@ Phase 5 depends on 2, 3 and 4.1. Phase 6 depends on 4 and 5. Phase 7 comes last.
 
 ## 7. Device tests
 
-- [ ] 7.1 Ask the maintainer, then run remote-sim `apple_music_play` against the Apple TV: one
+- [x] 7.1 Ask the maintainer, then run remote-sim `apple_music_play` against the Apple TV: one
       song through the driver, once with the Music app running and once with it closed. Check
       that the screen keeps its app. Record the results in ADR 0026, Probe results.
 - [ ] 7.2 Not done by the maintainer: a run with a real developer token and a sign-in that
